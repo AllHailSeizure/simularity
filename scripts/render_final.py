@@ -1,0 +1,87 @@
+"""1024² final renders at the calibrated cheap setting and at the tight setting.
+
+The pixel rule is unchanged: zero colour differences away from the shadow
+edge, and at most 1% of the shadow-edge pixels, with class masks compared
+separately. This script does not lower the resolution, the tolerance or the
+sample. It reads ``reports/calibrated_settings.json`` written by ``python -m m1``.
+
+Usage:
+    python scripts/render_final.py
+    python scripts/render_final.py C3 C4
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from m1.configs import CONFIG_ORDER, CONFIGS  # noqa: E402
+from m1.render import colour_difference, render_configuration, shadow_edge  # noqa: E402
+from m1.settings import VALIDATION_ATOL, VALIDATION_RTOL  # noqa: E402
+
+
+def main():
+    settings_path = ROOT / "reports" / "calibrated_settings.json"
+    if settings_path.exists():
+        settings = json.loads(settings_path.read_text())
+        cheap = settings["cheap"]
+    else:
+        raise SystemExit("run python -m m1 first so the cheap setting is calibrated")
+    if cheap is None:
+        raise SystemExit("the 512² calibration did not find a rung that meets the pixel rule")
+    names = sys.argv[1:] or list(CONFIG_ORDER)
+    out_dir = ROOT / "renders" / "1024"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    summary = []
+    for name in names:
+        cfg = CONFIGS[name]
+        frames = {}
+        for label, rtol, atol in (
+            ("cheap", cheap["rtol"], cheap["atol"]),
+            ("tight", VALIDATION_RTOL, VALIDATION_ATOL),
+        ):
+            print(f"{name} {label} rtol={rtol} atol={atol}", flush=True)
+            started = time.perf_counter()
+            image = render_configuration(cfg, 1024, 1024, rtol, atol)
+            wall = time.perf_counter() - started
+            stem = out_dir / f"{name}_{label}"
+            Image.fromarray(image["rgb"], mode="RGB").save(stem.with_suffix(".png"))
+            Image.fromarray(image["mask"], mode="L").save(stem.with_name(stem.name + "_class.png"))
+            meta = {
+                "wall_seconds": wall,
+                "core_seconds": image["core_seconds"],
+                "n_captured": image["n_captured"],
+                "n_escaped": image["n_escaped"],
+                "n_unresolved": image["n_unresolved"],
+                "max_h": image["max_h"],
+                "max_k_rel": image["max_k_rel"],
+                "max_k_abs_dimless": image["max_k_abs_dimless"],
+                "rtol": rtol,
+                "atol": atol,
+                "scipy": image["scipy"],
+                "rtol_effective": image["rtol_effective"],
+            }
+            stem.with_suffix(".json").write_text(json.dumps(meta, indent=2))
+            frames[label] = image
+            print(f"  {wall:.1f}s unresolved={image['n_unresolved']}", flush=True)
+        edge = shadow_edge(frames["tight"]["mask"])
+        diff = colour_difference(frames["cheap"]["rgb"], frames["tight"]["rgb"], edge)
+        class_diff = int(np.count_nonzero(frames["cheap"]["mask"] != frames["tight"]["mask"]))
+        limit = 0.01 * diff["n_edge"]
+        passed = diff["off_edge"] == 0 and diff["on_edge"] <= limit
+        row = {"config": name, "passed": passed, "class_mask_diffs": class_diff, **diff, "edge_limit": limit}
+        summary.append(row)
+        print(f"  pixel rule {'PASS' if passed else 'FAIL'} {row}", flush=True)
+    (out_dir / "comparison.json").write_text(json.dumps(summary, indent=2))
+
+
+if __name__ == "__main__":
+    main()
