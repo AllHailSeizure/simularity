@@ -1,9 +1,9 @@
-"""Independent high-precision reference solver.
+"""Independent high-precision reference for Schwarzschild and Kerr photons.
 
-This package shares no integration code with ``m1``. It uses mpmath quadrature
-of the separated Hamilton–Jacobi integrals (and, for Schwarzschild, the
-elliptic orbit integral). A second, mathematically distinct implementation
-lives in ``reference.kerr_ode`` and is used only to certify R5.
+Quadrature of the separated Hamilton–Jacobi integrals, in mpmath. A second
+implementation, ``reference.kerr_ode``, integrates the Boyer–Lindquist
+Hamiltonian with a Dormand–Prince step and is used only to certify R5.
+The two share no integrator.
 """
 
 WORKING_DPS = 40

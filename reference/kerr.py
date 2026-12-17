@@ -301,10 +301,20 @@ def _turning_band(A4, A2, A0, mu0):
     nus = sorted([nu_a, nu_b])
     # Allowed ν are those with U>=0. Because A4<0, U>=0 between the roots
     # when both are positive, or between 0 and the positive root when one is.
-    positive = [nu for nu in nus if nu > -mp.mpf(10) ** (-(mp.mp.dps - 8))]
-    if A0 == 0 or abs(nus[0]) <= mp.mpf(10) ** (-(mp.mp.dps - 8)):
-        # Double root at μ = 0 (η = 0).
-        if abs(mu0) <= mp.mpf(10) ** (-(mp.mp.dps - 8)):
+    roundoff = mp.mpf(10) ** (-(mp.mp.dps - 8))
+    positive = [nu for nu in nus if nu > -roundoff]
+    # η = 0 is a root at μ = 0. A0 is Q, so it is zero for that ray, but an
+    # equatorial launch has cos(π/2) at working-precision noise and A0 is a
+    # few units in the last place rather than a bitwise zero. The other root
+    # is then large and negative, so the smaller sorted root is not the one
+    # near zero. Compare A0 and both roots with the roundoff scale.
+    a0_scale = max(mp.mpf(1), abs(A2), abs(A4))
+    root_at_origin = abs(A0) <= roundoff * a0_scale or any(abs(nu) <= roundoff for nu in nus)
+    if root_at_origin:
+        # Binary64 π/2 is about 1e-16 off the exact equator. A launch that
+        # close, on the η = 0 root, is the equatorial equilibrium. A real
+        # off-equatorial separatrix sits well above 1e-14.
+        if abs(mu0) <= max(roundoff, mp.mpf("1e-14")):
             return mp.mpf(0), mp.mpf(0), "equatorial"
         return mp.mpf(0), mp.mpf(0), "separatrix"
     # Ordinary: one positive root ν_m ≤ 1, motion |μ| ≤ sqrt(ν_m).
