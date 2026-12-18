@@ -86,7 +86,45 @@ def run_r1() -> dict:
     return _record("R1", "Schw", bool(passed), f"max |Δφ−table|={worst} at α={worst_row}° (limit 1e-11)")
 
 
+def run_outward_subcritical() -> dict:
+    """Outward ray with b < b_c. The cubic has two complex roots; the leg does not turn."""
+    low = azimuth_sweep(math.radians(175), r_o=50, M=1, dps=30)
+    high = azimuth_sweep(math.radians(175), r_o=50, M=1, dps=40)
+    conv = abs(low - high)
+    # Flat space would sweep π − α. The GR correction at r = 50 is small.
+    flat = mp.pi - mp.radians(175)
+    captured_ok = False
+    try:
+        azimuth_sweep(math.radians(5), r_o=50, M=1, dps=30)
+    except ValueError as exc:
+        captured_ok = "captured" in str(exc) or "no exterior" in str(exc)
+    # The flat angle is only a sanity window. At r = 50 the GR correction is
+    # a few thousandths of a radian; a wrong branch is order 1.
+    passed = conv <= mp.mpf("1e-20") and abs(high - flat) < mp.mpf("5e-3") and captured_ok
+    return _record(
+        "R1", "outward", bool(passed),
+        f"α=175° sweep={high} |30−40|={conv} |sweep−(π−α)|={abs(high - flat)}; "
+        f"α=5° captured={captured_ok}",
+    )
+
+
+def run_narrow_horizontal() -> dict:
+    """Simple polar root whose band is only ~2e-9 wide. It must not freeze."""
+    theta = mp.pi / 2 - mp.mpf("1e-9")
+    alpha = mp.atan(mp.mpf("0.2"))
+    kerr = sky_pinhole(1, "0", 50, theta, 0, "0.2", "0", dps=25)
+    schw = sky_direction(alpha, 0, r_o=50, theta_o=theta, M=1, dps=25)
+    err = _gc_mp(kerr["theta"], kerr["phi"], schw[0], schw[1])
+    frozen = abs(kerr["theta"] - theta)
+    passed = kerr["class"] == "escaped" and err <= mp.mpf("1e-12") and frozen > mp.mpf("1e-12")
+    return _record(
+        "R4", "narrow", bool(passed),
+        f"ang={err} |θ∞−θ_o|={frozen} (a frozen latitude would miss by ~1e-9)",
+    )
+
+
 def run_r2() -> dict:
+    mp.mp.dps = 40
     limits = ((mp.mpf("1e-6"), mp.mpf("1e-5")), (mp.mpf("1e-9"), mp.mpf("1e-8")))
     parts = []
     passed = True
@@ -223,12 +261,15 @@ def _degenerate_polar() -> dict:
     r_o = mp.mpf(50)
     theta = mp.radians(5)
 
-    def carter(n_phi):
+    def equilibrium(n_phi):
+        # Constant latitude is the repeated polar root: L = a E sin²θ.
+        # A loose root of K = 0 is not that equilibrium.
         n_r = -mp.sqrt(1 - n_phi ** 2)
         from reference.kerr import _launch
-        return _launch(mass, spin, r_o, theta, n_r, mp.mpf(0), n_phi, False)["K"]
+        launch = _launch(mass, spin, r_o, theta, n_r, mp.mpf(0), n_phi, False)
+        return launch["L"] - spin * launch["E"] * mp.sin(theta) ** 2
 
-    n_phi = mp.findroot(carter, mp.mpf("0.002"))
+    n_phi = mp.findroot(equilibrium, mp.mpf("0.002"))
     n_r = -mp.sqrt(1 - n_phi ** 2)
     outward = sky(mass, spin, r_o, theta, 0, n_r, 0, n_phi, dps=25)
     inward = sky(mass, spin, r_o, theta, 0, -n_r, 0, n_phi, dps=25)
@@ -266,7 +307,7 @@ def _degenerate_polar() -> dict:
 
 
 def run_reference() -> list[dict]:
-    rows = [run_r1(), run_r2(), run_r3(), run_r4()]
+    rows = [run_r1(), run_outward_subcritical(), run_r2(), run_r3(), run_r4(), run_narrow_horizontal()]
     rows.extend(run_r5())
     return rows
 

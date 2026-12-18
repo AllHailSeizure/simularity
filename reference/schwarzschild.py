@@ -29,25 +29,29 @@ def _F_coeffs(M, b):
 
 
 def _turning_u(M, b, u_o, dps: int) -> mp.mpf | None:
-    """Largest root of ``F`` above ``u_o``, or ``None`` when the ray is captured
-    or when the observer is already outside every turning point.
+    """Smallest positive root of ``F``, or ``None`` when the ray is captured.
+
+    A cubic may have one real root and two genuinely complex ones. Those
+    complex roots are discarded. A root that is real up to working-precision
+    roundoff is kept. ``u_o`` is not used to choose the root; the caller
+    compares it with the observer.
     """
     _set(dps)
-    # Cubic 2 M u³ - u² + 1/b² = 0. Physical turning point is the smallest
-    # positive root (outer periapsis) when it exists and exceeds u_o? 
-    # For scattering, F(0)>0 and the first positive root is u_t, with F>0 on (0, u_t).
-    # The ray that starts at u_o < u_t and moves inward reaches u_t.
-    roots = mp.polyroots([2 * M, -1, mp.mpf(0), 1 / (b * b)])
+    # Near the critical impact parameter the positive roots nearly coincide,
+    # and the default 50 Durand–Kerner steps are not enough.
+    roots = mp.polyroots([2 * M, -1, mp.mpf(0), 1 / (b * b)], maxsteps=200)
     real = []
+    tol = mp.mpf(10) ** (-(mp.mp.dps - 8))
     for z in roots:
-        if abs(mp.im(z)) > mp.mpf("1e-20"):
-            raise ValueError(f"unexplained imaginary part in a Schwarzschild root: {z}")
+        imag = mp.im(z)
+        scale = max(mp.mpf(1), abs(mp.re(z)))
+        if abs(imag) > tol * scale:
+            continue
         real.append(mp.re(z))
     positive = sorted(u for u in real if u > 0)
     if not positive:
         return None
-    u_t = positive[0]
-    return u_t
+    return positive[0]
 
 
 def _orbit_leg(M, b, u_a, u_b, dps: int, singular_at_b: bool) -> mp.mpf:
@@ -101,12 +105,15 @@ def azimuth_sweep(alpha, r_o=50, M=1, dps: int = 40) -> mp.mpf:
     M = to_mpf(M, dps)
     b = impact_parameter(r_o, M, alpha, dps)
     u_o = 1 / r_o
-    u_t = _turning_u(M, b, u_o, dps)
     half = mp.pi / 2
     if alpha > half + mp.mpf("1e-30"):
-        # Tracing outward: direct integral from u_o down to 0. No turning point on the leg.
+        # Tracing outward. The leg runs from the observer straight to
+        # infinity, so it has no turning point. Solving the cubic first is
+        # wrong for a subcritical impact parameter: the other two roots are
+        # genuinely complex, and this ray does not use them.
         return _orbit_leg(M, b, mp.mpf(0), u_o, dps, singular_at_b=False)
     if alpha < half - mp.mpf("1e-30"):
+        u_t = _turning_u(M, b, u_o, dps)
         if u_t is None or u_t <= u_o:
             raise ValueError("ray is captured or has no exterior turning point")
         inward = _orbit_leg(M, b, u_o, u_t, dps, singular_at_b=True)

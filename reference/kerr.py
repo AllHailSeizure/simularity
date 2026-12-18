@@ -464,13 +464,15 @@ def _advance_polar(a, E, L, Q, mu0, direction, s_total, sin0):
         if abs(_U(A4, A2, A0, mu0)) > tol:
             raise ReferenceError("p_θ = 0 but the polar potential is not a root")
         mu_a, mu_b, kind = _turning_band(A4, A2, A0, mu0)
-        # A repeated root collapses the allowed band. The C7 principal-null
-        # solve leaves a residual width of a few 10⁻⁹; a genuine simple root
-        # of a horizontal ray is wider than 10⁻⁶. Freeze only the collapsed
-        # band. U'(μ) = 4 A4 μ³ + 2 A2 μ points into U > 0 on a simple root.
-        if kind in ("fixed", "equatorial") or (
-            kind == "oscillatory" and abs(mu_b - mu_a) <= mp.mpf("1e-8")
-        ):
+        # U'(μ) = 4 A4 μ³ + 2 A2 μ. A repeated root is an equilibrium: both
+        # U and U' vanish, and θ stays put. A simple root, however narrow the
+        # band, is an ordinary turning point and the ray leaves into U > 0.
+        # Band width is not that test. A horizontal launch 10⁻⁹ off the
+        # equator has a band only 2×10⁻⁹ wide and a simple root.
+        slope = (4 * A4 * mu0 * mu0 + 2 * A2) * mu0
+        slope_scale = max(mp.mpf(1), abs(A4), abs(A2), abs(A0))
+        repeated = abs(slope) <= mp.mpf(10) ** (-(mp.mp.dps - 6)) * slope_scale
+        if kind in ("fixed", "equatorial") or (kind == "oscillatory" and repeated):
             if sin0 == 0:
                 raise ReferenceError("constant latitude on the axis is outside milestone 1")
             return mu0, mp.acos(mu0), s_total / (sin0 * sin0), 0
@@ -478,7 +480,6 @@ def _advance_polar(a, E, L, Q, mu0, direction, s_total, sin0):
             # Released at the outer root, the ray falls toward the equator.
             direction = -1 if mu0 > 0 else 1
         else:
-            slope = (4 * A4 * mu0 * mu0 + 2 * A2) * mu0
             direction = 1 if slope > 0 else -1
 
     mu_a, mu_b, kind = _turning_band(A4, A2, A0, mu0)
