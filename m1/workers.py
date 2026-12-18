@@ -1,0 +1,175 @@
+"""Process-pool tasks for tracing, the reference, and image bands.
+
+Each function is defined at module level so it can be pickled. One task
+does the renderer and, when asked, the reference, so a worker never shares
+mpmath's global precision with another task.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+
+from m1.angles import great_circle
+from m1.board import class_value, sky_colour
+from m1.camera import pinhole_xy
+from m1.flatsky import flat_sky
+from m1.integrator import effective_rtol
+from m1.trace import trace_pinhole
+
+
+def _pack_trace(result) -> dict:
+    diag = result.diagnostics
+    return {
+        "class": result.ray_class,
+        "theta": result.theta,
+        "phi": result.phi,
+        "failure": result.failure,
+        "E": result.E,
+        "L": result.L,
+        "K": result.K,
+        "h": None if diag is None else diag.h_max,
+        "k_rel": None if diag is None else diag.k_max_rel,
+        "k_abs": None if diag is None else diag.k_max_abs,
+        "k0": None if diag is None else diag.k0,
+        "steps": 0 if diag is None else diag.n_steps,
+        "rtol_requested": None if diag is None else diag.rtol_requested,
+        "rtol_effective": None if diag is None else diag.rtol_effective,
+        "atol": None if diag is None else diag.atol,
+        "scipy": None if diag is None else diag.scipy_version,
+        "w_error": result.w_error,
+        "poles": 0 if diag is None else diag.pole_crossings,
+        "handoff_r": result.handoff_r,
+    }
+
+
+def run_spec(spec: dict) -> dict:
+    """Trace one direction at each requested tolerance and optionally the reference."""
+    out = {"id": spec["id"], "traces": [], "reference": None, "error": None}
+    try:
+        for rtol in spec["rtols"]:
+            result = trace_pinhole(
+                spec["M"], spec["a"], spec["r_o"], spec["theta"], spec["phi"],
+                spec["x"], spec["y"],
+                rtol=rtol, atol=spec["atol"],
+                handoff_r=spec.get("handoff"),
+                sample_captured=spec.get("sample_captured", False),
+            )
+            packed = _pack_trace(result)
+            packed["rtol"] = rtol
+            out["traces"].append(packed)
+        if spec.get("reference"):
+            from reference.kerr import sky_pinhole
+
+            ref = sky_pinhole(
+                spec["M_text"], spec["a_text"], spec["r_o"], spec["theta"], spec["phi"],
+                spec["x"], spec["y"], dps=spec.get("dps", 20),
+            )
+            if ref["class"] == "escaped":
+                out["reference"] = {
+                    "class": "escaped",
+                    "theta": float(ref["theta"]),
+                    "phi": float(ref["phi"]),
+                }
+            else:
+                out["reference"] = {"class": ref["class"], "theta": None, "phi": None}
+        if spec.get("elliptic"):
+            from reference.schwarzschild import sky_direction
+
+            alpha = math.atan2(math.hypot(spec["x"], spec["y"]), 1.0)
+            beta = math.atan2(spec["y"], spec["x"])
+            theta_e, phi_e = sky_direction(
+                alpha, beta, r_o=spec["r_o"], M=spec["M"], dps=spec.get("dps", 20),
+            )
+            out["elliptic"] = {"theta": float(theta_e), "phi": float(phi_e)}
+    except Exception as exc:  # a failed ray is data, not a pool crash
+        out["error"] = f"{type(exc).__name__}: {exc}"
+    return out
+
+
+def render_band(payload: dict) -> dict:
+    """Integrate and colour a horizontal band of one image."""
+    started = time.perf_counter()
+    width = payload["width"]
+    height = payload["height"]
+    j0 = payload["j0"]
+    j1 = payload["j1"]
+    rows = j1 - j0
+    rgb = bytearray(rows * width * 3)
+    mask = bytearray(rows * width)
+    n_cap = n_esc = n_unres = 0
+    max_h = 0.0
+    max_k_rel = 0.0
+    max_k_abs_dimless = 0.0
+    max_flat = 0.0
+    from m1.settings import K_SWITCH
+
+    ell = payload["r_o"] if payload["flat"] else payload["M"]
+    ell2 = ell * ell if ell != 0.0 else 1.0
+    n_steps = 0
+    unresolved = []
+    scipy = None
+    rtol_eff = effective_rtol(payload["rtol"])
+    flat = payload["flat"]
+    for j in range(j0, j1):
+        row = j - j0
+        for i in range(width):
+            x, y = pinhole_xy(i, j, width, height, payload["fov"])
+            try:
+                result = trace_pinhole(
+                    payload["M"], payload["a"], payload["r_o"], payload["theta"], payload["phi"],
+                    x, y, rtol=payload["rtol"], atol=payload["atol"],
+                )
+            except Exception:
+                result = None
+            if result is None or result.failure or result.ray_class == "unresolved":
+                kind = "unresolved"
+                theta = phi = None
+                n_unres += 1
+                unresolved.append((i, j))
+            else:
+                kind = result.ray_class
+                theta, phi = result.theta, result.phi
+                if kind == "captured":
+                    n_cap += 1
+                else:
+                    n_esc += 1
+                    if flat and theta is not None:
+                        ref_th, ref_ph = flat_sky(x, y, payload["theta"], payload["phi"])
+                        max_flat = max(max_flat, great_circle(theta, phi, ref_th, ref_ph))
+            colour = sky_colour(theta, phi, kind)
+            base = (row * width + i) * 3
+            rgb[base] = colour[0]
+            rgb[base + 1] = colour[1]
+            rgb[base + 2] = colour[2]
+            mask[row * width + i] = class_value(kind)
+            if result is not None and result.diagnostics is not None and result.diagnostics.n_steps > 0:
+                diag = result.diagnostics
+                max_h = max(max_h, diag.h_max)
+                energy = result.E if result.E != 0.0 else 1.0
+                kappa = abs(diag.k0) / (ell2 * energy * energy)
+                dimless = diag.k_max_abs / (ell2 * energy * energy)
+                max_k_abs_dimless = max(max_k_abs_dimless, dimless)
+                if kappa >= K_SWITCH:
+                    max_k_rel = max(max_k_rel, diag.k_max_rel)
+                n_steps += diag.n_steps
+                scipy = diag.scipy_version
+    return {
+        "j0": j0,
+        "rgb": bytes(rgb),
+        "mask": bytes(mask),
+        "n_captured": n_cap,
+        "n_escaped": n_esc,
+        "n_unresolved": n_unres,
+        "unresolved": unresolved,
+        "max_h": max_h,
+        "max_k_rel": max_k_rel,
+        "max_k_abs_dimless": max_k_abs_dimless,
+        "max_flat": max_flat if flat else None,
+        "n_steps": n_steps,
+        "seconds": time.perf_counter() - started,
+        "scipy": scipy,
+        "rtol_effective": rtol_eff,
+    }
+
+

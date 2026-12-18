@@ -1,0 +1,124 @@
+"""Parallel 8-bit renders of one configuration.
+
+Captured pixels are not integrated: their class comes from Carter's radial
+potential inside ``trace_pinhole``. Escaped pixels are integrated at the
+requested tolerance and coloured from the asymptotic sky.
+"""
+
+from __future__ import annotations
+
+import os
+from concurrent.futures import ProcessPoolExecutor
+
+import numpy as np
+
+from m1.configs import Configuration
+from m1.workers import render_band
+
+
+def render_configuration(
+    cfg: Configuration,
+    width: int,
+    height: int,
+    rtol: float,
+    atol: float,
+    workers: int | None = None,
+    band_rows: int = 8,
+) -> dict:
+    if workers is None:
+        workers = os.cpu_count() or 1
+    bands = []
+    for j0 in range(0, height, band_rows):
+        bands.append({
+            "M": cfg.M,
+            "a": cfg.a,
+            "r_o": cfg.r_o,
+            "theta": cfg.theta_o,
+            "phi": cfg.phi_o,
+            "fov": cfg.fov,
+            "flat": cfg.flat,
+            "width": width,
+            "height": height,
+            "j0": j0,
+            "j1": min(height, j0 + band_rows),
+            "rtol": rtol,
+            "atol": atol,
+        })
+    rgb = np.zeros((height, width, 3), dtype=np.uint8)
+    mask = np.zeros((height, width), dtype=np.uint8)
+    totals = {
+        "n_captured": 0,
+        "n_escaped": 0,
+        "n_unresolved": 0,
+        "max_h": 0.0,
+        "max_k_rel": 0.0,
+        "max_k_abs_dimless": 0.0,
+        "max_flat": 0.0,
+        "n_steps": 0,
+        "seconds": 0.0,
+        "scipy": None,
+        "rtol_effective": None,
+        "unresolved": [],
+    }
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        for band in pool.map(render_band, bands, chunksize=1):
+            j0 = band["j0"]
+            rows = band["j1"] - j0 if "j1" in band else len(band["mask"]) // width
+            # The worker does not return j1. Recover the row count from the mask.
+            rows = len(band["mask"]) // width
+            block_rgb = np.frombuffer(band["rgb"], dtype=np.uint8).reshape(rows, width, 3)
+            block_mask = np.frombuffer(band["mask"], dtype=np.uint8).reshape(rows, width)
+            rgb[j0:j0 + rows] = block_rgb
+            mask[j0:j0 + rows] = block_mask
+            totals["n_captured"] += band["n_captured"]
+            totals["n_escaped"] += band["n_escaped"]
+            totals["n_unresolved"] += band["n_unresolved"]
+            totals["max_h"] = max(totals["max_h"], band["max_h"])
+            totals["max_k_rel"] = max(totals["max_k_rel"], band["max_k_rel"])
+            totals["max_k_abs_dimless"] = max(totals["max_k_abs_dimless"], band["max_k_abs_dimless"])
+            if band["max_flat"] is not None:
+                totals["max_flat"] = max(totals["max_flat"], band["max_flat"])
+            totals["n_steps"] += band["n_steps"]
+            totals["seconds"] += band["seconds"]
+            totals["unresolved"].extend(band["unresolved"])
+            totals["scipy"] = band["scipy"] or totals["scipy"]
+            totals["rtol_effective"] = band["rtol_effective"]
+    totals["rgb"] = rgb
+    totals["mask"] = mask
+    totals["rtol_requested"] = rtol
+    totals["atol"] = atol
+    # seconds above is the sum of worker times (core-seconds). Wall time is
+    # recorded by the caller.
+    totals["core_seconds"] = totals["seconds"]
+    return totals
+
+
+def shadow_edge(mask: np.ndarray) -> np.ndarray:
+    """Pixels with an 8-neighbour of a different capture/escape class.
+
+    Unresolved (128) counts as its own class, so a failed pixel next to an
+    ordinary one is on the edge set used by the render comparison.
+    """
+    edge = np.zeros(mask.shape, dtype=bool)
+    for dj in (-1, 0, 1):
+        for di in (-1, 0, 1):
+            if di == 0 and dj == 0:
+                continue
+            shifted = np.zeros_like(mask)
+            src_j = slice(max(0, -dj), mask.shape[0] - max(0, dj))
+            src_i = slice(max(0, -di), mask.shape[1] - max(0, di))
+            dst_j = slice(max(0, dj), max(0, dj) + (src_j.stop - src_j.start))
+            dst_i = slice(max(0, di), max(0, di) + (src_i.stop - src_i.start))
+            shifted[dst_j, dst_i] = mask[src_j, src_i]
+            present = np.zeros(mask.shape, dtype=bool)
+            present[dst_j, dst_i] = True
+            edge |= present & (shifted != mask)
+    return edge
+
+
+def colour_difference(rgb_a: np.ndarray, rgb_b: np.ndarray, edge: np.ndarray) -> dict:
+    differ = np.any(rgb_a != rgb_b, axis=2)
+    off = int(np.count_nonzero(differ & ~edge))
+    on = int(np.count_nonzero(differ & edge))
+    n_edge = int(np.count_nonzero(edge))
+    return {"off_edge": off, "on_edge": on, "n_edge": n_edge}

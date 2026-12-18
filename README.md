@@ -29,3 +29,21 @@ The command prints pass or fail for each check and writes `reports/r1_r5.md`. A 
 | R5 | Six printed Kerr sky fixtures, 30-digit against 40-digit, and the distinct ODE | printed ≤ 1e-15, convergence ≤ 1e-20, ODE ≤ 1e-12 |
 
 R5 also launches a principal-null ray and an η=0 separatrix. Those are degenerate polar cases, not part of the printed table.
+
+## Camera and renderer
+
+`m1` is the static-observer camera and the canonical Boyer–Lindquist renderer. The observer is `u = ∂_t / sqrt(-g_tt)`, outside the ergosphere. The tetrad has `e_(r)^r`, `e_(θ)^θ` and `e_(φ)^φ` positive. The optical axis points along `-e_(r)`, image `+x` along `+e_(φ)` and image `+y` along `-e_(θ)`. Photon normalisation is `-p · u_o = 1`. The integrated momentum is the physical photon's, traced backwards.
+
+Configurations C0–C9 live in `m1.configs`. C0 is Minkowski: `M = a = 0`, with `r_o = 50` in the fiducial length, and every ray escapes. C6, C7 and C9 record the horizontal critical-curve edges recomputed by a continuous photon-shell bisection. The checkerboard (tile count, seams, poles, labels, sampling, encoding, and the separate class mask) is fixed in the same module.
+
+Escaped rays are integrated with SciPy `DOP853` through the strong field and then continued to `u = 0` with `dw/ds = Bu + 3MKu² − 2a²Qu³`. Classification comes from Carter's radial potential `R(r)`, not from where an integration stopped. Colatitude is measured from the nearer pole, and a pole crossing adds `π` to `φ`.
+
+The full V1–V13 suite, the tolerance ladder and the large renders are not in this component.
+
+## Run the renderer checks
+
+```bash
+python3 -m tests.test_renderer_and_tail
+```
+
+The command prints pass or fail for each check and writes `reports/renderer_components.md`. It covers the flat-space identity, the C1 impact-parameter directions, conserved quantities and the Hamiltonian residual, the tail at three handoff radii, `η < 0` capture and escape, meridional pole crossings, and the C4/C7 rays against the reference solver. A failing check exits with status 1.
