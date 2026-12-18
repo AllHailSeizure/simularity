@@ -53,6 +53,7 @@ def render_configuration(
         "max_h": 0.0,
         "max_k_rel": 0.0,
         "max_k_abs_dimless": 0.0,
+        "max_k_abs_small": 0.0,
         "max_flat": 0.0,
         "n_steps": 0,
         "seconds": 0.0,
@@ -76,6 +77,7 @@ def render_configuration(
             totals["max_h"] = max(totals["max_h"], band["max_h"])
             totals["max_k_rel"] = max(totals["max_k_rel"], band["max_k_rel"])
             totals["max_k_abs_dimless"] = max(totals["max_k_abs_dimless"], band["max_k_abs_dimless"])
+            totals["max_k_abs_small"] = max(totals["max_k_abs_small"], band.get("max_k_abs_small", 0.0))
             if band["max_flat"] is not None:
                 totals["max_flat"] = max(totals["max_flat"], band["max_flat"])
             totals["n_steps"] += band["n_steps"]

@@ -1,0 +1,7 @@
+{
+  "per_pixel_seconds": 0.00985136680153503,
+  "one_pass_core_hours": 28.69418554246221,
+  "two_pass_core_hours_atol_1e-14": 57.38837108492442,
+  "cores": 4,
+  "wall_hours_two_passes": 14.347092771231106
+}

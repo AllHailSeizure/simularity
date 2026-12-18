@@ -59,20 +59,44 @@ def run_spec(spec: dict) -> dict:
             packed["rtol"] = rtol
             out["traces"].append(packed)
         if spec.get("reference"):
-            from reference.kerr import sky_pinhole
+            if spec["M"] == 0.0 and spec["a"] == 0.0:
+                # Minkowski is the straight line. The Kerr quadrature does not
+                # apply at M = a = 0.
+                from m1.flatsky import flat_sky
 
-            ref = sky_pinhole(
-                spec["M_text"], spec["a_text"], spec["r_o"], spec["theta"], spec["phi"],
-                spec["x"], spec["y"], dps=spec.get("dps", 20),
-            )
-            if ref["class"] == "escaped":
+                theta_f, phi_f = flat_sky(spec["x"], spec["y"], spec["theta"], spec["phi"])
+                out["reference"] = {"class": "escaped", "theta": theta_f, "phi": phi_f}
+            elif spec["a"] == 0.0:
+                # At zero spin the certified sky is the Schwarzschild elliptic
+                # integral. The Kerr quadrature mis-branches some near-edge
+                # equatorial azimuths (it returned −3π against a sweep of 6.75).
+                from reference.schwarzschild import sky_direction
+
+                alpha = math.atan2(math.hypot(spec["x"], spec["y"]), 1.0)
+                beta = math.atan2(spec["y"], spec["x"])
+                theta_e, phi_e = sky_direction(
+                    alpha, beta, r_o=spec["r_o"], M=spec["M"], dps=spec.get("dps", 25),
+                )
                 out["reference"] = {
                     "class": "escaped",
-                    "theta": float(ref["theta"]),
-                    "phi": float(ref["phi"]),
+                    "theta": float(theta_e),
+                    "phi": float(phi_e),
                 }
             else:
-                out["reference"] = {"class": ref["class"], "theta": None, "phi": None}
+                from reference.kerr import sky_pinhole
+
+                ref = sky_pinhole(
+                    spec["M_text"], spec["a_text"], spec["r_o"], spec["theta"], spec["phi"],
+                    spec["x"], spec["y"], dps=spec.get("dps", 20),
+                )
+                if ref["class"] == "escaped":
+                    out["reference"] = {
+                        "class": "escaped",
+                        "theta": float(ref["theta"]),
+                        "phi": float(ref["phi"]),
+                    }
+                else:
+                    out["reference"] = {"class": ref["class"], "theta": None, "phi": None}
         if spec.get("elliptic"):
             from reference.schwarzschild import sky_direction
 
@@ -101,6 +125,7 @@ def render_band(payload: dict) -> dict:
     max_h = 0.0
     max_k_rel = 0.0
     max_k_abs_dimless = 0.0
+    max_k_abs_small = 0.0
     max_flat = 0.0
     from m1.settings import K_SWITCH
 
@@ -152,6 +177,9 @@ def render_band(payload: dict) -> dict:
                 max_k_abs_dimless = max(max_k_abs_dimless, dimless)
                 if kappa >= K_SWITCH:
                     max_k_rel = max(max_k_rel, diag.k_max_rel)
+                else:
+                    # Absolute Carter test applies only for zero or very small K.
+                    max_k_abs_small = max(max_k_abs_small, dimless)
                 n_steps += diag.n_steps
                 scipy = diag.scipy_version
     return {
@@ -165,11 +193,68 @@ def render_band(payload: dict) -> dict:
         "max_h": max_h,
         "max_k_rel": max_k_rel,
         "max_k_abs_dimless": max_k_abs_dimless,
+        "max_k_abs_small": max_k_abs_small,
         "max_flat": max_flat if flat else None,
         "n_steps": n_steps,
         "seconds": time.perf_counter() - started,
         "scipy": scipy,
         "rtol_effective": rtol_eff,
     }
+
+
+def compare_masks(payload: dict) -> dict:
+    """Pixelwise Carter class against the projected critical curve."""
+    from m1.camera import launch_from_pinhole, pinhole_xy
+    from m1.critical import build_curve, capture_mask_curve
+    from m1.potentials import RayClass, classify_radial
+
+    width = payload["width"]
+    height = payload["height"]
+    if payload["flat"]:
+        return {
+            "name": payload["name"],
+            "width": width,
+            "curve": 0,
+            "potential": 0,
+            "disagree": 0,
+        }
+    curve = build_curve(payload["M"], payload["a"], payload["r_o"], payload["theta"])
+    cmask = capture_mask_curve(curve, width, height, payload["fov"])
+    potential = 0
+    disagree = 0
+    for j in range(height):
+        for i in range(width):
+            x, y = pinhole_xy(i, j, width, height, payload["fov"])
+            photon = launch_from_pinhole(payload["M"], payload["a"], payload["r_o"], payload["theta"], x, y)
+            kind, _turn = classify_radial(
+                payload["M"], payload["a"], payload["r_o"],
+                photon.p_r, photon.E, photon.L, photon.Q,
+            )
+            cap = kind is RayClass.CAPTURED
+            if cap:
+                potential += 1
+            if cap != bool(cmask[j, i]):
+                disagree += 1
+    return {
+        "name": payload["name"],
+        "width": width,
+        "curve": int(cmask.sum()),
+        "potential": potential,
+        "disagree": disagree,
+    }
+
+
+def time_rays(payload: dict) -> dict:
+    """Wall time for a list of pinhole pixels at the requested tolerance."""
+    started = time.perf_counter()
+    n = 0
+    for i, j in payload["pixels"]:
+        x, y = pinhole_xy(i, j, payload["width"], payload["height"], payload["fov"])
+        trace_pinhole(
+            payload["M"], payload["a"], payload["r_o"], payload["theta"], payload["phi"],
+            x, y, rtol=payload["rtol"], atol=payload["atol"],
+        )
+        n += 1
+    return {"seconds": time.perf_counter() - started, "n": n}
 
 

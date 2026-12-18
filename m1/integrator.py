@@ -223,7 +223,25 @@ def integrate_backward(
         )
         absorb(sol)
         if sol.status < 0:
-            result.failure = sol.message
+            last = sol.y[:, -1] if sol.y.size else y
+            chi_now = float(last[1])
+            p_chi_now = float(last[4])
+            # A near-edge ray can reach the pole only after a long affine time.
+            # DOP853 then cannot place the χ = ε root: the required step is
+            # smaller than the spacing of λ. The state is already on the cap,
+            # so finish the crossing analytically and continue.
+            if (not freeze) and chi_now < 1e-6 and p_chi_now > 0.0:
+                y = np.array(last, dtype=float)
+                lam = float(sol.t[-1]) if len(sol.t) else lam
+                lam_box = [lam]
+                _cross_pole(M, a, y, hemisphere_box, lam_box)
+                lam = lam_box[0]
+                diag.pole_crossings += 1
+                continue
+            result.failure = (
+                f"{sol.message} at r={float(last[0]):.6e} χ={chi_now:.6e} "
+                f"p_χ={p_chi_now:.6e} λ={float(sol.t[-1]) if len(sol.t) else lam:.6e}"
+            )
             result.ray_class = "unresolved"
             return result
         lam = float(sol.t[-1])
