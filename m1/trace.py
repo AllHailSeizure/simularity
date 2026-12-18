@@ -1,0 +1,112 @@
+"""Trace one physical photon backwards and read the sky direction at infinity.
+
+Classification comes from the Carter radial potential. Escaped rays are
+integrated with DOP853 through the strong field and then continued with the
+regular ``u = 1/r`` tail. Captured rays are not integrated unless a constraint
+sample before the horizon is requested.
+"""
+
+from __future__ import annotations
+
+import math
+
+from m1.angles import great_circle
+from m1.camera import launch_from_pinhole
+from m1.configs import VALIDATION_ATOL, VALIDATION_RTOL
+from m1.flatsky import flat_sky
+from m1.integrator import SCIPY_VERSION, TraceDiagnostics, TraceResult, effective_rtol, integrate_backward
+from m1.potentials import RayClass, classify_radial
+from m1.tail import extend_to_infinity
+
+
+def default_handoff(r_o: float) -> float:
+    """Handoff on the final outward leg, past any exterior turning point."""
+    return max(4.0 * r_o, 200.0)
+
+
+def trace_pinhole(
+    M: float,
+    a: float,
+    r_o: float,
+    theta_o: float,
+    phi_o: float,
+    x: float,
+    y: float,
+    rtol: float = VALIDATION_RTOL,
+    atol: float = VALIDATION_ATOL,
+    handoff_r: float | None = None,
+    sample_captured: bool = False,
+) -> TraceResult:
+    launch = launch_from_pinhole(M, a, r_o, theta_o, x, y)
+    kind, turn = classify_radial(M, a, r_o, launch.p_r, launch.E, launch.L, launch.Q)
+    if M == 0.0 and a == 0.0 and launch.p_theta == 0.0 and launch.L == 0.0:
+        # A radial Minkowski ray runs through the coordinate origin. The
+        # spherical chart stops there; the straight line comes out on the
+        # opposite ray, which is what the flat-sky map already returns.
+        theta, phi = flat_sky(x, y, theta_o, phi_o)
+        diag = TraceDiagnostics(
+            rtol_requested=float(rtol),
+            rtol_effective=effective_rtol(rtol),
+            atol=[float(atol)] * 5,
+            scipy_version=SCIPY_VERSION,
+        )
+        return TraceResult(
+            ray_class="escaped",
+            theta=theta,
+            phi=phi,
+            turn=None,
+            w_final=-launch.E,
+            w_error=0.0,
+            diagnostics=diag,
+            E=launch.E,
+            L=launch.L,
+            Q=launch.Q,
+            K=launch.K,
+        )
+    if handoff_r is None:
+        handoff_r = default_handoff(r_o)
+    # An already-outward ray outside the handoff goes straight to the tail.
+    if kind is RayClass.ESCAPED and launch.p_r < 0.0 and r_o >= handoff_r:
+        result = TraceResult(
+            ray_class="escaped",
+            turn=turn,
+            handoff_r=r_o,
+            handoff_theta=theta_o,
+            handoff_phi=phi_o,
+            handoff_p_theta=launch.p_theta,
+            E=launch.E,
+            L=launch.L,
+            Q=launch.Q,
+            K=launch.K,
+        )
+    else:
+        result = integrate_backward(
+            M, a, r_o, theta_o, phi_o,
+            launch.p_r, launch.p_theta,
+            launch.E, launch.L, launch.Q, launch.K,
+            kind.value, turn,
+            rtol, atol, handoff_r,
+            sample_captured=sample_captured,
+        )
+    if result.ray_class != "escaped" or result.failure:
+        return result
+    tail = extend_to_infinity(
+        M, a, result.E, result.L, result.Q, result.K,
+        result.handoff_r, result.handoff_theta, result.handoff_phi, result.handoff_p_theta,
+        rtol, atol,
+    )
+    result.theta = tail["theta"]
+    result.phi = tail["phi"]
+    result.w_final = tail["w"]
+    result.w_error = abs(tail["w"] - tail["w_target"])
+    if result.diagnostics is not None:
+        result.diagnostics.n_steps += tail["n_steps"]
+        result.diagnostics.n_eval += tail["n_eval"]
+        result.diagnostics.pole_crossings += tail["pole_crossings"]
+    return result
+
+
+def sky_error(result: TraceResult, theta: float, phi: float) -> float:
+    if result.theta is None or result.phi is None:
+        return math.inf
+    return great_circle(result.theta, result.phi, theta, phi)
