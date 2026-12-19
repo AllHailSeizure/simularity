@@ -8,9 +8,11 @@ their results are in the report either way.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
+import subprocess
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -1175,6 +1177,69 @@ def _score_c7_null(report: Report, inward, outward, kind_in, kind_out, integrate
     )
 
 
+def _source_commit() -> str | None:
+    """Git commit of this checkout, or None when the source cannot be identified."""
+    try:
+        commit = subprocess.check_output(
+            ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return commit or None
+
+
+def _code_identity() -> str:
+    """Hash of the renderer sources. An uncommitted edit changes this digest."""
+    digest = hashlib.sha256()
+    for path in sorted((ROOT / "m1").glob("*.py")):
+        digest.update(path.name.encode())
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _render_identity(name: str, rung: dict, width: int = 512, height: int = 512) -> dict | None:
+    """Fields a cached frame must match before ``M1_RESUME=1`` may reuse it."""
+    commit = _source_commit()
+    if commit is None:
+        return None
+    cfg = CONFIGS[name]
+    return {
+        "commit": commit,
+        "code": _code_identity(),
+        "config": name,
+        "configuration": {
+            "M": cfg.M,
+            "a": cfg.a,
+            "r_o": cfg.r_o,
+            "theta": cfg.theta_o,
+            "phi": cfg.phi_o,
+            "fov": cfg.fov,
+            "flat": cfg.flat,
+        },
+        "resolution": [width, height],
+        "rtol_requested": rung["rtol"],
+        "atol": rung["atol"],
+        "scipy": SCIPY_VERSION,
+    }
+
+
+def _cached_render_matches(meta, rgb, mask, identity: dict | None) -> bool:
+    """True only when the sidecar and the pixels match the current render identity."""
+    if identity is None or not isinstance(meta, dict):
+        return False
+    for key, value in identity.items():
+        if key not in meta or meta[key] != value:
+            return False
+    width, height = identity["resolution"]
+    if rgb.shape != (height, width, 3) or mask.shape != (height, width):
+        return False
+    return True
+
+
 def _renders(report: Report) -> dict:
     RENDERS.mkdir(parents=True, exist_ok=True)
     images = {}
@@ -1186,15 +1251,23 @@ def _renders(report: Report) -> dict:
             png = stem.with_suffix(".png")
             mask_path = stem.with_name(stem.name + "_class.png")
             sidecar = stem.with_suffix(".json")
+            identity = _render_identity(name, rung)
             if resume and png.exists() and mask_path.exists() and sidecar.exists():
-                meta = json.loads(sidecar.read_text())
-                images[(name, rung["name"])] = {
-                    "rgb": np.array(Image.open(png)),
-                    "mask": np.array(Image.open(mask_path)),
-                    **{k: meta[k] for k in meta if k not in ("rgb", "mask")},
-                }
-                print(f"resume {name} {rung['name']}", flush=True)
-                continue
+                try:
+                    meta = json.loads(sidecar.read_text())
+                except (OSError, json.JSONDecodeError):
+                    meta = None
+                rgb = np.array(Image.open(png))
+                mask = np.array(Image.open(mask_path))
+                if _cached_render_matches(meta, rgb, mask, identity):
+                    images[(name, rung["name"])] = {
+                        "rgb": rgb,
+                        "mask": mask,
+                        **{k: meta[k] for k in meta if k not in ("rgb", "mask")},
+                    }
+                    print(f"resume {name} {rung['name']}", flush=True)
+                    continue
+                print(f"rerender {name} {rung['name']} cached identity mismatch", flush=True)
             print(f"render {name} {rung['name']} rtol={rung['rtol']} atol={rung['atol']}", flush=True)
             wall0 = time.perf_counter()
             image = render_configuration(cfg, 512, 512, rung["rtol"], rung["atol"], workers=_workers())
@@ -1203,7 +1276,12 @@ def _renders(report: Report) -> dict:
             Image.fromarray(image["mask"], mode="L").save(mask_path)
             meta = {k: v for k, v in image.items() if k not in ("rgb", "mask", "unresolved")}
             meta["unresolved"] = image["unresolved"]
-            meta["rtol_requested"] = rung["rtol"]
+            if identity is not None:
+                meta.update(identity)
+            else:
+                # A frame written without a source identity must not be resumed later.
+                meta["rtol_requested"] = rung["rtol"]
+                meta["atol"] = rung["atol"]
             sidecar.write_text(json.dumps(meta))
             images[(name, rung["name"])] = image
             print(
