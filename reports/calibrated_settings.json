@@ -1,0 +1,12 @@
+{
+  "cheap": {
+    "rtol": 1e-08,
+    "atol": 1e-10,
+    "name": "loose"
+  },
+  "tight": {
+    "rtol": 1e-13,
+    "atol": 1e-14
+  },
+  "rule": "zero off-edge colour differences and at most 1% of shadow-edge pixels"
+}

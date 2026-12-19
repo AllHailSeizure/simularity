@@ -7,13 +7,21 @@ requested tolerance and coloured from the asymptotic sky.
 
 from __future__ import annotations
 
+import math
 import os
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 
+from m1.board import class_value
 from m1.configs import Configuration
 from m1.workers import render_band
+
+# Same unresolved-population rule as V12. A flat frame has no critical curve,
+# so any unresolved pixel fails. These limits are the plan's, not a tighter bar.
+UNRESOLVED_FRACTION = 1e-4
+UNRESOLVED_CURVE_RAD = 1e-6
+UNRESOLVED_CLASS = class_value("unresolved")
 
 
 def render_configuration(
@@ -53,6 +61,7 @@ def render_configuration(
         "max_h": 0.0,
         "max_k_rel": 0.0,
         "max_k_abs_dimless": 0.0,
+        "max_k_abs_small": 0.0,
         "max_flat": 0.0,
         "n_steps": 0,
         "seconds": 0.0,
@@ -76,6 +85,7 @@ def render_configuration(
             totals["max_h"] = max(totals["max_h"], band["max_h"])
             totals["max_k_rel"] = max(totals["max_k_rel"], band["max_k_rel"])
             totals["max_k_abs_dimless"] = max(totals["max_k_abs_dimless"], band["max_k_abs_dimless"])
+            totals["max_k_abs_small"] = max(totals["max_k_abs_small"], band.get("max_k_abs_small", 0.0))
             if band["max_flat"] is not None:
                 totals["max_flat"] = max(totals["max_flat"], band["max_flat"])
             totals["n_steps"] += band["n_steps"]
@@ -122,3 +132,48 @@ def colour_difference(rgb_a: np.ndarray, rgb_b: np.ndarray, edge: np.ndarray) ->
     on = int(np.count_nonzero(differ & edge))
     n_edge = int(np.count_nonzero(edge))
     return {"off_edge": off, "on_edge": on, "n_edge": n_edge}
+
+
+def unresolved_population(cfg: Configuration, image: dict) -> dict:
+    """V12 unresolved-population check for one finished frame.
+
+    ``problem`` is None only when the recorded count, the class mask and the
+    listed pixels are the same set, that count is at most 1e-4 of the frame,
+    and every unresolved pixel lies within 1e-6 rad of the critical curve.
+    A flat configuration has no curve, so any unresolved pixel is too far.
+    """
+    mask = np.asarray(image["mask"])
+    height, width = mask.shape[:2]
+    listed = [(int(i), int(j)) for i, j in (image.get("unresolved") or [])]
+    n_field = int(image.get("n_unresolved") or 0)
+    mask_pixels = [(int(i), int(j)) for j, i in np.argwhere(mask == UNRESOLVED_CLASS)]
+    pixels = width * height
+    fraction = n_field / pixels if pixels else 1.0
+    far = 0
+    if listed and not cfg.flat:
+        from m1.camera import pinhole_xy
+        from m1.critical import build_curve
+
+        curve = build_curve(cfg.M, cfg.a, cfg.r_o, cfg.theta_o)
+        for i, j in listed:
+            x, y = pinhole_xy(i, j, width, height, cfg.fov)
+            alpha = math.atan2(math.hypot(x, y), 1.0)
+            psi = math.atan2(y, x)
+            if abs(alpha - curve.alpha_at(psi)) > UNRESOLVED_CURVE_RAD:
+                far += 1
+    elif listed and cfg.flat:
+        far = len(listed)
+    problem = None
+    if n_field != len(mask_pixels) or len(listed) != n_field or set(listed) != set(mask_pixels):
+        problem = (
+            f"unresolved population inconsistent: field={n_field} "
+            f"mask={len(mask_pixels)} listed={len(listed)}"
+        )
+    elif fraction > UNRESOLVED_FRACTION:
+        problem = f"unresolved fraction {fraction:.3e} exceeds 1e-4"
+    elif far:
+        if cfg.flat:
+            problem = "unresolved pixels in a flat configuration"
+        else:
+            problem = f"{far} unresolved pixels farther than 1e-6 rad from the critical curve"
+    return {"fraction": fraction, "far": far, "problem": problem}

@@ -38,7 +38,17 @@ Configurations C0–C9 live in `m1.configs`. C0 is Minkowski: `M = a = 0`, with 
 
 Escaped rays are integrated with SciPy `DOP853` through the strong field and then continued to `u = 0` with `dw/ds = Bu + 3MKu² − 2a²Qu³`. Classification comes from Carter's radial potential `R(r)`, not from where an integration stopped. Colatitude is measured from the nearer pole, and a pole crossing adds `π` to `φ`.
 
-The full V1–V13 suite, the tolerance ladder and the large renders are not in this component.
+## Run R1–R5 and V1–V13
+
+```bash
+python3 -m m1
+```
+
+One command runs the reference checks and the renderer checks for C0–C9. It prints pass or fail for each check and configuration, and writes `reports/validation_report.md`. A failing check exits with status 1. The thresholds are the ones fixed in the milestone plan; the run does not loosen them.
+
+The tolerance ladder is three 512² renders of every configuration (loose, mid, and the validation setting `rtol=1e-13`, `atol=1e-14`). The cheap render setting is the cheapest rung that meets the pixel rule on C3 and C4 against the tight render: zero colour differences away from the shadow edge, and at most 1% of shadow-edge pixels. Class masks are compared separately.
+
+`scripts/render_final.py` renders the 1024² images at the calibrated cheap setting and at the validation setting, and applies the same pixel rule. It does not lower the resolution, the tolerance, or the sample.
 
 ## Run the renderer checks
 
