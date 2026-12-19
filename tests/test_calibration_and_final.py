@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from m1 import suite
 
@@ -133,7 +134,7 @@ def _run_final(tmp_path, differ: bool = False, defect: str | None = None) -> tup
     module = _load_render_final()
     module.ROOT = tmp_path
     reports = tmp_path / "reports"
-    reports.mkdir(exist_ok=True)
+    reports.mkdir(parents=True, exist_ok=True)
     (reports / "calibrated_settings.json").write_text(json.dumps({
         "cheap": {"rtol": 1e-8, "atol": 1e-10, "name": "loose"},
         "tight": {"rtol": 1e-13, "atol": 1e-14},
@@ -142,7 +143,9 @@ def _run_final(tmp_path, differ: bool = False, defect: str | None = None) -> tup
     code = module.main(["C0", "C1"])
     path = tmp_path / "renders" / "1024" / "comparison.json"
     assert path.exists()
-    return code, json.loads(path.read_text())
+    payload = json.loads(path.read_text())
+    assert isinstance(payload.get("pairs"), list)
+    return code, payload["pairs"]
 
 
 def test_final_render_exits_nonzero_when_a_comparison_fails(tmp_path):
@@ -170,7 +173,7 @@ def test_identical_unresolved_frames_fail_the_final_render(tmp_path):
 
 def test_one_frame_failing_population_validation_fails_the_final_render(tmp_path):
     for defect in ("cheap-count", "tight-count"):
-        code, rows = _run_final(tmp_path, defect=defect)
+        code, rows = _run_final(tmp_path / defect, defect=defect)
         assert code != 0
         assert all(row["passed"] is False for row in rows)
         assert all(row["off_edge"] == 0 and row["class_mask_diffs"] == 0 for row in rows)
@@ -183,3 +186,80 @@ def test_zero_step_final_frames_fail_even_when_pixels_agree(tmp_path):
     assert all(row["passed"] is False for row in rows)
     assert all(row["off_edge"] == 0 for row in rows)
     assert all("not integrated" in row["frame_problem"] for row in rows)
+
+
+def _prepare_final(module, root: Path):
+    module.ROOT = root
+    reports = root / "reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    (reports / "calibrated_settings.json").write_text(json.dumps({
+        "cheap": {"rtol": 1e-8, "atol": 1e-10, "name": "loose"},
+        "tight": {"rtol": 1e-13, "atol": 1e-14},
+    }))
+
+
+def _comparison(root: Path) -> dict:
+    return json.loads((root / "renders" / "1024" / "comparison.json").read_text())
+
+
+def test_retry_reuses_only_the_matching_finished_pair(tmp_path):
+    module = _load_render_final()
+    _prepare_final(module, tmp_path)
+    state = {"fail_c4": True, "calls": []}
+
+    def render(cfg, width, height, rtol, atol, workers=None):
+        state["calls"].append(cfg.name)
+        if cfg.name == "C4" and state["fail_c4"]:
+            raise RuntimeError("interrupted")
+        return _fake_render()(cfg, width, height, rtol, atol, workers)
+
+    module.render_configuration = render
+    assert module.main(["C3"]) == 0
+    with pytest.raises(RuntimeError, match="interrupted"):
+        module.main(["C3", "C4"])
+    interrupted = _comparison(tmp_path)
+    assert interrupted["complete"] is False
+    assert [row["config"] for row in interrupted["pairs"]] == ["C3"]
+    assert not (tmp_path / "renders" / "1024" / "pairs" / "C4.json").exists()
+    pair = json.loads((tmp_path / "renders" / "1024" / "pairs" / "C3.json").read_text())
+    assert pair["config"] == "C3"
+    assert pair["resolution"] == [1024, 1024]
+    assert pair["cheap"] == {"rtol": 1e-8, "atol": 1e-10}
+    assert pair["tight"] == {"rtol": 1e-13, "atol": 1e-14}
+    assert pair["scipy"]
+    assert pair["commit"]
+
+    state["fail_c4"] = False
+    state["calls"].clear()
+    assert module.main(["C3", "C4"]) == 0
+    assert state["calls"] == ["C4", "C4"]
+    resumed = _comparison(tmp_path)
+    assert resumed["complete"] is False
+    assert [row["config"] for row in resumed["pairs"]] == ["C3", "C4"]
+
+    # A pair from another commit is not a match, so the retry renders it again.
+    c3_path = tmp_path / "renders" / "1024" / "pairs" / "C3.json"
+    stale = json.loads(c3_path.read_text())
+    stale["commit"] = "other-commit"
+    c3_path.write_text(json.dumps(stale))
+    state["calls"].clear()
+    assert module.main(["C3"]) == 0
+    assert state["calls"] == ["C3", "C3"]
+    assert _comparison(tmp_path)["pairs"][0]["config"] == "C3"
+
+
+def test_aggregate_is_complete_only_with_all_ten_pairs(tmp_path):
+    module = _load_render_final()
+    _prepare_final(module, tmp_path)
+    module.render_configuration = _fake_render()
+    assert module.main(["C3"]) == 0
+    partial = _comparison(tmp_path)
+    assert partial["complete"] is False
+    assert [row["config"] for row in partial["pairs"]] == ["C3"]
+    assert module.main(list(module.CONFIG_ORDER)) == 0
+    finished = _comparison(tmp_path)
+    assert finished["complete"] is True
+    assert [row["config"] for row in finished["pairs"]] == list(module.CONFIG_ORDER)
+    assert finished["resolution"] == [1024, 1024]
+    assert finished["cheap"]["rtol"] == 1e-8
+    assert finished["tight"]["atol"] == 1e-14
