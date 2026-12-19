@@ -85,8 +85,10 @@ def test_resume_reuses_a_matching_cached_frame(tmp_path, monkeypatch):
     assert len(images) == len(LADDER) * len(CONFIG_ORDER)
     assert int(images[("C3", "tight")]["rgb"][0, 0, 0]) == 7
     assert images[("C3", "tight")]["commit"] == suite._source_commit()
-    assert images[("C3", "tight")]["rtol_requested"] == suite.VALIDATION_RTOL
-    assert images[("C3", "tight")]["atol"] == suite.VALIDATION_ATOL
+    assert images[("C3", "tight")]["tolerances"] == {
+        "rtol_requested": suite.VALIDATION_RTOL,
+        "atol": suite.VALIDATION_ATOL,
+    }
 
 
 @pytest.mark.parametrize(
@@ -97,16 +99,15 @@ def test_resume_reuses_a_matching_cached_frame(tmp_path, monkeypatch):
         lambda meta: meta.__setitem__("config", "C9"),
         lambda meta: meta["configuration"].__setitem__("a", 0.1),
         lambda meta: meta.__setitem__("resolution", [256, 256]),
-        lambda meta: meta.__setitem__("rtol_requested", 0.1),
-        lambda meta: meta.__setitem__("atol", 0.1),
+        lambda meta: meta["tolerances"].__setitem__("rtol_requested", 0.1),
+        lambda meta: meta["tolerances"].__setitem__("atol", 0.1),
         lambda meta: meta.__setitem__("scipy", "0.0.0"),
         lambda meta: meta.pop("commit"),
         lambda meta: meta.pop("code"),
         lambda meta: meta.pop("config"),
         lambda meta: meta.pop("configuration"),
         lambda meta: meta.pop("resolution"),
-        lambda meta: meta.pop("rtol_requested"),
-        lambda meta: meta.pop("atol"),
+        lambda meta: meta.pop("tolerances"),
         lambda meta: meta.pop("scipy"),
     ],
 )

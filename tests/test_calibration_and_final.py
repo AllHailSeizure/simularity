@@ -14,7 +14,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from dataclasses import replace
+
 from m1 import suite
+from m1.configs import CONFIGS
+from m1 import render_identity
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -224,8 +228,10 @@ def test_retry_reuses_only_the_matching_finished_pair(tmp_path):
     pair = json.loads((tmp_path / "renders" / "1024" / "pairs" / "C3.json").read_text())
     assert pair["config"] == "C3"
     assert pair["resolution"] == [1024, 1024]
-    assert pair["cheap"] == {"rtol": 1e-8, "atol": 1e-10}
-    assert pair["tight"] == {"rtol": 1e-13, "atol": 1e-14}
+    assert pair["tolerances"]["cheap"] == {"rtol": 1e-8, "atol": 1e-10}
+    assert pair["tolerances"]["tight"] == {"rtol": 1e-13, "atol": 1e-14}
+    assert pair["configuration"]["a"] == CONFIGS["C3"].a
+    assert pair["code"]
     assert pair["scipy"]
     assert pair["commit"]
 
@@ -261,5 +267,56 @@ def test_aggregate_is_complete_only_with_all_ten_pairs(tmp_path):
     assert finished["complete"] is True
     assert [row["config"] for row in finished["pairs"]] == list(module.CONFIG_ORDER)
     assert finished["resolution"] == [1024, 1024]
-    assert finished["cheap"]["rtol"] == 1e-8
-    assert finished["tight"]["atol"] == 1e-14
+    assert finished["tolerances"]["cheap"]["rtol"] == 1e-8
+    assert finished["tolerances"]["tight"]["atol"] == 1e-14
+    assert finished["code"]
+
+
+def _counting_render(calls):
+    def render(cfg, width, height, rtol, atol, workers=None):
+        calls.append(cfg.name)
+        return _fake_render()(cfg, width, height, rtol, atol, workers)
+
+    return render
+
+
+def test_final_pair_rerenders_when_source_digest_changes(tmp_path, monkeypatch):
+    module = _load_render_final()
+    _prepare_final(module, tmp_path)
+    calls = []
+    module.render_configuration = _counting_render(calls)
+    assert module.main(["C3"]) == 0
+    head = json.loads((tmp_path / "renders" / "1024" / "pairs" / "C3.json").read_text())["commit"]
+    calls.clear()
+    assert module.main(["C3"]) == 0
+    assert calls == []
+
+    monkeypatch.setattr(render_identity, "code_identity", lambda root=None: "edited-renderer-sources")
+    calls.clear()
+    assert module.main(["C3"]) == 0
+    assert calls == ["C3", "C3"]
+    pair = json.loads((tmp_path / "renders" / "1024" / "pairs" / "C3.json").read_text())
+    assert pair["commit"] == head
+    assert pair["code"] == "edited-renderer-sources"
+
+
+def test_final_pair_rerenders_when_configuration_parameters_change(tmp_path, monkeypatch):
+    module = _load_render_final()
+    _prepare_final(module, tmp_path)
+    calls = []
+    module.render_configuration = _counting_render(calls)
+    assert module.main(["C3"]) == 0
+    head = json.loads((tmp_path / "renders" / "1024" / "pairs" / "C3.json").read_text())["commit"]
+    calls.clear()
+    assert module.main(["C3"]) == 0
+    assert calls == []
+
+    changed = replace(CONFIGS["C3"], a=0.8)
+    monkeypatch.setitem(CONFIGS, "C3", changed)
+    calls.clear()
+    assert module.main(["C3"]) == 0
+    assert calls == ["C3", "C3"]
+    pair = json.loads((tmp_path / "renders" / "1024" / "pairs" / "C3.json").read_text())
+    assert pair["commit"] == head
+    assert pair["configuration"]["a"] == 0.8
+    assert pair["config"] == "C3"

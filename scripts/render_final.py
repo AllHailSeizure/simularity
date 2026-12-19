@@ -22,7 +22,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -41,6 +40,7 @@ from m1.render import (  # noqa: E402
     shadow_edge,
     unresolved_population,
 )
+from m1.render_identity import identity_matches, render_identity  # noqa: E402
 from m1.settings import VALIDATION_ATOL, VALIDATION_RTOL  # noqa: E402
 
 WIDTH = 1024
@@ -61,17 +61,6 @@ def _frame_problem(cfg, image) -> str | None:
     if int(image.get("n_escaped") or 0) > 0 and int(image.get("n_steps") or 0) <= 0:
         return "escaped pixels were not integrated"
     return None
-
-
-def _source_commit() -> str:
-    try:
-        return subprocess.check_output(
-            ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
-            text=True,
-            stderr=subprocess.DEVNULL,
-        ).strip()
-    except (OSError, subprocess.CalledProcessError):
-        return "unknown"
 
 
 def _atomic_json(path: Path, payload) -> None:
@@ -101,15 +90,16 @@ def _frame_paths(directory: Path, name: str, label: str) -> tuple[Path, Path, Pa
     )
 
 
-def _identity(commit: str, name: str, cheap: dict) -> dict:
+def _pair_tolerances(cheap: dict) -> dict:
     return {
-        "commit": commit,
-        "config": name,
-        "resolution": [WIDTH, HEIGHT],
         "cheap": {"rtol": cheap["rtol"], "atol": cheap["atol"]},
         "tight": {"rtol": VALIDATION_RTOL, "atol": VALIDATION_ATOL},
-        "scipy": SCIPY_VERSION,
     }
+
+
+def _identity(name: str, cheap: dict) -> dict | None:
+    """Same identity fields the 512² resume path checks, at 1024²."""
+    return render_identity(name, WIDTH, HEIGHT, _pair_tolerances(cheap))
 
 
 def _load_json(path: Path):
@@ -127,14 +117,13 @@ def _frames_present(out_dir: Path, name: str) -> bool:
     )
 
 
-def _pair_matches(out_dir: Path, record, commit: str, cheap: dict) -> bool:
+def _pair_matches(out_dir: Path, record, cheap: dict) -> bool:
     if not isinstance(record, dict):
         return False
     name = record.get("config")
     if name not in CONFIGS:
         return False
-    expected = _identity(commit, name, cheap)
-    if any(record.get(key) != value for key, value in expected.items()):
+    if not identity_matches(record, _identity(name, cheap)):
         return False
     row = record.get("row")
     if not isinstance(row, dict) or row.get("config") != name:
@@ -142,18 +131,19 @@ def _pair_matches(out_dir: Path, record, commit: str, cheap: dict) -> bool:
     return _frames_present(out_dir, name)
 
 
-def _publish_aggregate(out_dir: Path, commit: str, cheap: dict) -> dict:
+def _publish_aggregate(out_dir: Path, cheap: dict) -> dict:
     pairs = []
     for name in CONFIG_ORDER:
         record = _load_json(_pair_path(out_dir, name))
-        if _pair_matches(out_dir, record, commit, cheap):
+        if _pair_matches(out_dir, record, cheap):
             pairs.append(record["row"])
+    sample = _identity(CONFIG_ORDER[0], cheap)
     payload = {
         "complete": len(pairs) == len(CONFIG_ORDER),
-        "commit": commit,
+        "commit": None if sample is None else sample["commit"],
+        "code": None if sample is None else sample["code"],
         "resolution": [WIDTH, HEIGHT],
-        "cheap": {"rtol": cheap["rtol"], "atol": cheap["atol"]},
-        "tight": {"rtol": VALIDATION_RTOL, "atol": VALIDATION_ATOL},
+        "tolerances": _pair_tolerances(cheap),
         "scipy": SCIPY_VERSION,
         "pairs": pairs,
     }
@@ -240,13 +230,12 @@ def main(argv=None) -> int:
         raise SystemExit(f"unknown configuration: {', '.join(unknown)}")
     out_dir = ROOT / "renders" / "1024"
     out_dir.mkdir(parents=True, exist_ok=True)
-    commit = _source_commit()
     # Rebuild from finished pairs first, so a stale aggregate cannot describe
     # frames this invocation is about to replace.
-    _publish_aggregate(out_dir, commit, cheap)
+    _publish_aggregate(out_dir, cheap)
     for name in names:
         record = _load_json(_pair_path(out_dir, name))
-        if _pair_matches(out_dir, record, commit, cheap):
+        if _pair_matches(out_dir, record, cheap):
             print(f"{name} reuse matching pair", flush=True)
             continue
         # Drop the old record before replacing its frames. A crash while
@@ -254,12 +243,16 @@ def main(argv=None) -> int:
         pair_path = _pair_path(out_dir, name)
         if pair_path.exists():
             pair_path.unlink()
-            _publish_aggregate(out_dir, commit, cheap)
+            _publish_aggregate(out_dir, cheap)
         row = _render_pair(CONFIGS[name], out_dir, cheap)
-        _atomic_json(pair_path, {**_identity(commit, name, cheap), "row": row})
+        identity = _identity(name, cheap)
+        record = {"row": row}
+        if identity is not None:
+            record.update(identity)
+        _atomic_json(pair_path, record)
         print(f"  final {'PASS' if row['passed'] else 'FAIL'} {row}", flush=True)
-        _publish_aggregate(out_dir, commit, cheap)
-    payload = _publish_aggregate(out_dir, commit, cheap)
+        _publish_aggregate(out_dir, cheap)
+    payload = _publish_aggregate(out_dir, cheap)
     failed = [name for name in names if not any(
         row["config"] == name and row["passed"] for row in payload["pairs"]
     )]

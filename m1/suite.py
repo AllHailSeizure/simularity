@@ -8,11 +8,9 @@ their results are in the report either way.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import os
-import subprocess
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -51,6 +49,7 @@ from m1.camera import build_tetrad, trig_from_theta
 from m1.potentials import RayClass, classify_radial, shadow_b_critical_schwarzschild
 from tests.test_r1_r5 import run_reference
 from m1.render import colour_difference, render_configuration, shadow_edge, unresolved_population
+from m1.render_identity import identity_matches, render_identity, source_commit
 from m1.settings import (
     H_TOL,
     K_ABS_TOL,
@@ -1179,61 +1178,23 @@ def _score_c7_null(report: Report, inward, outward, kind_in, kind_out, integrate
 
 def _source_commit() -> str | None:
     """Git commit of this checkout, or None when the source cannot be identified."""
-    try:
-        commit = subprocess.check_output(
-            ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
-            text=True,
-            stderr=subprocess.DEVNULL,
-        ).strip()
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    return commit or None
-
-
-def _code_identity() -> str:
-    """Hash of the renderer sources. An uncommitted edit changes this digest."""
-    digest = hashlib.sha256()
-    for path in sorted((ROOT / "m1").glob("*.py")):
-        digest.update(path.name.encode())
-        digest.update(b"\0")
-        digest.update(path.read_bytes())
-        digest.update(b"\0")
-    return digest.hexdigest()
+    return source_commit()
 
 
 def _render_identity(name: str, rung: dict, width: int = 512, height: int = 512) -> dict | None:
     """Fields a cached frame must match before ``M1_RESUME=1`` may reuse it."""
-    commit = _source_commit()
-    if commit is None:
-        return None
-    cfg = CONFIGS[name]
-    return {
-        "commit": commit,
-        "code": _code_identity(),
-        "config": name,
-        "configuration": {
-            "M": cfg.M,
-            "a": cfg.a,
-            "r_o": cfg.r_o,
-            "theta": cfg.theta_o,
-            "phi": cfg.phi_o,
-            "fov": cfg.fov,
-            "flat": cfg.flat,
-        },
-        "resolution": [width, height],
-        "rtol_requested": rung["rtol"],
-        "atol": rung["atol"],
-        "scipy": SCIPY_VERSION,
-    }
+    return render_identity(
+        name,
+        width,
+        height,
+        {"rtol_requested": rung["rtol"], "atol": rung["atol"]},
+    )
 
 
 def _cached_render_matches(meta, rgb, mask, identity: dict | None) -> bool:
     """True only when the sidecar and the pixels match the current render identity."""
-    if identity is None or not isinstance(meta, dict):
+    if not identity_matches(meta, identity):
         return False
-    for key, value in identity.items():
-        if key not in meta or meta[key] != value:
-            return False
     width, height = identity["resolution"]
     if rgb.shape != (height, width, 3) or mask.shape != (height, width):
         return False
