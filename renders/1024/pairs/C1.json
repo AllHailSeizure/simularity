@@ -1,0 +1,41 @@
+{
+  "row": {
+    "config": "C1",
+    "passed": true,
+    "class_mask_diffs": 0,
+    "off_edge": 0,
+    "on_edge": 0,
+    "n_edge": 1456,
+    "edge_limit": 14.56,
+    "unresolved_cheap": 0,
+    "unresolved_tight": 0,
+    "frame_problem": ""
+  },
+  "commit": "42ab8319d8c88ef4f3181215c2a203fc7b8a9ac8",
+  "code": "28e0e12f0301f47bc3741c8a484099d84c688d377b2ba5183e96ba1ba061a578",
+  "config": "C1",
+  "configuration": {
+    "M": 1.0,
+    "a": 0.0,
+    "r_o": 50.0,
+    "theta": 1.5707963267948966,
+    "phi": 0.0,
+    "fov": 1.0471975511965976,
+    "flat": false
+  },
+  "resolution": [
+    1024,
+    1024
+  ],
+  "tolerances": {
+    "cheap": {
+      "rtol": 1e-08,
+      "atol": 1e-10
+    },
+    "tight": {
+      "rtol": 1e-13,
+      "atol": 1e-14
+    }
+  },
+  "scipy": "1.18.1"
+}

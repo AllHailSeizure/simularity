@@ -200,7 +200,24 @@ Failures: 0
 - Carter absolute test when `|K|/(ℓ² E²) < 0.0001`: `|ΔK|/(ℓ² E²) ≤ 1e-10`. Otherwise the plan's relative rule `1e-10`. For C0, `ℓ = r_o`.
 - Checkerboard: 12 φ tiles, 6 θ tiles, φ_o = 0, 8-bit PNG.
 
-## What this run did not execute
+## 1024² final renders
 
-The 1024² final images and their cheap-versus-tight comparison were not run. `scripts/render_final.py` renders them at the calibrated settings. Resolution, tolerance and the pixel rule were not reduced.
+`scripts/render_final.py` rendered C0–C9 at 1024² for the calibrated cheap setting (`rtol=1e-8`, `atol=1e-10`) and for the tight setting (`rtol=1e-13`, `atol=1e-14`). Resolution, tolerance, sampling and the pixel rule were not reduced. A later verification pass reused all ten matching pairs. `renders/1024/comparison.json` records `"complete": true` with 0 failures, and the script exited 0.
+
+The pixel rule is unchanged: zero colour differences away from the shadow edge, and at most 1% of the shadow-edge pixels. Class masks are compared separately. Both frames of every pair also met the unresolved-population check. Wall times below are the measured 4-core times of each pass.
+
+| Config | Off-edge diffs | On-edge diffs / edge count | Class-mask diffs | Unresolved cheap | Unresolved tight | Cheap wall (s) | Tight wall (s) | Pair wall (s) | Result |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---|
+| C0 | 0 | 0/0 (1%=0) | 0 | 0 | 0 | 1001.6 | 2558.9 | 3560.5 | pass |
+| C1 | 0 | 0/1456 (1%=14.56) | 0 | 0 | 0 | 1038.0 | 2602.3 | 3640.4 | pass |
+| C2 | 0 | 0/2480 (1%=24.80) | 0 | 0 | 0 | 913.1 | 2405.8 | 3318.9 | pass |
+| C3 | 0 | 0/1404 (1%=14.04) | 0 | 0 | 0 | 1028.5 | 2617.6 | 3646.1 | pass |
+| C4 | 0 | 0/2460 (1%=24.60) | 0 | 0 | 0 | 907.2 | 2447.4 | 3354.5 | pass |
+| C5 | 0 | 0/1404 (1%=14.04) | 0 | 0 | 0 | 1030.0 | 2615.1 | 3645.1 | pass |
+| C6 | 0 | 0/1396 (1%=13.96) | 0 | 0 | 0 | 1086.5 | 2748.9 | 3835.4 | pass |
+| C7 | 0 | 0/1376 (1%=13.76) | 0 | 0 | 0 | 1219.1 | 3295.9 | 4514.9 | pass |
+| C8 | 0 | 0/1444 (1%=14.44) | 0 | 0 | 0 | 1023.8 | 2583.4 | 3607.2 | pass |
+| C9 | 0 | 0/1436 (1%=14.36) | 0 | 0 | 0 | 1085.9 | 2776.9 | 3862.8 | pass |
+
+C0 has no shadow edge. Every curved configuration recorded 0 off-edge colour differences, 0 on-edge colour differences, and 0 class-mask differences. Cheap-pass wall time for C0–C9 was 10333.7 s. Tight-pass wall time was 26652.2 s. Both passes together took 36985.9 s (10.27 h) on 4 cores. The frames, sidecars and pair records are under `renders/1024/`.
 
