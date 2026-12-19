@@ -117,6 +117,18 @@ class Report:
             flag = "FAIL"
         print(f"{flag}  {check:4}  {config:12}  {detail}", flush=True)
 
+    def note(self, check: str, config: str, detail: str):
+        """Record a measurement that is not a suite pass or failure."""
+        row = {
+            "check": check,
+            "config": config,
+            "passed": None,
+            "detail": detail,
+            "diagnostic": True,
+        }
+        self.rows.append(row)
+        print(f"NOTE  {check:4}  {config:12}  {detail}", flush=True)
+
     def failures(self) -> list[dict]:
         return [row for row in self.rows if row["passed"] is False]
 
@@ -1186,8 +1198,16 @@ def _score_images(report: Report, images: dict):
             "V11", f"{name}-image", h_ok,
             f"tight 512² max |g p p|/E²={image['max_h']:.3e}",
         )
-    # Cheap-versus-tight colour rule on C3 and C4. The cheapest ladder rung
-    # that satisfies the fixed pixel rule becomes the render setting.
+    _calibrate(report, images)
+
+
+def _calibrate(report: Report, images: dict):
+    """Pick the cheapest ladder rung that meets the pixel rule on C3 and C4.
+
+    A rung that misses the rule is a calibration diagnostic. It is not a suite
+    failure. Calibration fails only when no eligible rung meets the rule.
+    The pixel rule itself is unchanged.
+    """
     chosen = None
     for rung in LADDER:
         if rung["name"] == "tight":
@@ -1196,11 +1216,12 @@ def _score_images(report: Report, images: dict):
         notes = []
         for name in ("C3", "C4"):
             edge = shadow_edge(images[(name, "tight")]["mask"])
-            diff = colour_difference(images[(name, rung["name"])]["rgb"], images[(name, "tight")]["rgb"], edge)
+            diff = colour_difference(
+                images[(name, rung["name"])]["rgb"], images[(name, "tight")]["rgb"], edge,
+            )
             limit = 0.01 * diff["n_edge"]
             rung_ok = diff["off_edge"] == 0 and diff["on_edge"] <= limit
             ok = ok and rung_ok
-            # Class masks, reported separately.
             class_diff = int(np.count_nonzero(
                 images[(name, rung["name"])]["mask"] != images[(name, "tight")]["mask"]
             ))
@@ -1208,23 +1229,33 @@ def _score_images(report: Report, images: dict):
                 f"{name}: off={diff['off_edge']} on={diff['on_edge']}/{diff['n_edge']} "
                 f"(1%={limit:.2f}) class-mask diffs={class_diff}"
             )
-        report.add("render", f"{rung['name']}-vs-tight", ok, "; ".join(notes))
-        if ok and chosen is None:
-            chosen = rung
+        detail = "; ".join(notes)
+        if ok:
+            report.add("render", f"{rung['name']}-vs-tight", True, detail)
+            if chosen is None:
+                chosen = rung
+        else:
+            report.note("render", f"{rung['name']}-vs-tight", "rejected candidate; " + detail)
     if chosen is None:
-        report.add("render", "calibrated", False, "no ladder rung met the pixel rule against the tight render")
+        report.add(
+            "render", "calibrated", False,
+            "no ladder rung met the pixel rule against the tight render",
+        )
     else:
         report.add(
             "render", "calibrated", True,
             f"cheap render rtol={chosen['rtol']} atol={chosen['atol']} "
             f"({chosen['name']} rung; tight remains rtol={VALIDATION_RTOL} atol={VALIDATION_ATOL})",
         )
-    (REPORTS).mkdir(parents=True, exist_ok=True)
+    REPORTS.mkdir(parents=True, exist_ok=True)
     (REPORTS / "calibrated_settings.json").write_text(json.dumps({
-        "cheap": None if chosen is None else {"rtol": chosen["rtol"], "atol": chosen["atol"], "name": chosen["name"]},
+        "cheap": None if chosen is None else {
+            "rtol": chosen["rtol"], "atol": chosen["atol"], "name": chosen["name"],
+        },
         "tight": {"rtol": VALIDATION_RTOL, "atol": VALIDATION_ATOL},
         "rule": "zero off-edge colour differences and at most 1% of shadow-edge pixels",
     }, indent=2))
+    return chosen
 
 
 def _timing(report: Report, images: dict):
@@ -1276,7 +1307,9 @@ def _write(report: Report, images: dict):
         "|---|---|---|---|",
     ]
     for row in report.rows:
-        if row["passed"] is None:
+        if row.get("diagnostic"):
+            flag = "note"
+        elif row["passed"] is None:
             flag = "n/a"
         elif row["passed"]:
             flag = "pass"

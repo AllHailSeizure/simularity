@@ -115,11 +115,15 @@ def test_missing_spin_trace_fails_v7_and_writes_report():
     assert row["passed"] is False, row["detail"]
     assert "bad=1" in row["detail"]
 
-    with tempfile.TemporaryDirectory() as tmp:
-        suite.REPORTS = Path(tmp)
-        suite.LOGS = Path(tmp)
-        suite._write(report, {})
-        text = (Path(tmp) / "validation_report.md").read_text()
+    old_reports, old_logs = suite.REPORTS, suite.LOGS
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            suite.REPORTS = Path(tmp)
+            suite.LOGS = Path(tmp)
+            suite._write(report, {})
+            text = (Path(tmp) / "validation_report.md").read_text()
+    finally:
+        suite.REPORTS, suite.LOGS = old_reports, old_logs
     assert "Failures: 1" in text
     assert "| V7 | C3/C5 | fail |" in text
 

@@ -28,7 +28,8 @@ from m1.render import colour_difference, render_configuration, shadow_edge  # no
 from m1.settings import VALIDATION_ATOL, VALIDATION_RTOL  # noqa: E402
 
 
-def main():
+def main(argv=None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
     settings_path = ROOT / "reports" / "calibrated_settings.json"
     if settings_path.exists():
         settings = json.loads(settings_path.read_text())
@@ -37,7 +38,7 @@ def main():
         raise SystemExit("run python -m m1 first so the cheap setting is calibrated")
     if cheap is None:
         raise SystemExit("the 512² calibration did not find a rung that meets the pixel rule")
-    names = sys.argv[1:] or list(CONFIG_ORDER)
+    names = args or list(CONFIG_ORDER)
     out_dir = ROOT / "renders" / "1024"
     out_dir.mkdir(parents=True, exist_ok=True)
     summary = []
@@ -81,8 +82,14 @@ def main():
         row = {"config": name, "passed": passed, "class_mask_diffs": class_diff, **diff, "edge_limit": limit}
         summary.append(row)
         print(f"  pixel rule {'PASS' if passed else 'FAIL'} {row}", flush=True)
-    (out_dir / "comparison.json").write_text(json.dumps(summary, indent=2))
+    comparison = out_dir / "comparison.json"
+    comparison.write_text(json.dumps(summary, indent=2))
+    failed = [row["config"] for row in summary if not row["passed"]]
+    if failed:
+        print(f"pixel rule failed for {', '.join(failed)}", flush=True)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
