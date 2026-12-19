@@ -225,13 +225,13 @@
     "check": "V10",
     "config": "C1",
     "passed": true,
-    "detail": "sampled rays=1211 failures=0 max |gpp|/E\u00b2=2.866e-12 "
+    "detail": "sampled rays=1211 failures=0 incomplete=0 max |gpp|/E\u00b2=2.866e-12"
   },
   {
     "check": "V11",
     "config": "C1",
     "passed": true,
-    "detail": "max |g p p|/E\u00b2=2.866e-12 (limit 1e-10) on 1211 rays; h failures=0"
+    "detail": "max |g p p|/E\u00b2=2.866e-12 (limit 1e-10) on 1211 rays; h failures=0 incomplete=0"
   },
   {
     "check": "V13",
@@ -267,13 +267,13 @@
     "check": "V10",
     "config": "C2",
     "passed": true,
-    "detail": "sampled rays=1211 failures=0 max |gpp|/E\u00b2=2.111e-12 "
+    "detail": "sampled rays=1211 failures=0 incomplete=0 max |gpp|/E\u00b2=2.111e-12"
   },
   {
     "check": "V11",
     "config": "C2",
     "passed": true,
-    "detail": "max |g p p|/E\u00b2=2.111e-12 (limit 1e-10) on 1211 rays; h failures=0"
+    "detail": "max |g p p|/E\u00b2=2.111e-12 (limit 1e-10) on 1211 rays; h failures=0 incomplete=0"
   },
   {
     "check": "V13",
@@ -309,13 +309,13 @@
     "check": "V10",
     "config": "C3",
     "passed": true,
-    "detail": "sampled rays=1211 failures=0 max |gpp|/E\u00b2=2.528e-11 "
+    "detail": "sampled rays=1211 failures=0 incomplete=0 max |gpp|/E\u00b2=2.528e-11"
   },
   {
     "check": "V11",
     "config": "C3",
     "passed": true,
-    "detail": "max |g p p|/E\u00b2=2.528e-11 (limit 1e-10) on 1211 rays; h failures=0"
+    "detail": "max |g p p|/E\u00b2=2.528e-11 (limit 1e-10) on 1211 rays; h failures=0 incomplete=0"
   },
   {
     "check": "V13",
@@ -351,13 +351,13 @@
     "check": "V10",
     "config": "C4",
     "passed": true,
-    "detail": "sampled rays=1211 failures=0 max |gpp|/E\u00b2=2.178e-11 "
+    "detail": "sampled rays=1211 failures=0 incomplete=0 max |gpp|/E\u00b2=2.178e-11"
   },
   {
     "check": "V11",
     "config": "C4",
     "passed": true,
-    "detail": "max |g p p|/E\u00b2=2.178e-11 (limit 1e-10) on 1211 rays; h failures=0"
+    "detail": "max |g p p|/E\u00b2=2.178e-11 (limit 1e-10) on 1211 rays; h failures=0 incomplete=0"
   },
   {
     "check": "V13",
@@ -393,13 +393,13 @@
     "check": "V10",
     "config": "C5",
     "passed": true,
-    "detail": "sampled rays=1211 failures=0 max |gpp|/E\u00b2=1.390e-11 "
+    "detail": "sampled rays=1211 failures=0 incomplete=0 max |gpp|/E\u00b2=1.390e-11"
   },
   {
     "check": "V11",
     "config": "C5",
     "passed": true,
-    "detail": "max |g p p|/E\u00b2=1.390e-11 (limit 1e-10) on 1211 rays; h failures=0"
+    "detail": "max |g p p|/E\u00b2=1.390e-11 (limit 1e-10) on 1211 rays; h failures=0 incomplete=0"
   },
   {
     "check": "V13",
@@ -435,13 +435,13 @@
     "check": "V10",
     "config": "C6",
     "passed": true,
-    "detail": "sampled rays=1211 failures=0 max |gpp|/E\u00b2=1.564e-11 "
+    "detail": "sampled rays=1211 failures=0 incomplete=0 max |gpp|/E\u00b2=1.564e-11"
   },
   {
     "check": "V11",
     "config": "C6",
     "passed": true,
-    "detail": "max |g p p|/E\u00b2=1.564e-11 (limit 1e-10) on 1211 rays; h failures=0"
+    "detail": "max |g p p|/E\u00b2=1.564e-11 (limit 1e-10) on 1211 rays; h failures=0 incomplete=0"
   },
   {
     "check": "V13",
@@ -477,13 +477,13 @@
     "check": "V10",
     "config": "C7",
     "passed": true,
-    "detail": "sampled rays=1211 failures=0 max |gpp|/E\u00b2=3.104e-12 "
+    "detail": "sampled rays=1211 failures=0 incomplete=0 max |gpp|/E\u00b2=3.104e-12"
   },
   {
     "check": "V11",
     "config": "C7",
     "passed": true,
-    "detail": "max |g p p|/E\u00b2=3.104e-12 (limit 1e-10) on 1211 rays; h failures=0"
+    "detail": "max |g p p|/E\u00b2=3.104e-12 (limit 1e-10) on 1211 rays; h failures=0 incomplete=0"
   },
   {
     "check": "V13",
@@ -519,13 +519,13 @@
     "check": "V10",
     "config": "C8",
     "passed": true,
-    "detail": "sampled rays=1211 failures=0 max |gpp|/E\u00b2=3.475e-12 "
+    "detail": "sampled rays=1211 failures=0 incomplete=0 max |gpp|/E\u00b2=3.475e-12"
   },
   {
     "check": "V11",
     "config": "C8",
     "passed": true,
-    "detail": "max |g p p|/E\u00b2=3.475e-12 (limit 1e-10) on 1211 rays; h failures=0"
+    "detail": "max |g p p|/E\u00b2=3.475e-12 (limit 1e-10) on 1211 rays; h failures=0 incomplete=0"
   },
   {
     "check": "V13",
@@ -567,13 +567,13 @@
     "check": "V10",
     "config": "C9",
     "passed": true,
-    "detail": "sampled rays=1211 failures=0 max |gpp|/E\u00b2=5.238e-12 "
+    "detail": "sampled rays=1211 failures=0 incomplete=0 max |gpp|/E\u00b2=5.238e-12"
   },
   {
     "check": "V11",
     "config": "C9",
     "passed": true,
-    "detail": "max |g p p|/E\u00b2=5.238e-12 (limit 1e-10) on 1211 rays; h failures=0"
+    "detail": "max |g p p|/E\u00b2=5.238e-12 (limit 1e-10) on 1211 rays; h failures=0 incomplete=0"
   },
   {
     "check": "V13",
@@ -651,13 +651,13 @@
     "check": "V10",
     "config": "C0",
     "passed": true,
-    "detail": "sampled rays=1003 failures=0 max |gpp|/E\u00b2=1.988e-13 "
+    "detail": "sampled rays=1003 failures=0 incomplete=0 max |gpp|/E\u00b2=1.988e-13"
   },
   {
     "check": "V11",
     "config": "C0",
     "passed": true,
-    "detail": "max |g p p|/E\u00b2=1.988e-13 (limit 1e-10) on 1003 rays; h failures=0"
+    "detail": "max |g p p|/E\u00b2=1.988e-13 (limit 1e-10) on 1003 rays; h failures=0 incomplete=0"
   },
   {
     "check": "V13",

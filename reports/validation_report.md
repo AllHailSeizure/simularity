@@ -41,65 +41,65 @@ Failures: 0
 | V9 | C1 | pass | vs elliptic n=1000 bad=0 max ang=4.669e-12 |
 | V4 | C1 | pass | n=192 misses=0 |
 | V8 | C1 | pass | n=1000 bad=0 max ang=1.070e-15 |
-| V10 | C1 | pass | sampled rays=1211 failures=0 max /gpp//E²=2.866e-12  |
-| V11 | C1 | pass | max /g p p//E²=2.866e-12 (limit 1e-10) on 1211 rays; h failures=0 |
+| V10 | C1 | pass | sampled rays=1211 failures=0 incomplete=0 max /gpp//E²=2.866e-12 |
+| V11 | C1 | pass | max /g p p//E²=2.866e-12 (limit 1e-10) on 1211 rays; h failures=0 incomplete=0 |
 | V13 | C1 | pass | max vs reference=3.853e-14 spread=3.456e-15 max /w+E/=1.110e-16 |
 | V3 | C2 | pass | n=1000/1000 missing=0 class_bad=0 max ang=9.452e-13 (limit 1e-08) |
 | V9 | C2 | pass | vs elliptic n=1000 bad=0 max ang=9.452e-13 |
 | V4 | C2 | pass | n=192 misses=0 |
 | V8 | C2 | pass | n=1000 bad=0 max ang=7.983e-16 |
-| V10 | C2 | pass | sampled rays=1211 failures=0 max /gpp//E²=2.111e-12  |
-| V11 | C2 | pass | max /g p p//E²=2.111e-12 (limit 1e-10) on 1211 rays; h failures=0 |
+| V10 | C2 | pass | sampled rays=1211 failures=0 incomplete=0 max /gpp//E²=2.111e-12 |
+| V11 | C2 | pass | max /g p p//E²=2.111e-12 (limit 1e-10) on 1211 rays; h failures=0 incomplete=0 |
 | V13 | C2 | pass | max vs reference=1.551e-13 spread=8.366e-14 max /w+E/=4.208e-14 |
 | V3 | C3 | pass | n=1000/1000 missing=0 class_bad=0 max ang=3.373e-12 (limit 1e-08) |
 | V9 | C3 | n/a | zero-spin limit is C1 and C2 |
 | V4 | C3 | pass | n=192 misses=0 |
 | V8 | C3 | pass | n=1000 bad=0 max ang=8.630e-16 |
-| V10 | C3 | pass | sampled rays=1211 failures=0 max /gpp//E²=2.528e-11  |
-| V11 | C3 | pass | max /g p p//E²=2.528e-11 (limit 1e-10) on 1211 rays; h failures=0 |
+| V10 | C3 | pass | sampled rays=1211 failures=0 incomplete=0 max /gpp//E²=2.528e-11 |
+| V11 | C3 | pass | max /g p p//E²=2.528e-11 (limit 1e-10) on 1211 rays; h failures=0 incomplete=0 |
 | V13 | C3 | pass | max vs reference=5.443e-14 spread=4.302e-15 max /w+E/=3.331e-16 |
 | V3 | C4 | pass | n=1000/1000 missing=0 class_bad=0 max ang=1.125e-12 (limit 1e-08) |
 | V9 | C4 | n/a | zero-spin limit is C1 and C2 |
 | V4 | C4 | pass | n=192 misses=0 |
 | V8 | C4 | pass | n=1000 bad=0 max ang=9.670e-16 |
-| V10 | C4 | pass | sampled rays=1211 failures=0 max /gpp//E²=2.178e-11  |
-| V11 | C4 | pass | max /g p p//E²=2.178e-11 (limit 1e-10) on 1211 rays; h failures=0 |
+| V10 | C4 | pass | sampled rays=1211 failures=0 incomplete=0 max /gpp//E²=2.178e-11 |
+| V11 | C4 | pass | max /g p p//E²=2.178e-11 (limit 1e-10) on 1211 rays; h failures=0 incomplete=0 |
 | V13 | C4 | pass | max vs reference=2.571e-13 spread=1.335e-13 max /w+E/=5.185e-14 |
 | V3 | C5 | pass | n=1000/1000 missing=0 class_bad=0 max ang=5.704e-12 (limit 1e-08) |
 | V9 | C5 | n/a | zero-spin limit is C1 and C2 |
 | V4 | C5 | pass | n=192 misses=0 |
 | V8 | C5 | pass | n=1000 bad=0 max ang=8.668e-16 |
-| V10 | C5 | pass | sampled rays=1211 failures=0 max /gpp//E²=1.390e-11  |
-| V11 | C5 | pass | max /g p p//E²=1.390e-11 (limit 1e-10) on 1211 rays; h failures=0 |
+| V10 | C5 | pass | sampled rays=1211 failures=0 incomplete=0 max /gpp//E²=1.390e-11 |
+| V11 | C5 | pass | max /g p p//E²=1.390e-11 (limit 1e-10) on 1211 rays; h failures=0 incomplete=0 |
 | V13 | C5 | pass | max vs reference=5.559e-14 spread=1.063e-14 max /w+E/=0.000e+00 |
 | V3 | C6 | pass | n=1000/1000 missing=0 class_bad=0 max ang=3.001e-12 (limit 1e-08) |
 | V9 | C6 | n/a | zero-spin limit is C1 and C2 |
 | V4 | C6 | pass | n=192 misses=0 |
 | V8 | C6 | n/a | not an equatorial configuration |
-| V10 | C6 | pass | sampled rays=1211 failures=0 max /gpp//E²=1.564e-11  |
-| V11 | C6 | pass | max /g p p//E²=1.564e-11 (limit 1e-10) on 1211 rays; h failures=0 |
+| V10 | C6 | pass | sampled rays=1211 failures=0 incomplete=0 max /gpp//E²=1.564e-11 |
+| V11 | C6 | pass | max /g p p//E²=1.564e-11 (limit 1e-10) on 1211 rays; h failures=0 incomplete=0 |
 | V13 | C6 | pass | max vs reference=7.819e-14 spread=1.706e-14 max /w+E/=3.331e-16 |
 | V3 | C7 | pass | n=1000/1000 missing=0 class_bad=0 max ang=2.135e-12 (limit 1e-08) |
 | V9 | C7 | n/a | zero-spin limit is C1 and C2 |
 | V4 | C7 | pass | n=192 misses=0 |
 | V8 | C7 | n/a | not an equatorial configuration |
-| V10 | C7 | pass | sampled rays=1211 failures=0 max /gpp//E²=3.104e-12  |
-| V11 | C7 | pass | max /g p p//E²=3.104e-12 (limit 1e-10) on 1211 rays; h failures=0 |
+| V10 | C7 | pass | sampled rays=1211 failures=0 incomplete=0 max /gpp//E²=3.104e-12 |
+| V11 | C7 | pass | max /g p p//E²=3.104e-12 (limit 1e-10) on 1211 rays; h failures=0 incomplete=0 |
 | V13 | C7 | pass | max vs reference=1.081e-12 spread=5.325e-14 max /w+E/=4.441e-16 |
 | V3 | C8 | pass | n=1000/1000 missing=0 class_bad=0 max ang=4.030e-12 (limit 1e-08) |
 | V9 | C8 | n/a | zero-spin limit is C1 and C2 |
 | V4 | C8 | pass | n=192 misses=0 |
 | V8 | C8 | pass | n=1000 bad=0 max ang=7.473e-16 |
-| V10 | C8 | pass | sampled rays=1211 failures=0 max /gpp//E²=3.475e-12  |
-| V11 | C8 | pass | max /g p p//E²=3.475e-12 (limit 1e-10) on 1211 rays; h failures=0 |
+| V10 | C8 | pass | sampled rays=1211 failures=0 incomplete=0 max /gpp//E²=3.475e-12 |
+| V11 | C8 | pass | max /g p p//E²=3.475e-12 (limit 1e-10) on 1211 rays; h failures=0 incomplete=0 |
 | V13 | C8 | pass | max vs reference=5.002e-14 spread=4.098e-15 max /w+E/=1.110e-16 |
 | V3 | C9 | pass | n=1000/1000 missing=0 class_bad=0 max ang=4.191e-12 (limit 1e-08) |
 | V3 | C9-pixel-219-243 | pass | integer pixel (219, 243) radial separation 0.14636279578455555°; ang=5.675e-14 |
 | V9 | C9 | n/a | zero-spin limit is C1 and C2 |
 | V4 | C9 | pass | n=192 misses=0 |
 | V8 | C9 | n/a | not an equatorial configuration |
-| V10 | C9 | pass | sampled rays=1211 failures=0 max /gpp//E²=5.238e-12  |
-| V11 | C9 | pass | max /g p p//E²=5.238e-12 (limit 1e-10) on 1211 rays; h failures=0 |
+| V10 | C9 | pass | sampled rays=1211 failures=0 incomplete=0 max /gpp//E²=5.238e-12 |
+| V11 | C9 | pass | max /g p p//E²=5.238e-12 (limit 1e-10) on 1211 rays; h failures=0 incomplete=0 |
 | V13 | C9 | pass | max vs reference=9.566e-14 spread=2.263e-14 max /w+E/=2.220e-16 |
 | V7 | C3/C5 | pass | n=1000 bad=0 max ang=0.000e+00 |
 | V7 | C0 | n/a | spin reversal is the C3/C5 pair |
@@ -112,8 +112,8 @@ Failures: 0
 | V7 | C9 | n/a | spin reversal is the C3/C5 pair |
 | V3 | C9-synthetic | pass | index-51 stand-in radial sep 0.16564° at ψ=51°; ang=1.063e-12 |
 | V8 | C0 | pass | n=1000 bad=0 max ang=9.751e-16 |
-| V10 | C0 | pass | sampled rays=1003 failures=0 max /gpp//E²=1.988e-13  |
-| V11 | C0 | pass | max /g p p//E²=1.988e-13 (limit 1e-10) on 1003 rays; h failures=0 |
+| V10 | C0 | pass | sampled rays=1003 failures=0 incomplete=0 max /gpp//E²=1.988e-13 |
+| V11 | C0 | pass | max /g p p//E²=1.988e-13 (limit 1e-10) on 1003 rays; h failures=0 incomplete=0 |
 | V13 | C0 | pass | max vs reference=4.249e-14 spread=3.310e-14 max /w+E/=1.910e-14 |
 | V12 | C0 | n/a | class mask is scored with the renders and the flat count |
 | V5 | C0 | n/a | no critical curve |

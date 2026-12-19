@@ -216,6 +216,40 @@ def _angle(trace, reference) -> float:
     return great_circle(trace["theta"], trace["phi"], reference["theta"], reference["phi"])
 
 
+def _worker_trace(by_id: dict, identifier: str):
+    """Return ``(trace, reason)``. ``trace`` is None when the result cannot be scored."""
+    item = by_id.get(identifier)
+    if item is None:
+        return None, f"{identifier} missing"
+    if item.get("error"):
+        return None, f"{identifier} error={item['error']}"
+    traces = item.get("traces") or []
+    if not traces:
+        return None, f"{identifier} missing trace"
+    return traces[0], ""
+
+
+def _constraint_sample_problem(trace, cfg) -> str | None:
+    """Why a requested constraint sample cannot be scored, or None if it can."""
+    if trace.get("failure"):
+        return f"failure={trace['failure']}"
+    if trace.get("class") == "unresolved":
+        return "unresolved"
+    steps = trace.get("steps") or 0
+    # The flat radial shortcut finishes without an integrator step. Every other
+    # requested sample, including a captured ray traced up to the horizon, must
+    # record at least one step and the constraint measurements.
+    flat_shortcut = (
+        cfg.flat and trace.get("class") == "escaped"
+        and trace.get("theta") is not None and not trace.get("failure")
+    )
+    if steps <= 0 and not flat_shortcut:
+        return "zero-step integration"
+    if any(trace.get(key) is None for key in ("h", "k_rel", "k_abs", "k0")):
+        return "missing constraint measurement"
+    return None
+
+
 def _constraint_ok(trace, cfg) -> tuple[bool, bool, str]:
     """Return ``(carter_ok, hamiltonian_ok, note)``."""
     if trace["h"] is None:
@@ -253,17 +287,27 @@ def run_suite() -> Report:
         results = list(pool.map(run_spec, specs, chunksize=4))
     print(f"Validation rays finished in {time.perf_counter() - started:.1f}s", flush=True)
     by_id = {item["id"]: item for item in results}
-    _score_samples(report, pixels, by_id)
-    _score_edges(report)
-    _masks(report)
-    _principal_and_eta(report)
-    if os.environ.get("M1_SKIP_RENDERS"):
-        report.add("V1", "C0", None, "renders skipped by M1_SKIP_RENDERS")
-        _write(report, {})
-        return report
-    images = _renders(report)
-    _score_images(report, images)
-    _timing(report, images)
+    images = {}
+    try:
+        if len(by_id) != len(specs):
+            report.add(
+                "suite", "results", False,
+                f"worker results {len(by_id)} != requested rays {len(specs)}",
+            )
+        _score_samples(report, pixels, by_id)
+        _score_edges(report)
+        _masks(report)
+        _principal_and_eta(report)
+        if os.environ.get("M1_SKIP_RENDERS"):
+            report.add("V1", "C0", None, "renders skipped by M1_SKIP_RENDERS")
+            _write(report, {})
+            return report
+        images = _renders(report)
+        _score_images(report, images)
+        _timing(report, images)
+    except Exception as exc:
+        # A scorer crash must not leave the previous all-pass report in place.
+        report.add("suite", "scoring", False, f"{type(exc).__name__}: {exc}")
     _write(report, images)
     return report
 
@@ -464,16 +508,16 @@ def _score_samples(report: Report, pixels: dict, by_id: dict):
         class_bad = 0
         missing = 0
         for i, j in pixels["pixels"][name]:
-            item = by_id[f"v3:{name}:{i}:{j}"]
-            if item["error"] or not item["traces"]:
+            item = by_id.get(f"v3:{name}:{i}:{j}")
+            trace, _reason = _worker_trace(by_id, f"v3:{name}:{i}:{j}")
+            if item is None or trace is None:
                 missing += 1
                 continue
-            trace = item["traces"][0]
             ref = item["reference"]
             if ref is None or trace["class"] != ref["class"] or trace["class"] != "escaped":
                 class_bad += 1
                 continue
-            if not math.isfinite(trace["theta"] or math.nan):
+            if trace["steps"] <= 0 or not math.isfinite(trace["theta"] or math.nan):
                 missing += 1
                 continue
             angles.append(_angle(trace, ref))
@@ -487,11 +531,12 @@ def _score_samples(report: Report, pixels: dict, by_id: dict):
             f"n={len(angles)}/{eligible} missing={missing} class_bad={class_bad} "
             f"max ang={worst:.3e} (limit {V3_ANGLE:.0e})",
         )
-        if name == "C9" and "v3:C9:219:243" in by_id:
-            item = by_id["v3:C9:219:243"]
+        if name == "C9":
+            item = by_id.get("v3:C9:219:243")
             sep = pixels["meta"].get("C9_pixel_219_243_deg")
-            if item["error"] or not item["traces"] or item["reference"] is None:
-                report.add("V3", "C9-pixel-219-243", False, f"regression failed to run ({item['error']})")
+            trace, reason = _worker_trace(by_id, "v3:C9:219:243")
+            if item is None or trace is None or item.get("reference") is None:
+                report.add("V3", "C9-pixel-219-243", False, f"regression failed to run ({reason})")
             else:
                 trace = item["traces"][0]
                 ang = _angle(trace, item["reference"]) if trace["class"] == "escaped" else math.inf
@@ -504,10 +549,10 @@ def _score_samples(report: Report, pixels: dict, by_id: dict):
             elliptic_angles = []
             elliptic_bad = 0
             for i, j in pixels["pixels"][name]:
-                item = by_id[f"v3:{name}:{i}:{j}"]
-                ell = item.get("elliptic")
-                trace = item["traces"][0] if item["traces"] else None
-                if ell is None or trace is None or trace["class"] != "escaped":
+                item = by_id.get(f"v3:{name}:{i}:{j}")
+                trace, _reason = _worker_trace(by_id, f"v3:{name}:{i}:{j}")
+                ell = None if item is None else item.get("elliptic")
+                if ell is None or trace is None or trace["class"] != "escaped" or trace["steps"] <= 0:
                     elliptic_bad += 1
                     continue
                 elliptic_angles.append(great_circle(
@@ -595,16 +640,25 @@ def _score_v4(report, name, by_id):
     n = 0
     for k in range(_v4_angles()):
         for delta_deg in (0.1, 0.01, 0.001):
-            item = by_id[f"v4:{name}:{k}:{delta_deg}"]
+            item = by_id.get(f"v4:{name}:{k}:{delta_deg}")
             n += 1
             bound = V4_ANGLE_AT_0_1_DEG * (0.1 / delta_deg)
-            if item["error"] or item["reference"] is None or len(item["traces"]) < 2:
+            if (
+                item is None or item.get("error") or item.get("reference") is None
+                or len(item.get("traces") or []) < 2
+            ):
                 misses.append(f"k={k} δ={delta_deg} failed to run")
                 continue
-            loose = next(t for t in item["traces"] if t["rtol"] == V4_RTOL_LOOSE)
-            tight = next(t for t in item["traces"] if t["rtol"] == V4_RTOL_TIGHT)
+            loose = next((t for t in item["traces"] if t["rtol"] == V4_RTOL_LOOSE), None)
+            tight = next((t for t in item["traces"] if t["rtol"] == V4_RTOL_TIGHT), None)
+            if loose is None or tight is None:
+                misses.append(f"k={k} δ={delta_deg} missing tolerance trace")
+                continue
             if loose["class"] != "escaped" or tight["class"] != "escaped":
                 misses.append(f"k={k} δ={delta_deg} class {tight['class']}")
+                continue
+            if loose["steps"] <= 0 or tight["steps"] <= 0:
+                misses.append(f"k={k} δ={delta_deg} zero-step integration")
                 continue
             err_l = _angle(loose, item["reference"])
             err_t = _angle(tight, item["reference"])
@@ -634,19 +688,23 @@ def _score_v8(report, name, pixels, by_id):
     bad = 0
     for i, j in pairs:
         if name == "C0":
-            first = by_id.get(f"v8a:{name}:{i}:{j}")
+            first_id = f"v8a:{name}:{i}:{j}"
         else:
-            first = by_id.get(f"v3:{name}:{i}:{j}")
-        second = by_id.get(f"v8b:{name}:{i}:{j}")
-        if first is None or second is None or not first["traces"] or not second["traces"]:
+            first_id = f"v3:{name}:{i}:{j}"
+        a, _reason_a = _worker_trace(by_id, first_id)
+        b, _reason_b = _worker_trace(by_id, f"v8b:{name}:{i}:{j}")
+        if a is None or b is None:
             bad += 1
             continue
-        a = first["traces"][0]
-        b = second["traces"][0]
         if a["class"] != b["class"]:
             bad += 1
             continue
         if a["class"] != "escaped":
+            continue
+        if a["theta"] is None or b["theta"] is None or a["steps"] <= 0 or (
+            b["steps"] <= 0 and not CONFIGS[name].flat
+        ):
+            bad += 1
             continue
         err = great_circle(b["theta"], b["phi"], math.pi - a["theta"], a["phi"])
         worst = max(worst, err)
@@ -661,12 +719,21 @@ def _score_v7(report, pixels, by_id):
     n = 0
     for i, j in pixels["pixels"]["C3"]:
         n += 1
-        left = by_id[f"v3:C3:{i}:{j}"]["traces"][0]
-        right = by_id[f"v7:{i}:{j}"]["traces"][0]
+        left, _left_reason = _worker_trace(by_id, f"v3:C3:{i}:{j}")
+        right, _right_reason = _worker_trace(by_id, f"v7:{i}:{j}")
+        if left is None or right is None:
+            bad += 1
+            continue
         if left["class"] != right["class"]:
             bad += 1
             continue
         if left["class"] != "escaped":
+            continue
+        if (
+            left["theta"] is None or right["theta"] is None
+            or left["steps"] <= 0 or right["steps"] <= 0
+        ):
+            bad += 1
             continue
         err = great_circle(right["theta"], right["phi"], left["theta"], -left["phi"])
         worst = max(worst, err)
@@ -688,27 +755,53 @@ def _score_v10_sample(report, name, pixels, by_id):
     ids = []
     if name != "C0":
         ids.extend(f"v3:{name}:{i}:{j}" for i, j in pixels["pixels"][name])
-        ids.extend(f"cap:{name}:{i}:{j}" for i, j in [] )
     else:
         ids.extend(f"v8a:{name}:{i}:{j}" for i, j in pixels.get("c0_pairs", []))
-    # Captured samples and V4 tight traces and V13.
+    # Captured samples and the three handoff rays are requested explicitly.
+    # A missing id is a failure, not an absent contribution.
     prefix_cap = f"cap:{name}:"
-    for identifier, item in by_id.items():
-        if identifier.startswith(prefix_cap) or identifier.startswith(f"v13:{name}:"):
-            ids.append(identifier)
-        if identifier.startswith(f"v4:{name}:"):
-            ids.append(identifier)
+    incomplete_caps = 0
+    if name != "C0":
+        cap_ids = [identifier for identifier in by_id if identifier.startswith(prefix_cap)]
+        ids.extend(cap_ids)
+        if len(cap_ids) != 16:
+            incomplete_caps = abs(16 - len(cap_ids))
+        for k in range(_v4_angles()):
+            for delta_deg in (0.1, 0.01, 0.001):
+                ids.append(f"v4:{name}:{k}:{delta_deg}")
+    cfg_for_handoff = CONFIGS[name]
+    for radius in (2.0 * cfg_for_handoff.r_o, 5.0 * cfg_for_handoff.r_o, 10.0 * cfg_for_handoff.r_o):
+        ids.append(f"v13:{name}:{radius}")
     seen = set()
+    incomplete = incomplete_caps
+    incomplete_note = ""
+    if incomplete_caps:
+        incomplete_note = f"captured samples present={16 - incomplete_caps}/16"
     for identifier in ids:
-        if identifier in seen or identifier not in by_id:
+        if identifier in seen:
             continue
         seen.add(identifier)
-        item = by_id[identifier]
+        item = by_id.get(identifier)
+        if item is None or item.get("error") or not item.get("traces"):
+            incomplete += 1
+            if not incomplete_note:
+                reason = "missing" if item is None else (item.get("error") or "missing trace")
+                incomplete_note = f"{identifier} {reason}"
+            continue
         traces = item["traces"]
         if identifier.startswith("v4:"):
             traces = [t for t in traces if t["rtol"] == V4_RTOL_TIGHT]
+            if len(traces) != 1:
+                incomplete += 1
+                if not incomplete_note:
+                    incomplete_note = f"{identifier} missing tight trace"
+                continue
         for trace in traces:
-            if trace["steps"] <= 0:
+            problem = _constraint_sample_problem(trace, cfg)
+            if problem is not None:
+                incomplete += 1
+                if not incomplete_note:
+                    incomplete_note = f"{identifier} {problem}"
                 continue
             n += 1
             k_ok, h_ok, note = _constraint_ok(trace, cfg)
@@ -719,12 +812,14 @@ def _score_v10_sample(report, name, pixels, by_id):
                 k_bad += 1
                 worst_note = note
     report.add(
-        "V10", name, k_bad == 0 and n > 0,
-        f"sampled rays={n} failures={k_bad} max |gpp|/E²={worst_h:.3e} {worst_note}",
+        "V10", name, k_bad == 0 and incomplete == 0 and n > 0,
+        f"sampled rays={n} failures={k_bad} incomplete={incomplete} "
+        f"max |gpp|/E²={worst_h:.3e} {worst_note} {incomplete_note}".rstrip(),
     )
     report.add(
-        "V11", name, h_bad == 0 and n > 0 and worst_h <= H_TOL,
-        f"max |g p p|/E²={worst_h:.3e} (limit {H_TOL:.0e}) on {n} rays; h failures={h_bad}",
+        "V11", name, h_bad == 0 and incomplete == 0 and n > 0 and worst_h <= H_TOL,
+        f"max |g p p|/E²={worst_h:.3e} (limit {H_TOL:.0e}) on {n} rays; "
+        f"h failures={h_bad} incomplete={incomplete}",
     )
 
 
@@ -734,13 +829,16 @@ def _score_v13(report, name, by_id):
     traces = []
     ref = None
     for radius in radii:
-        item = by_id[f"v13:{name}:{radius}"]
-        if item["error"] or not item["traces"]:
-            report.add("V13", name, False, f"handoff {radius} error={item['error']}")
+        trace, reason = _worker_trace(by_id, f"v13:{name}:{radius}")
+        item = by_id.get(f"v13:{name}:{radius}")
+        if trace is None:
+            report.add("V13", name, False, f"handoff {radius} {reason}")
             return
-        trace = item["traces"][0]
         if trace["class"] != "escaped" or trace["theta"] is None:
             report.add("V13", name, False, f"handoff {radius} class {trace['class']} failure={trace['failure']}")
+            return
+        if trace["steps"] <= 0 and not cfg.flat:
+            report.add("V13", name, False, f"handoff {radius} zero-step integration")
             return
         traces.append(trace)
         if item.get("reference"):
@@ -769,11 +867,12 @@ def _score_v13(report, name, by_id):
 
 
 def _score_synthetic(report, by_id):
-    item = by_id["synthetic:C9"]
-    trace = item["traces"][0]
-    ref = item["reference"]
-    if item["error"] or ref is None or trace["class"] != "escaped":
-        report.add("V3", "C9-synthetic", False, f"error={item['error']} class={trace['class']}")
+    trace, reason = _worker_trace(by_id, "synthetic:C9")
+    item = by_id.get("synthetic:C9")
+    ref = None if item is None else item.get("reference")
+    if trace is None or ref is None or trace["class"] != "escaped" or trace["steps"] <= 0:
+        klass = None if trace is None else trace["class"]
+        report.add("V3", "C9-synthetic", False, f"{reason or 'trace unusable'} class={klass}")
         return
     ang = _angle(trace, ref)
     report.add(
