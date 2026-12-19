@@ -1,0 +1,16 @@
+{
+  "wall_seconds": 3295.887951823999,
+  "core_seconds": 13181.178262343008,
+  "n_captured": 23160,
+  "n_escaped": 1025416,
+  "n_unresolved": 0,
+  "n_steps": 125683175,
+  "max_h": 1.347309830635214e-12,
+  "max_k_rel": 3.0613963936108426e-12,
+  "max_k_abs_dimless": 6.551116283651825e-10,
+  "max_k_abs_small": 0.0,
+  "rtol": 1e-13,
+  "atol": 1e-14,
+  "scipy": "1.18.1",
+  "rtol_effective": 1e-13
+}
