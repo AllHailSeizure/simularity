@@ -83,18 +83,42 @@ def _load_render_final():
     return module
 
 
-def _fake_render(differ: bool):
+def _fake_render(differ: bool = False, defect: str | None = None):
     from m1.settings import VALIDATION_RTOL
 
     def render(cfg, width, height, rtol, atol, workers=None):
-        frame = _split_frame(differ and rtol != VALIDATION_RTOL)
+        is_cheap = rtol != VALIDATION_RTOL
+        frame = _split_frame(differ and is_cheap)
+        rgb = frame["rgb"]
+        mask = frame["mask"].copy()
+        unresolved = []
+        n_unresolved = 0
+        n_steps = 8
+        n_escaped = 16
+        if defect == "unresolved":
+            rgb = np.zeros(mask.shape + (3,), dtype=np.uint8)
+            rgb[:] = (255, 0, 0)
+            mask[:] = 128
+            unresolved = [(i, j) for j in range(mask.shape[0]) for i in range(mask.shape[1])]
+            n_unresolved = len(unresolved)
+            n_steps = 0
+            n_escaped = 0
+        elif defect == "cheap-count" and is_cheap:
+            # Pixels and the class mask still match the tight frame.
+            n_unresolved = 4
+        elif defect == "tight-count" and not is_cheap:
+            n_unresolved = 4
+        elif defect == "zero-step":
+            n_steps = 0
         return {
-            "rgb": frame["rgb"],
-            "mask": frame["mask"],
+            "rgb": rgb,
+            "mask": mask,
             "core_seconds": 0.0,
             "n_captured": 0,
-            "n_escaped": 16,
-            "n_unresolved": 0,
+            "n_escaped": n_escaped,
+            "n_unresolved": n_unresolved,
+            "unresolved": unresolved,
+            "n_steps": n_steps,
             "max_h": 0.0,
             "max_k_rel": 0.0,
             "max_k_abs_dimless": 0.0,
@@ -105,16 +129,16 @@ def _fake_render(differ: bool):
     return render
 
 
-def _run_final(tmp_path, differ: bool) -> tuple[int, list]:
+def _run_final(tmp_path, differ: bool = False, defect: str | None = None) -> tuple[int, list]:
     module = _load_render_final()
     module.ROOT = tmp_path
     reports = tmp_path / "reports"
-    reports.mkdir()
+    reports.mkdir(exist_ok=True)
     (reports / "calibrated_settings.json").write_text(json.dumps({
         "cheap": {"rtol": 1e-8, "atol": 1e-10, "name": "loose"},
         "tight": {"rtol": 1e-13, "atol": 1e-14},
     }))
-    module.render_configuration = _fake_render(differ)
+    module.render_configuration = _fake_render(differ, defect)
     code = module.main(["C0", "C1"])
     path = tmp_path / "renders" / "1024" / "comparison.json"
     assert path.exists()
@@ -133,3 +157,29 @@ def test_final_render_exits_zero_when_every_comparison_passes(tmp_path):
     assert code == 0
     assert rows
     assert all(row["passed"] is True for row in rows)
+
+
+def test_identical_unresolved_frames_fail_the_final_render(tmp_path):
+    code, rows = _run_final(tmp_path, defect="unresolved")
+    assert code != 0
+    assert rows
+    assert all(row["passed"] is False for row in rows)
+    assert all(row["off_edge"] == 0 and row["class_mask_diffs"] == 0 for row in rows)
+    assert all(row["frame_problem"] for row in rows)
+
+
+def test_one_frame_failing_population_validation_fails_the_final_render(tmp_path):
+    for defect in ("cheap-count", "tight-count"):
+        code, rows = _run_final(tmp_path, defect=defect)
+        assert code != 0
+        assert all(row["passed"] is False for row in rows)
+        assert all(row["off_edge"] == 0 and row["class_mask_diffs"] == 0 for row in rows)
+        assert all("unresolved population inconsistent" in row["frame_problem"] for row in rows)
+
+
+def test_zero_step_final_frames_fail_even_when_pixels_agree(tmp_path):
+    code, rows = _run_final(tmp_path, defect="zero-step")
+    assert code != 0
+    assert all(row["passed"] is False for row in rows)
+    assert all(row["off_edge"] == 0 for row in rows)
+    assert all("not integrated" in row["frame_problem"] for row in rows)

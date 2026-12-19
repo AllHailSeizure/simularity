@@ -24,8 +24,29 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from m1.configs import CONFIG_ORDER, CONFIGS  # noqa: E402
-from m1.render import colour_difference, render_configuration, shadow_edge  # noqa: E402
+from m1.render import (  # noqa: E402
+    colour_difference,
+    render_configuration,
+    shadow_edge,
+    unresolved_population,
+)
 from m1.settings import VALIDATION_ATOL, VALIDATION_RTOL  # noqa: E402
+
+
+def _frame_problem(cfg, image) -> str | None:
+    """Why a final frame cannot support the pixel comparison.
+
+    Identical unresolved frames have the same colours and masks. The pixel
+    rule then passes unless the unresolved population is checked first, with
+    the same limit the 512² suite uses. Escaped pixels that never took a step
+    likewise leave the diagnostic maxima at zero and are not a finished render.
+    """
+    population = unresolved_population(cfg, image)
+    if population["problem"]:
+        return population["problem"]
+    if int(image.get("n_escaped") or 0) > 0 and int(image.get("n_steps") or 0) <= 0:
+        return "escaped pixels were not integrated"
+    return None
 
 
 def main(argv=None) -> int:
@@ -62,6 +83,7 @@ def main(argv=None) -> int:
                 "n_captured": image["n_captured"],
                 "n_escaped": image["n_escaped"],
                 "n_unresolved": image["n_unresolved"],
+                "n_steps": image["n_steps"],
                 "max_h": image["max_h"],
                 "max_k_rel": image["max_k_rel"],
                 "max_k_abs_dimless": image["max_k_abs_dimless"],
@@ -78,15 +100,27 @@ def main(argv=None) -> int:
         diff = colour_difference(frames["cheap"]["rgb"], frames["tight"]["rgb"], edge)
         class_diff = int(np.count_nonzero(frames["cheap"]["mask"] != frames["tight"]["mask"]))
         limit = 0.01 * diff["n_edge"]
-        passed = diff["off_edge"] == 0 and diff["on_edge"] <= limit
-        row = {"config": name, "passed": passed, "class_mask_diffs": class_diff, **diff, "edge_limit": limit}
+        pixel_ok = diff["off_edge"] == 0 and diff["on_edge"] <= limit
+        cheap_problem = _frame_problem(cfg, frames["cheap"])
+        tight_problem = _frame_problem(cfg, frames["tight"])
+        passed = pixel_ok and cheap_problem is None and tight_problem is None
+        row = {
+            "config": name,
+            "passed": passed,
+            "class_mask_diffs": class_diff,
+            **diff,
+            "edge_limit": limit,
+            "unresolved_cheap": frames["cheap"].get("n_unresolved"),
+            "unresolved_tight": frames["tight"].get("n_unresolved"),
+            "frame_problem": "; ".join(part for part in (cheap_problem, tight_problem) if part),
+        }
         summary.append(row)
-        print(f"  pixel rule {'PASS' if passed else 'FAIL'} {row}", flush=True)
+        print(f"  final {'PASS' if passed else 'FAIL'} {row}", flush=True)
     comparison = out_dir / "comparison.json"
     comparison.write_text(json.dumps(summary, indent=2))
     failed = [row["config"] for row in summary if not row["passed"]]
     if failed:
-        print(f"pixel rule failed for {', '.join(failed)}", flush=True)
+        print(f"final render failed for {', '.join(failed)}", flush=True)
         return 1
     return 0
 

@@ -48,7 +48,7 @@ from m1.metric import metric_at, outer_horizon
 from m1.camera import build_tetrad, trig_from_theta
 from m1.potentials import RayClass, classify_radial, shadow_b_critical_schwarzschild
 from tests.test_r1_r5 import run_reference
-from m1.render import colour_difference, render_configuration, shadow_edge
+from m1.render import colour_difference, render_configuration, shadow_edge, unresolved_population
 from m1.settings import (
     H_TOL,
     K_ABS_TOL,
@@ -241,6 +241,48 @@ def _worker_trace(by_id: dict, identifier: str):
     return traces[0], ""
 
 
+def _finished_integration_problem(result) -> str | None:
+    """Why an integration that was supposed to finish cannot be scored.
+
+    A launch classification and a zero diagnostic maximum are not a finished
+    ray. The initial sample is taken before the first step, so a result that
+    stops immediately can still report ``samples >= 1`` and maxima of zero.
+    """
+    if result is None:
+        return "missing integration"
+    if result.failure:
+        return f"failure={result.failure}"
+    if result.ray_class == "unresolved":
+        return "unresolved"
+    diag = result.diagnostics
+    if diag is None:
+        return "missing diagnostics"
+    if diag.n_steps <= 0:
+        return "zero-step integration"
+    if diag.samples <= 0:
+        return "no constraint sample"
+    return None
+
+
+def _setup_trace_problem(result, cfg) -> str | None:
+    """The setup ray is integrated, including a captured ray.
+
+    ``sample_captured`` is set on that trace, so a captured ray that stops
+    before a step is unfinished. The flat radial shortcut is the straight-line
+    map and records no DOP853 step.
+    """
+    if result is None:
+        return "missing integration"
+    steps = 0 if result.diagnostics is None else result.diagnostics.n_steps
+    flat_shortcut = (
+        cfg.flat and result.ray_class == "escaped"
+        and result.theta is not None and not result.failure and steps <= 0
+    )
+    if flat_shortcut:
+        return None
+    return _finished_integration_problem(result)
+
+
 def _constraint_sample_problem(trace, cfg) -> str | None:
     """Why a requested constraint sample cannot be scored, or None if it can."""
     if trace.get("failure"):
@@ -364,11 +406,19 @@ def _setup(report: Report):
         worst_tetrad = max(worst_tetrad, _tetrad_error(frame))
         # E and L are not evolved. A traced ray must hand them back bitwise.
         from m1.trace import trace_pinhole
-        traced = trace_pinhole(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, cfg.phi_o, 0.2, -0.1,
-                               rtol=1e-8, atol=1e-10)
+        traced = trace_pinhole(
+            cfg.M, cfg.a, cfg.r_o, cfg.theta_o, cfg.phi_o, 0.2, -0.1,
+            rtol=1e-8, atol=1e-10, sample_captured=True,
+        )
         bitwise = traced.E == photon.E and traced.L == photon.L
-        if not bitwise:
-            report.add("setup", name, False, "E or L changed along the Hamiltonian ray")
+        # E and L are copied onto the result before the step loop, so a failed
+        # or zero-step trace still matches the launch constants.
+        problem = _setup_trace_problem(traced, cfg)
+        if problem or not bitwise:
+            reason = problem or "E or L changed along the Hamiltonian ray"
+            if problem and not bitwise:
+                reason = f"{problem}; E or L changed along the Hamiltonian ray"
+            report.add("setup", name, False, reason)
     report.add("setup", "normalisation", worst_norm <= 1e-14, f"max |-p·u − 1|={worst_norm:.3e}")
     report.add("setup", "null0", worst_null <= 1e-14, f"max |g p p|/E² at launch={worst_null:.3e}")
     report.add("setup", "tetrad", worst_tetrad <= 1e-14, f"max |g(e_a,e_b)−η|={worst_tetrad:.3e}")
@@ -1077,25 +1127,51 @@ def _principal_and_eta(report: Report):
         inward.p_r, inward.p_theta, inward.E, inward.L, inward.Q, inward.K,
         kind_in.value, None, VALIDATION_RTOL, VALIDATION_ATOL, 200.0, sample_captured=True,
     )
-    ell = cfg.M
-    dimless = integrated.diagnostics.k_max_abs / (ell * ell * inward.E ** 2)
+    _score_c7_null(report, inward, outward, kind_in, kind_out, integrated)
+
+
+def _score_c7_null(report: Report, inward, outward, kind_in, kind_out, integrated) -> None:
+    """Score both C7 principal-null rows from one finished integration.
+
+    Launch class and a zero drift are not enough. The integration has to
+    complete and record a real constraint sample, or both rows fail.
+    """
+    ell = CONFIGS["C7"].M
+    problem = _finished_integration_problem(integrated)
+    diag = None if integrated is None else integrated.diagnostics
+    if diag is None or not inward.E:
+        dimless = math.inf
+        h_max = math.inf
+    else:
+        dimless = diag.k_max_abs / (ell * ell * inward.E ** 2)
+        h_max = diag.h_max
     eta_ok = inward.eta < 0.0 and outward.eta < 0.0
+    complete = problem is None
     passed = (
         kind_in is RayClass.CAPTURED
         and kind_out is RayClass.ESCAPED
         and eta_ok
+        and complete
         and dimless <= K_ABS_TOL
-        and integrated.diagnostics.h_max <= H_TOL
+        and h_max <= H_TOL
     )
-    report.add(
-        "V12", "C7-eta<0", passed,
+    detail = (
         f"inward {kind_in.value} outward {kind_out.value} η={inward.eta:.6e} "
-        f"|ΔK|/(M²E²)={dimless:.3e} |gpp|/E²={integrated.diagnostics.h_max:.3e}",
+        f"|ΔK|/(M²E²)={dimless:.3e} |gpp|/E²={h_max:.3e}"
     )
-    report.add(
-        "V10", "C7-null", dimless <= K_ABS_TOL and kind_in is RayClass.CAPTURED,
+    if problem:
+        detail += f" integration {problem}"
+    report.add("V12", "C7-eta<0", passed, detail)
+    null_detail = (
         f"principal null K={inward.K:.3e} ξ={inward.xi:.6e} η={inward.eta:.6e} "
-        f"|ΔK|/(M²E²)={dimless:.3e}",
+        f"|ΔK|/(M²E²)={dimless:.3e}"
+    )
+    if problem:
+        null_detail += f" integration {problem}"
+    report.add(
+        "V10", "C7-null",
+        complete and dimless <= K_ABS_TOL and kind_in is RayClass.CAPTURED,
+        null_detail,
     )
 
 
@@ -1142,11 +1218,18 @@ def _renders(report: Report) -> dict:
 def _score_images(report: Report, images: dict):
     # V1 from the tight C0 render.
     c0 = images[("C0", "tight")]
+    c0_integrated = c0.get("n_steps", 0) > 0 or c0.get("n_escaped", 0) == 0
+    c0_detail = (
+        f"max ang={c0['max_flat']:.3e} escaped={c0['n_escaped']} captured={c0['n_captured']} "
+        f"unresolved={c0['n_unresolved']} (limit {V1_ANGLE:.0e}, 512²)"
+    )
+    if not c0_integrated:
+        c0_detail += " no integrated step"
     report.add(
         "V1", "C0",
-        c0["n_unresolved"] == 0 and c0["n_captured"] == 0 and (c0["max_flat"] or 0.0) <= V1_ANGLE,
-        f"max ang={c0['max_flat']:.3e} escaped={c0['n_escaped']} captured={c0['n_captured']} "
-        f"unresolved={c0['n_unresolved']} (limit {V1_ANGLE:.0e}, 512²)",
+        c0["n_unresolved"] == 0 and c0["n_captured"] == 0
+        and (c0["max_flat"] or 0.0) <= V1_ANGLE and c0_integrated,
+        c0_detail,
     )
     for name in CONFIG_ORDER:
         if name != "C0":
@@ -1154,51 +1237,45 @@ def _score_images(report: Report, images: dict):
     # Unresolved half of V12, and image-wide constraints, at the validation tolerance.
     for name in CONFIG_ORDER:
         image = images[(name, "tight")]
-        n = 512 * 512
-        fraction = image["n_unresolved"] / n
-        curve = None if CONFIGS[name].flat else build_curve(
-            CONFIGS[name].M, CONFIGS[name].a, CONFIGS[name].r_o, CONFIGS[name].theta_o,
+        population = unresolved_population(CONFIGS[name], image)
+        detail = (
+            f"unresolved={image['n_unresolved']} fraction={population['fraction']:.3e} "
+            f"farther than 1e-6 rad: {population['far']}"
         )
-        far = []
-        for i, j in image["unresolved"]:
-            if curve is None:
-                far.append((i, j))
-                continue
-            x, y = pinhole_xy(i, j, 512, 512, CONFIGS[name].fov)
-            # Distance to the curve in observer angle.
-            gap = abs(_separation(curve, x, y))
-            if gap > 1e-6:
-                far.append((i, j, gap))
-        passed = fraction <= 1e-4 and not far
-        report.add(
-            "V12", f"{name}-unresolved", passed,
-            f"unresolved={image['n_unresolved']} fraction={fraction:.3e} "
-            f"farther than 1e-6 rad: {len(far)}",
-        )
-        # Image-wide V10/V11. Relative Carter drift is for well-resolved K.
-        # The absolute drift is only the small-K population (|K|/(ℓ²E²) < K_SWITCH).
-        # A sidecar written before that split stores the absolute max over every
-        # ray, which is an upper bound on the small-K figure.
-        if "max_k_abs_small" in image:
-            small = image["max_k_abs_small"]
-            small_text = f"small-K |ΔK|/(ℓ²E²)={small:.3e}"
-        else:
-            # Older sidecar: the stored absolute max covers every ray, so it
-            # bounds the small-K population from above.
-            small = image["max_k_abs_dimless"]
-            small_text = f"small-K |ΔK|/(ℓ²E²) ≤ all-ray absolute max {small:.3e}"
-        k_ok = image["max_k_rel"] <= K_REL_TOL and small <= K_ABS_TOL
-        h_ok = image["max_h"] <= H_TOL
-        report.add(
-            "V10", f"{name}-image", k_ok,
-            f"tight 512² max relative={image['max_k_rel']:.3e} {small_text} "
-            f"(all-ray absolute max {image['max_k_abs_dimless']:.3e})",
-        )
-        report.add(
-            "V11", f"{name}-image", h_ok,
-            f"tight 512² max |g p p|/E²={image['max_h']:.3e}",
-        )
+        if population["problem"]:
+            detail += f" {population['problem']}"
+        report.add("V12", f"{name}-unresolved", population["problem"] is None, detail)
+        _score_image_constraints(report, name, image)
     _calibrate(report, images)
+
+
+def _score_image_constraints(report: Report, name: str, image: dict) -> None:
+    """Image-wide V10/V11. Zero maxima with no integrated step are not a pass.
+
+    Relative Carter drift is for well-resolved K. The absolute drift is only
+    the small-K population (|K|/(ℓ²E²) < K_SWITCH). A sidecar written before
+    that split stores the absolute max over every ray, which is an upper bound
+    on the small-K figure.
+    """
+    if "max_k_abs_small" in image:
+        small = image["max_k_abs_small"]
+        small_text = f"small-K |ΔK|/(ℓ²E²)={small:.3e}"
+    else:
+        small = image["max_k_abs_dimless"]
+        small_text = f"small-K |ΔK|/(ℓ²E²) ≤ all-ray absolute max {small:.3e}"
+    measured = image.get("n_steps", 0) > 0
+    k_ok = measured and image["max_k_rel"] <= K_REL_TOL and small <= K_ABS_TOL
+    h_ok = measured and image["max_h"] <= H_TOL
+    k_detail = (
+        f"tight 512² max relative={image['max_k_rel']:.3e} {small_text} "
+        f"(all-ray absolute max {image['max_k_abs_dimless']:.3e})"
+    )
+    h_detail = f"tight 512² max |g p p|/E²={image['max_h']:.3e}"
+    if not measured:
+        k_detail += " no integrated step"
+        h_detail += " no integrated step"
+    report.add("V10", f"{name}-image", k_ok, k_detail)
+    report.add("V11", f"{name}-image", h_ok, h_detail)
 
 
 def _calibrate(report: Report, images: dict):

@@ -14,7 +14,11 @@ from pathlib import Path
 
 os.environ["M1_V4_ANGLES"] = "1"
 
+from types import SimpleNamespace
+
 from m1.configs import CONFIGS
+from m1.integrator import TraceDiagnostics, TraceResult
+from m1.potentials import RayClass
 from m1 import suite
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -128,12 +132,129 @@ def test_missing_spin_trace_fails_v7_and_writes_report():
     assert "| V7 | C3/C5 | fail |" in text
 
 
+def _diagnostics(**overrides):
+    row = dict(
+        rtol_requested=suite.VALIDATION_RTOL,
+        rtol_effective=suite.VALIDATION_RTOL,
+        atol=[suite.VALIDATION_ATOL] * 5,
+        scipy_version="test",
+        n_steps=0,
+        samples=0,
+        k_max_abs=0.0,
+        h_max=0.0,
+    )
+    row.update(overrides)
+    return TraceDiagnostics(**row)
+
+
+def _c7_rows(report):
+    return {
+        (row["check"], row["config"]): row
+        for row in report.rows
+        if row["config"] in ("C7-eta<0", "C7-null")
+    }
+
+
+def _score_null(integrated):
+    report = suite.Report()
+    inward = SimpleNamespace(eta=-0.8, K=0.0, xi=0.0068, E=1.0)
+    outward = SimpleNamespace(eta=-0.8)
+    suite._score_c7_null(
+        report, inward, outward, RayClass.CAPTURED, RayClass.ESCAPED, integrated,
+    )
+    return _c7_rows(report)
+
+
+def test_unfinished_principal_null_fails_both_c7_rows():
+    unfinished = [
+        TraceResult(
+            ray_class="unresolved",
+            failure="step size",
+            diagnostics=_diagnostics(n_steps=0, samples=1),
+        ),
+        TraceResult(
+            ray_class="unresolved",
+            diagnostics=_diagnostics(n_steps=4, samples=4),
+        ),
+        TraceResult(
+            ray_class="captured",
+            diagnostics=_diagnostics(n_steps=0, samples=1),
+        ),
+        TraceResult(
+            ray_class="captured",
+            diagnostics=_diagnostics(n_steps=0, samples=0),
+        ),
+        TraceResult(ray_class="captured"),
+    ]
+    for integrated in unfinished:
+        rows = _score_null(integrated)
+        eta = rows[("V12", "C7-eta<0")]
+        null = rows[("V10", "C7-null")]
+        assert eta["passed"] is False, eta["detail"]
+        assert null["passed"] is False, null["detail"]
+        assert "integration " in eta["detail"]
+        assert "integration " in null["detail"]
+
+
+def test_finished_principal_null_can_pass():
+    integrated = TraceResult(
+        ray_class="captured",
+        diagnostics=_diagnostics(n_steps=6, samples=8, k_max_abs=1e-16, h_max=1e-16),
+    )
+    rows = _score_null(integrated)
+    assert rows[("V12", "C7-eta<0")]["passed"] is True
+    assert rows[("V10", "C7-null")]["passed"] is True
+    assert "integration " not in rows[("V12", "C7-eta<0")]["detail"]
+
+
+def test_image_constraints_reject_a_zero_step_frame():
+    image = {
+        "max_k_rel": 0.0,
+        "max_k_abs_dimless": 0.0,
+        "max_k_abs_small": 0.0,
+        "max_h": 0.0,
+        "n_steps": 0,
+        "n_escaped": 10,
+    }
+    report = suite.Report()
+    suite._score_image_constraints(report, "C3", image)
+    assert [row["passed"] for row in report.rows] == [False, False]
+    assert all("no integrated step" in row["detail"] for row in report.rows)
+
+
+def test_setup_trace_rejects_a_failed_escaped_ray():
+    cfg = CONFIGS["C1"]
+    failed = TraceResult(
+        ray_class="unresolved",
+        failure="step size",
+        diagnostics=_diagnostics(),
+        E=1.0,
+        L=0.2,
+    )
+    assert suite._setup_trace_problem(failed, cfg) is not None
+    zero_step = TraceResult(
+        ray_class="escaped",
+        theta=1.0,
+        phi=0.2,
+        diagnostics=_diagnostics(samples=1),
+        E=1.0,
+        L=0.2,
+    )
+    assert suite._setup_trace_problem(zero_step, cfg) == "zero-step integration"
+    captured = TraceResult(ray_class="captured", diagnostics=_diagnostics())
+    assert suite._setup_trace_problem(captured, CONFIGS["C2"]) == "zero-step integration"
+
+
 def main() -> int:
     tests = [
         test_complete_captured_samples_pass,
         test_failed_captured_integration_fails_v10_and_v11,
         test_zero_step_captured_trace_fails_v10_and_v11,
         test_missing_spin_trace_fails_v7_and_writes_report,
+        test_unfinished_principal_null_fails_both_c7_rows,
+        test_finished_principal_null_can_pass,
+        test_image_constraints_reject_a_zero_step_frame,
+        test_setup_trace_rejects_a_failed_escaped_ray,
     ]
     failed = 0
     for test in tests:
