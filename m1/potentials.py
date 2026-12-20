@@ -128,6 +128,38 @@ def _double_root(M, a, E, L, Q, horizon):
     return None
 
 
+def _extremal_roots(M, a, E, L, Q):
+    """Return the accessible double root and simple exterior turning radii.
+
+    For |a| = M, write x = r - M. R/E² factors into two quadratics
+    x² + (2M ± sqrt(K)/E)x + a(2a - L/E). Solving in x avoids
+    spurious splitting of the horizon root in the expanded quartic.
+    """
+    xi, eta = L / E, Q / E**2
+    if math.isclose(xi, 2*a, rel_tol=CRITICAL_REL):
+        # R/E² = x² [(x + 2M)² - M² - eta]. The endpoint is a
+        # triple root. Above it an exterior turn blocks the horizon.
+        if eta <= 3*M*M*(1 + CRITICAL_REL):
+            return M, []
+        return None, [math.sqrt(M*M + eta) - M]
+
+    k = math.sqrt(max(0., eta + (xi - a)**2))
+    c = a * (2*a - xi)
+    roots = []
+    for b in (2*M - k, 2*M + k):
+        disc = b*b - 4*c
+        # Scale by the inputs before cancellation in b and c, especially
+        # where the exterior spherical branch joins the horizon segment.
+        scale = abs(b)*(2*M + k) + 4*M*(2*M + abs(xi))
+        if b < 0 and c > 0 and abs(disc) <= CRITICAL_REL * scale:
+            return M - b/2, []
+        if disc > 0:
+            # Recover the smaller root by the product to avoid cancellation.
+            q = -0.5 * (b + math.copysign(math.sqrt(disc), b))
+            roots.extend(M + x for x in (q, c/q) if x > 0)
+    return None, sorted(roots)
+
+
 def classify_radial(
     M: float,
     a: float,
@@ -152,14 +184,17 @@ def classify_radial(
     if E <= 0:
         return RayClass.CAPTURED, None
     r_plus = outer_horizon(M, a)
-    shell = _double_root(M, a, E, L, Q, r_plus)
+    if abs(a) == M:
+        shell, roots = _extremal_roots(M, a, E, L, Q)
+    else:
+        shell = _double_root(M, a, E, L, Q, r_plus)
+        roots = [] if shell is not None else exterior_roots(M, a, E, L, Q, r_plus)
     if shell is not None:
         if (r_o - shell)*p_r > 0 or (math.isclose(r_o, shell, rel_tol=1e-13)
                                      and abs(p_r) <= 1e-13 * E):
             return RayClass.CRITICAL, shell
         # Moving away from the double root, ignore numerical root splitting.
         return (RayClass.ESCAPED if p_r < 0 else RayClass.CAPTURED), None
-    roots = exterior_roots(M, a, E, L, Q, r_plus)
     tracing_inward = p_r > 0.0
     at_turning = p_r == 0.0 or abs(p_r) <= 1e-14 * max(1.0, abs(E))
     if at_turning:

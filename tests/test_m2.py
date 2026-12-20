@@ -155,3 +155,40 @@ def test_shell_continuity(a, t):
     points = shell(Observer(Event(1, a, 6, t)))
     np.testing.assert_allclose(np.linalg.norm(points, axis=1), 1, atol=1e-12, rtol=0)
     assert np.linalg.norm(points - np.roll(points, 1, axis=0), axis=1).max() < 0.01
+
+
+@pytest.mark.parametrize("a", [-1.0, 1.0])
+def test_extremal_horizon_accessibility(a):
+    def classify(offset=0.0, eta=0.0, pr=1.0):
+        return classify_radial(1, a, 6, pr, 1, a * (2 + offset), eta)
+
+    assert classify() == (RayClass.CRITICAL, 1)
+    assert classify(eta=3) == (RayClass.CRITICAL, 1)
+    assert classify(pr=-1) == (RayClass.ESCAPED, None)
+    assert classify(eta=8) == (RayClass.ESCAPED, 2)
+    assert classify(-1e-9) == (RayClass.CAPTURED, None)
+    kind, turn = classify(1e-9)
+    assert kind == RayClass.ESCAPED and 1 < turn < 1.000001
+
+
+@pytest.mark.parametrize("a", [-2.0, 2.0])
+def test_projected_extremal_horizon(a):
+    zamo = Observer(Event(2, a, 12))
+    moving = Observer(zamo.event, "boost", [0.2, -0.1, 0.3])
+    curve = shell(zamo, samples=64)
+    # Both halves of the horizon segment including their shell endpoints.
+    for n in curve[np.arange(-16, 17)]:
+        shifted, _ = aberrate(n, moving.beta)
+        for observer, direction in ((zamo, n), (moving, shifted)):
+            ray, g = render.trace(observer, direction)
+            assert ray.ray_class == "critical" and ray.turn == 2
+            assert np.isnan(g)
+
+
+@pytest.mark.parametrize("a", [-1.0, 1.0])
+def test_extremal_exterior_shell(a):
+    zamo = Observer(Event(1, a, 6))
+    for n in shell(zamo, samples=256)[65:-64]:
+        p = zamo.launch(n)
+        kind, radius = classify_radial(1, a, 6, p.p_r, p.E, p.L, p.Q)
+        assert kind == RayClass.CRITICAL and radius > 1
