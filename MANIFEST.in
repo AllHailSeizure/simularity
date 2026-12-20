@@ -1,3 +1,4 @@
+prune m2
 prune renders
 prune logs
 prune reports
@@ -5,3 +6,4 @@ global-exclude *.npz *.npy
 include requirements.txt
 recursive-include scripts *.py
 recursive-include tests *.py
+exclude tests/test_m2.py
