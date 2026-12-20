@@ -57,3 +57,63 @@ python3 -m tests.test_renderer_and_tail
 ```
 
 The command prints pass or fail for each check and writes `reports/renderer_components.md`. It covers the flat-space identity, the C1 impact-parameter directions, conserved quantities and the Hamiltonian residual, the tail at three handoff radii, `η < 0` capture and escape, meridional pole crossings, and the C4/C7 rays against the reference solver. A failing check exits with status 1.
+
+## Milestone 2 moving observers
+
+Use radians and geometrized units. An event takes `M, a, r, theta, phi` and
+defaults to the equator at zero azimuth. Stay outside the outer horizon and
+off the coordinate poles. For flat space set both M and a to zero and use
+positive r. The observer models are `zamo`, `static`, `prograde`, `retrograde`,
+`infall`, and `boost`. Only the last takes an explicit local ZAMO velocity
+in r, θ, φ order. Circular orbits require the equator and a radius above
+the corresponding photon orbit. The `stable` flag includes the marginal ISCO.
+
+This small diagnostic runs independently of the production table in #19.
+
+```python
+from math import radians
+from m2.observer import Event, Observer
+from m2.render import export, trace
+
+camera = Observer(Event(1, 0.9, 8), "boost", beta=(0.2, 0.1, -0.3))
+ray, g = trace(camera, (1, 0, 0))  # looking radially outward
+fields = export("scratch/moving", camera, 16, radians(90))
+```
+
+Directions point to sources in the observer's spatial frame. The default
+image looks inward with right along +φ and up along −θ. Pass `outward=True`
+to rotate by π about the up axis. The future photon has local components
+(1, −n), so for a static emitter at infinity g = 1/E. In flat space this is
+1/[γ(1 − β·n)] with n measured in the moving frame.
+
+Each directory contains a checkerboard PNG and diagnostic heatmaps with
+linear per-field ranges in `metadata.json`. Use `fields.npz` for measurements.
+Its float64 arrays are `theta` and `phi` at infinity, `g`, bolometric intensity
+ratio `g4`, and `temperature_ratio`. All five are NaN outside `escaped`.
+The string array `ray_class` distinguishes `captured`, `critical`, `unresolved`
+and `escaped`. Critical trajectories approach or remain on an accessible
+spherical photon orbit. Candidate double roots are refined at 50 decimal
+digits with a residual allowance of 16 binary64 epsilons relative to the
+sum of absolute polynomial terms. An unresolved ray fails validation.
+
+Each export checks the embedded identity before reusing an archive. Use
+separate directories to retain different views, resolutions or tolerance
+pairs. Pass `resume=False` to force a fresh frame.
+
+### M2 validation
+
+```bash
+python -m pytest
+python -m m2.validate
+python -m m2.validate scratch/moving/fields.npz --output scratch/moving/report.md
+```
+
+The second command writes `reports/m2.md`. The third adds manual archive
+checks for masks, class counts, emission identities and static Schwarzschild
+frequencies. Both return nonzero on failure. Same-event tests compare
+individual rays against the ZAMO sky using a 0.1° exclusion in both frames,
+padded by one maximum curve sample spacing. The usual frame residual limit
+is 1e-12. Only the near-horizon (a = 0.9, r = 1.4359) and high-boost
+(β = 0.99999) stress fixtures use 1e-9 because large coordinate components
+amplify roundoff in the metric contraction. Full production frames and
+cheap-versus-tight convergence remain part of #19.

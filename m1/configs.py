@@ -115,7 +115,7 @@ CHECKERBOARD = {
     "captured_rgb": (0, 0, 0),
     "unresolved_rgb": (255, 0, 0),
     "pole_rgb": (255, 0, 255),
-    "class_mask": "separate PNG, escaped=255, captured=0, unresolved=128",
+    "class_mask": "separate PNG, escaped=255, captured=0, critical=64, unresolved=128",
 }
 
 # Validation integrator candidates. SciPy may raise rtol to 100 * eps.

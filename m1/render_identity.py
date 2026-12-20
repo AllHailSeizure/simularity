@@ -37,8 +37,8 @@ def code_identity(root: Path | None = None) -> str:
     """Hash of the renderer sources. An uncommitted edit changes this digest."""
     root = repository_root() if root is None else root
     digest = hashlib.sha256()
-    for path in sorted((root / "m1").glob("*.py")):
-        digest.update(path.name.encode())
+    for path in sorted(root.glob("m[12]/**/*.py")):
+        digest.update(path.relative_to(root).as_posix().encode())
         digest.update(b"\0")
         digest.update(path.read_bytes())
         digest.update(b"\0")

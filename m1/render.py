@@ -56,6 +56,7 @@ def render_configuration(
     mask = np.zeros((height, width), dtype=np.uint8)
     totals = {
         "n_captured": 0,
+        "n_critical": 0,
         "n_escaped": 0,
         "n_unresolved": 0,
         "max_h": 0.0,
@@ -80,6 +81,7 @@ def render_configuration(
             rgb[j0:j0 + rows] = block_rgb
             mask[j0:j0 + rows] = block_mask
             totals["n_captured"] += band["n_captured"]
+            totals["n_critical"] += band["n_critical"]
             totals["n_escaped"] += band["n_escaped"]
             totals["n_unresolved"] += band["n_unresolved"]
             totals["max_h"] = max(totals["max_h"], band["max_h"])
