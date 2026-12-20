@@ -1,6 +1,6 @@
 # Simularity
 
-Simularity traces light rays around Schwarzschild and Kerr black holes. It renders the lensed sky as a labelled checkerboard and includes an independent high-precision reference solver for checking results.
+Simularity traces light rays around Schwarzschild and Kerr black holes. It renders the lensed sky as a labelled checkerboard, computes frequency-shift maps for moving observers, and includes an independent high-precision reference solver for checking results.
 
 ![Kerr black hole with spin a = 0.9, seen from r = 10M with a 120° field of view (configuration C4)](https://raw.githubusercontent.com/AllHailSeizure/simularity/master/renders/1024/C4_cheap.png)
 
@@ -29,6 +29,22 @@ Image.fromarray(image["rgb"]).save("C3.png")
 
 Captured pixels are black and unresolved pixels are red. The full-resolution 1024² renders for every configuration are in [`renders/1024`](https://github.com/AllHailSeizure/simularity/tree/master/renders/1024).
 
+## Moving observers
+
+`m2` places the camera on a moving observer and records the frequency shift of each escaped ray. Observer models are `zamo`, `static`, `prograde`, `retrograde`, `infall` and `boost`; only `boost` takes a velocity.
+
+```python
+from math import radians
+from m2.observer import Event, Observer
+from m2.render import export, trace
+
+camera = Observer(Event(1, 0.9, 8), "boost", beta=(0.2, 0.1, -0.3))
+ray, g = trace(camera, (1, 0, 0))  # one ray, looking radially outward
+export("moving", camera, 64, radians(90))
+```
+
+`export` writes a checkerboard image, diagnostic heatmaps, and `fields.npz` with the sky direction, `g`, `g4` and temperature ratio for each pixel.
+
 ## Reference solver
 
 `reference` computes sky directions with mpmath at 40 decimal digits, independently of the renderer.
@@ -47,6 +63,7 @@ From a checkout of the repository:
 ```bash
 python -m pytest          # unit tests
 python -m m1              # reference and renderer checks, writes reports/validation_report.md
+python -m m2.validate     # moving-observer checks, writes reports/m2.md
 ```
 
 Each command prints pass or fail per check and exits with status 1 on failure. `python -m m1` also renders the 512² calibration images, which can take hours. Results are in [`reports/`](https://github.com/AllHailSeizure/simularity/tree/master/reports).
