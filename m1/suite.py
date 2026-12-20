@@ -47,7 +47,7 @@ from m1.integrator import RTOL_FLOOR, SCIPY_VERSION, effective_rtol
 from m1.metric import metric_at, outer_horizon
 from m1.camera import build_tetrad, trig_from_theta
 from m1.potentials import RayClass, classify_radial, shadow_b_critical_schwarzschild
-from tests.test_r1_r5 import run_reference
+from reference.validation import run_reference
 from m1.render import colour_difference, render_configuration, shadow_edge, unresolved_population
 from m1.render_identity import identity_matches, render_identity, source_commit
 from m1.settings import (
@@ -68,7 +68,8 @@ from m1.settings import (
 )
 from m1.workers import compare_masks, run_spec
 
-ROOT = Path(__file__).resolve().parents[1]
+# Installed packages may be read-only. Write run outputs under the working directory.
+ROOT = Path.cwd()
 REPORTS = ROOT / "reports"
 LOGS = ROOT / "logs"
 RENDERS = ROOT / "renders" / "512"

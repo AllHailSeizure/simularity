@@ -1,6 +1,6 @@
-# simularity-astar
+# Simularity
 
-High-precision reference for how a Schwarzschild or Kerr black hole deflects a photon. This is the first piece of milestone 1: an independent solver the renderer will be checked against. It does not draw an image.
+Simularity traces photons through Schwarzschild and Kerr spacetimes. It includes a high-precision reference solver, a checkerboard renderer and moving-observer frequency maps.
 
 The solver is pure mpmath. Every input is converted to the working precision once, at entry. Turning roots are factored before the square root is taken. Kerr sky directions come from quadrature of the separated Hamilton–Jacobi integrals. `reference.kerr_ode` integrates the Boyer–Lindquist Hamiltonian with a Dormand–Prince step and shares no integrator with the quadrature; R5 uses it as a second method. Schwarzschild uses the elliptic orbit integral.
 
@@ -9,7 +9,22 @@ The solver is pure mpmath. Every input is converted to the working precision onc
 Python 3.11 or later. From the repository root:
 
 ```bash
-pip install -r requirements.txt
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[dev]'
+python -m pytest
+```
+
+For a runtime-only install from the checkout, use `python -m pip install .`.
+The distribution is named `simularity`. Import the renderer from `m1`,
+moving observers from `m2` and the reference solver from `reference`.
+Generated renders, logs and scientific archives stay out of the package.
+
+Build and check the distributions locally with the development environment active.
+
+```bash
+python -m build
+python -m twine check --strict dist/*
 ```
 
 ## Run R1–R5
