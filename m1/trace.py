@@ -38,7 +38,6 @@ def trace_pinhole(
     sample_captured: bool = False,
 ) -> TraceResult:
     launch = launch_from_pinhole(M, a, r_o, theta_o, x, y)
-    kind, turn = classify_radial(M, a, r_o, launch.p_r, launch.E, launch.L, launch.Q)
     if M == 0.0 and a == 0.0 and launch.p_theta == 0.0 and launch.L == 0.0:
         # A radial Minkowski ray runs through the coordinate origin. The
         # spherical chart stops there; the straight line comes out on the
@@ -63,6 +62,17 @@ def trace_pinhole(
             Q=launch.Q,
             K=launch.K,
         )
+    return trace_launch(M, a, r_o, theta_o, phi_o, launch, rtol, atol,
+                        handoff_r, sample_captured)
+
+
+def trace_launch(M, a, r_o, theta_o, phi_o, launch, rtol=VALIDATION_RTOL,
+                 atol=VALIDATION_ATOL, handoff_r=None, sample_captured=False):
+    """Trace an already normalized covariant launch from any observer."""
+    kind, turn = classify_radial(M, a, r_o, launch.p_r, launch.E, launch.L, launch.Q)
+    if kind is RayClass.CRITICAL:
+        return TraceResult(kind.value, turn=turn, E=launch.E, L=launch.L,
+                           Q=launch.Q, K=launch.K)
     if handoff_r is None:
         handoff_r = default_handoff(r_o)
     # An already-outward ray outside the handoff goes straight to the tail.

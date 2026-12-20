@@ -1248,7 +1248,7 @@ def _renders(report: Report) -> dict:
             print(
                 f"  {image['wall_seconds']:.1f}s wall, core {image['core_seconds']:.1f}s, "
                 f"captured {image['n_captured']} escaped {image['n_escaped']} "
-                f"unresolved {image['n_unresolved']}",
+                f"critical {image.get('n_critical', 0)} unresolved {image['n_unresolved']}",
                 flush=True,
             )
     return images

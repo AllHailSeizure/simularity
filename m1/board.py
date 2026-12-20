@@ -83,6 +83,8 @@ def _label_hit(theta: float, phi: float, row: int, col: int) -> bool:
 
 def sky_colour(theta: float | None, phi: float | None, ray_class: str) -> tuple[int, int, int]:
     """8-bit RGB for one asymptotic direction, or for a non-escaped ray."""
+    if ray_class == "critical":
+        return (255, 190, 0)
     if ray_class == "unresolved":
         return CHECKERBOARD["unresolved_rgb"]
     if ray_class == "captured":
@@ -100,6 +102,8 @@ def sky_colour(theta: float | None, phi: float | None, ray_class: str) -> tuple[
 
 
 def class_value(ray_class: str) -> int:
+    if ray_class == "critical":
+        return 64
     if ray_class == "captured":
         return 0
     if ray_class == "unresolved":

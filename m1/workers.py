@@ -121,7 +121,7 @@ def render_band(payload: dict) -> dict:
     rows = j1 - j0
     rgb = bytearray(rows * width * 3)
     mask = bytearray(rows * width)
-    n_cap = n_esc = n_unres = 0
+    n_cap = n_esc = n_unres = n_critical = 0
     max_h = 0.0
     max_k_rel = 0.0
     max_k_abs_dimless = 0.0
@@ -157,6 +157,8 @@ def render_band(payload: dict) -> dict:
                 theta, phi = result.theta, result.phi
                 if kind == "captured":
                     n_cap += 1
+                elif kind == "critical":
+                    n_critical += 1
                 else:
                     n_esc += 1
                     if flat and theta is not None:
@@ -187,6 +189,7 @@ def render_band(payload: dict) -> dict:
         "rgb": bytes(rgb),
         "mask": bytes(mask),
         "n_captured": n_cap,
+        "n_critical": n_critical,
         "n_escaped": n_esc,
         "n_unresolved": n_unres,
         "unresolved": unresolved,
