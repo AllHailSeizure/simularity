@@ -15,7 +15,9 @@ from scipy import __version__ as SCIPY_VERSION
 from scipy.integrate import solve_ivp
 from numpy import finfo
 
-from m1.hamiltonian import POLE_EPSILON, backward_field, carter_K, hamiltonian_contraction
+from m1.hamiltonian import POLE_EPSILON, carter_K, shifted_field, shifted_contraction
+from m1.metric import horizon_discriminant, outer_horizon
+from m1.potentials import radial_offset
 
 _EPS = float(finfo(float).eps)
 RTOL_FLOOR = 100.0 * _EPS
@@ -90,6 +92,7 @@ def integrate_backward(
     handoff_r: float,
     lam_max: float = 1.0e6,
     sample_captured: bool = False,
+    charge: float = 0.0,
 ) -> TraceResult:
     """Trace one ray. Escaped rays are integrated to ``handoff_r`` and then
     the caller attaches the tail. Captured rays are integrated only when a
@@ -128,20 +131,23 @@ def integrate_backward(
         chi = math.pi - theta_o
         p_chi = -p_theta
     hemisphere_box = [hemisphere]
-    y = np.array([r_o, chi, phi_o, p_r, p_chi], dtype=float)
+    # Evolve r−M directly. Repeatedly subtracting M from an evolved r
+    # quantizes the near-horizon gap and stalls adaptive error control.
+    disc = horizon_discriminant(M, a, charge)
+    offset = radial_offset(M, a, E, L)
+    y = np.array([r_o - M, chi, phi_o, p_r, p_chi], dtype=float)
     lam = 0.0
 
     def rhs(_t, state):
-        dr, dchi, dphi, dp_r, dp_chi = backward_field(
+        return shifted_field(
             M, a, E, L,
             float(state[0]), float(state[1]), float(state[3]), float(state[4]),
-            hemisphere_box[0], freeze,
+            hemisphere_box[0], freeze, disc, offset,
         )
-        return (dr, dchi, dphi, dp_r, dp_chi)
 
     def handoff_event(_t, state):
         # r increases through the handoff only on the final outward leg.
-        return state[0] - handoff_r
+        return state[0] - (handoff_r - M)
 
     handoff_event.direction = 1.0
     handoff_event.terminal = True
@@ -149,11 +155,11 @@ def integrate_backward(
     def capture_event(_t, state):
         if M <= 0.0:
             return 1.0
-        r_plus = M + math.sqrt(max(M * M - a * a, 0.0))
+        r_plus = outer_horizon(M, a, charge)
         # Stay a finite distance off the horizon. The prograde photon orbit can
         # lie close to r_+, so this stop is used only for rays already classified
         # as captured; escaped rays are not given this event.
-        return state[0] - (r_plus + 0.2)
+        return state[0] - (math.sqrt(disc) + min(0.2, 0.5 * (r_o - r_plus)))
 
     capture_event.direction = -1.0
     capture_event.terminal = True
@@ -190,13 +196,13 @@ def integrate_backward(
             _sample(sol.y[:, column])
 
     def _sample(state):
-        r_s, chi_s, _phi, pr_s, pchi_s = (float(v) for v in state)
+        gap, chi_s, _phi, pr_s, pchi_s = (float(v) for v in state)
         theta, sin_theta, cos_theta = _angles(chi_s, hemisphere_box[0], freeze)
         if sin_theta < 1e-10:
             return
         p_th = 0.0 if freeze else hemisphere_box[0] * pchi_s
         k_now = carter_K(a, E, L, p_th, sin_theta)
-        h_now = hamiltonian_contraction(M, a, r_s, sin_theta, cos_theta, E, L, pr_s, p_th)
+        h_now = shifted_contraction(M, a, E, L, gap, sin_theta, cos_theta, pr_s, p_th, disc, offset)
         diag.samples += 1
         diag.k_max_abs = max(diag.k_max_abs, abs(k_now - K))
         scale = max(abs(K), 1e-30)
@@ -239,7 +245,7 @@ def integrate_backward(
                 diag.pole_crossings += 1
                 continue
             result.failure = (
-                f"{sol.message} at r={float(last[0]):.6e} χ={chi_now:.6e} "
+                f"{sol.message} at r={float(last[0]) + M:.6e} χ={chi_now:.6e} "
                 f"p_χ={p_chi_now:.6e} λ={float(sol.t[-1]) if len(sol.t) else lam:.6e}"
             )
             result.ray_class = "unresolved"
@@ -250,7 +256,7 @@ def integrate_backward(
         if fired[0]:
             y = sol.y_events[0][-1].copy()
             theta, _sin_theta, _cos_theta = _angles(float(y[1]), hemisphere_box[0], freeze)
-            result.handoff_r = float(y[0])
+            result.handoff_r = float(y[0]) + M
             result.handoff_theta = theta
             result.handoff_phi = float(y[2])
             result.handoff_p_theta = 0.0 if freeze else hemisphere_box[0] * float(y[4])
@@ -288,7 +294,7 @@ def _cross_pole(M, a, y, hemisphere_box, lam_box):
     """
     chi = float(y[1])
     p_chi = float(y[4])
-    r = float(y[0])
+    r = float(y[0]) + M
     cos_theta = hemisphere_box[0] * math.cos(max(chi, POLE_EPSILON))
     sigma = r * r + a * a * cos_theta * cos_theta
     speed = abs(p_chi) / sigma if sigma != 0.0 else 0.0

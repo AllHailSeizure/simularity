@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from m1.metric import metric_at, static_four_velocity_factor
+from m1.metric import check_exterior, metric_at, static_four_velocity_factor
 
 
 @dataclass(frozen=True)
@@ -78,9 +78,10 @@ def trig_from_theta(theta: float) -> tuple[float, float]:
     return math.sin(chi), -math.cos(chi)
 
 
-def build_tetrad(M: float, a: float, r: float, theta: float) -> Tetrad:
+def build_tetrad(M: float, a: float, r: float, theta: float, charge: float = 0.0) -> Tetrad:
+    check_exterior(M, a, r, charge)
     sin_th, cos_th = trig_from_theta(theta)
-    g = metric_at(M, a, r, sin_th, cos_th)
+    g = metric_at(M, a, r, sin_th, cos_th, charge)
     ut = static_four_velocity_factor(g.g_tt)
     e_r_r = math.sqrt(g.delta / g.sigma)
     e_th_th = 1.0 / math.sqrt(g.sigma)
@@ -134,9 +135,11 @@ def alpha_of(x: float, y: float) -> float:
     return math.atan2(math.hypot(x, y), 1.0)
 
 
-def launch_from_pinhole(M: float, a: float, r: float, theta: float, x: float, y: float) -> PhotonLaunch:
+def launch_from_pinhole(
+    M: float, a: float, r: float, theta: float, x: float, y: float, charge: float = 0.0,
+) -> PhotonLaunch:
     """Future-directed covariant momentum for a pinhole pixel."""
-    frame = build_tetrad(M, a, r, theta)
+    frame = build_tetrad(M, a, r, theta, charge)
     return launch_from_direction(M, a, r, theta, frame, n_r=None, x=x, y=y)
 
 
@@ -148,6 +151,7 @@ def launch_from_local(
     n_r: float,
     n_theta: float,
     n_phi: float,
+    charge: float = 0.0,
 ) -> PhotonLaunch:
     """Future-directed momentum from signed spatial tetrad components.
 
@@ -155,7 +159,7 @@ def launch_from_local(
     (not the viewing direction). A tangential launch uses ``n_r = 0``. The
     components must already be normalised to unit length.
     """
-    frame = build_tetrad(M, a, r, theta)
+    frame = build_tetrad(M, a, r, theta, charge)
     return _covariant_launch(M, a, theta, frame, n_r, n_theta, n_phi)
 
 

@@ -40,13 +40,14 @@ from m1.critical import (
     equatorial_photon_radius,
     horizontal_extents_deg,
     shell_constants,
+    spherical_photon_orbit,
 )
 from m1.hamiltonian import hamiltonian_contraction
 from m1.identities import run_identities
 from m1.integrator import RTOL_FLOOR, SCIPY_VERSION, effective_rtol
 from m1.metric import metric_at, outer_horizon
 from m1.camera import build_tetrad, trig_from_theta
-from m1.potentials import RayClass, classify_radial, shadow_b_critical_schwarzschild
+from m1.potentials import RayClass, classify_radial
 from reference.validation import run_reference
 from m1.render import colour_difference, render_configuration, shadow_edge, unresolved_population
 from m1.render_identity import identity_matches, render_identity, source_commit
@@ -141,8 +142,9 @@ def _spec(identifier, cfg, x, y, rtols, reference=False, elliptic=False, handoff
         "id": identifier,
         "M": cfg.M,
         "a": cfg.a,
-        "M_text": "0" if cfg.flat else "1",
-        "a_text": A_TEXT[cfg.name],
+        "charge": cfg.charge,
+        "M_text": str(cfg.M),
+        "a_text": A_TEXT.get(cfg.name, str(cfg.a)),
         "r_o": cfg.r_o,
         "theta": cfg.theta_o,
         "phi": cfg.phi_o,
@@ -174,7 +176,7 @@ def _freeze_v3(width: int = 512) -> dict:
         if name == "C0":
             continue
         cfg = CONFIGS[name]
-        curve = build_curve(cfg.M, cfg.a, cfg.r_o, cfg.theta_o)
+        curve = build_curve(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, cfg.charge)
         rng = __import__("random").Random(20261217 + index)
         picked = []
         seen = set()
@@ -203,7 +205,7 @@ def _freeze_v3(width: int = 512) -> dict:
     # radial separation from the curve is the published 0.16564°, at image
     # azimuth 51°. It is scored separately from the integer-pixel sample.
     cfg = CONFIGS["C9"]
-    curve = build_curve(cfg.M, cfg.a, cfg.r_o, cfg.theta_o)
+    curve = build_curve(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, cfg.charge)
     psi = math.radians(51.0)
     alpha = curve.alpha_at(psi) + math.radians(0.16564)
     meta["synthetic_index51"] = {
@@ -392,16 +394,16 @@ def _setup(report: Report):
     for name in CONFIG_ORDER:
         cfg = CONFIGS[name]
         sin_th, cos_th = trig_from_theta(cfg.theta_o)
-        g = metric_at(cfg.M, cfg.a, cfg.r_o, sin_th, cos_th)
+        g = metric_at(cfg.M, cfg.a, cfg.r_o, sin_th, cos_th, cfg.charge)
         if not g.g_tt < 0.0:
             erg_ok = False
-        frame = build_tetrad(cfg.M, cfg.a, cfg.r_o, cfg.theta_o)
-        photon = launch_from_pinhole(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, 0.2, -0.1)
+        frame = build_tetrad(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, cfg.charge)
+        photon = launch_from_pinhole(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, 0.2, -0.1, cfg.charge)
         # -p·u = E / sqrt(-g_tt) = E * u^t.
         norm = abs(photon.E * frame.e_t_t - 1.0)
         null = abs(hamiltonian_contraction(
             cfg.M, cfg.a, cfg.r_o, sin_th, cos_th,
-            photon.E, photon.L, photon.p_r, photon.p_theta,
+            photon.E, photon.L, photon.p_r, photon.p_theta, cfg.charge,
         )) / (photon.E ** 2)
         worst_norm = max(worst_norm, norm)
         worst_null = max(worst_null, null)
@@ -410,7 +412,7 @@ def _setup(report: Report):
         from m1.trace import trace_pinhole
         traced = trace_pinhole(
             cfg.M, cfg.a, cfg.r_o, cfg.theta_o, cfg.phi_o, 0.2, -0.1,
-            rtol=1e-8, atol=1e-10, sample_captured=True,
+            rtol=1e-8, atol=1e-10, sample_captured=True, charge=cfg.charge,
         )
         bitwise = traced.E == photon.E and traced.L == photon.L
         # E and L are copied onto the result before the step loop, so a failed
@@ -489,7 +491,7 @@ def _build_specs(pixels: dict) -> list[dict]:
                     specs.append(_spec(f"v8a:{name}:{i}:{j}", cfg, x, y, [VALIDATION_RTOL]))
                 specs.append(_spec(f"v8b:{name}:{i}:{j}", cfg, x, -y, [VALIDATION_RTOL]))
         if name in ("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9"):
-            curve = build_curve(cfg.M, cfg.a, cfg.r_o, cfg.theta_o)
+            curve = build_curve(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, cfg.charge)
             n_psi = _v4_angles()
             for k in range(n_psi):
                 psi = (2.0 * math.pi * k) / n_psi
@@ -552,7 +554,7 @@ def _build_specs(pixels: dict) -> list[dict]:
 def _exterior_pinhole(cfg):
     if cfg.flat:
         return 0.3, 0.15
-    curve = build_curve(cfg.M, cfg.a, cfg.r_o, cfg.theta_o)
+    curve = build_curve(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, cfg.charge)
     psi = 0.4
     alpha = curve.alpha_at(psi) + math.radians(1.0)
     return math.tan(alpha) * math.cos(psi), math.tan(alpha) * math.sin(psi)
@@ -656,7 +658,7 @@ def _v2(report: Report):
     notes = []
     ok = True
     for label, (x, y, xi_target, pth_target) in cases.items():
-        photon = launch_from_pinhole(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, x, y)
+        photon = launch_from_pinhole(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, x, y, cfg.charge)
         _rho, sin_alpha, _norm = direction_scale(x, y)
         # α = atan2(ρ, 1) and sin α = ρ/hypot(1, ρ). The printed 10° ray uses that α.
         b_formula = schwarzschild_b(cfg.r_o, cfg.M, sin_alpha)
@@ -953,7 +955,7 @@ def _score_edges(report: Report):
             report.add("V5", name, None, "no critical curve")
             report.add("V6", name, None, "no critical curve")
             continue
-        curve = build_curve(cfg.M, cfg.a, cfg.r_o, cfg.theta_o)
+        curve = build_curve(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, cfg.charge)
         worst = 0.0
         for k in range(256):
             psi = -math.pi + (2.0 * math.pi * k) / 256.0
@@ -990,8 +992,8 @@ def _bisect(cfg, psi: float) -> float:
     def captured(alpha: float) -> bool:
         x = math.tan(alpha) * math.cos(psi)
         y = math.tan(alpha) * math.sin(psi)
-        photon = launch_from_pinhole(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, x, y)
-        kind, _turn = classify_radial(cfg.M, cfg.a, cfg.r_o, photon.p_r, photon.E, photon.L, photon.Q)
+        photon = launch_from_pinhole(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, x, y, cfg.charge)
+        kind, _turn = classify_radial(cfg.M, cfg.a, cfg.r_o, photon.p_r, photon.E, photon.L, photon.Q, cfg.charge)
         return kind is RayClass.CAPTURED
 
     if not captured(lo) or captured(hi):
@@ -1022,12 +1024,12 @@ def _score_v6(report, cfg, curve):
     def xi_at(alpha, psi):
         x = math.tan(alpha) * math.cos(psi)
         y = math.tan(alpha) * math.sin(psi)
-        return launch_from_pinhole(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, x, y)
+        return launch_from_pinhole(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, x, y, cfg.charge)
 
     ray_left = xi_at(left, math.pi)
     ray_right = xi_at(right, 0.0)
     if cfg.a == 0.0:
-        b_c = shadow_b_critical_schwarzschild(cfg.M)
+        _, b_c = spherical_photon_orbit(cfg.M, cfg.charge)
         # Image −x (left) has ξ = +b_c; image +x has ξ = −b_c.
         rel_l = abs(ray_left.xi - b_c) / b_c
         rel_r = abs(ray_right.xi - (-b_c)) / b_c
@@ -1035,10 +1037,10 @@ def _score_v6(report, cfg, curve):
         xi_ok = rel_l <= 1e-7 and rel_r <= 1e-7 and sign_ok
         xi_note = f"ξ left={ray_left.xi:.6e} right={ray_right.xi:.6e} rel=({rel_l:.3e},{rel_r:.3e})"
     else:
-        r_pro = equatorial_photon_radius(cfg.M, cfg.a, prograde=True)
-        r_retro = equatorial_photon_radius(cfg.M, cfg.a, prograde=False)
-        xi_pro, _ = shell_constants(cfg.M, cfg.a, r_pro)
-        xi_retro, _ = shell_constants(cfg.M, cfg.a, r_retro)
+        r_pro = equatorial_photon_radius(cfg.M, cfg.a, prograde=True, charge=cfg.charge)
+        r_retro = equatorial_photon_radius(cfg.M, cfg.a, prograde=False, charge=cfg.charge)
+        xi_pro, _ = shell_constants(cfg.M, cfg.a, r_pro, cfg.charge)
+        xi_retro, _ = shell_constants(cfg.M, cfg.a, r_retro, cfg.charge)
         # Match each horizontal ray to the shell constant of the same sign.
         rels = []
         sign_ok = True
@@ -1074,6 +1076,7 @@ def _masks(report: Report):
         for width in (512, 1024):
             jobs.append({
                 "name": name, "width": width, "height": width, "flat": cfg.flat,
+                "charge": cfg.charge,
                 "M": cfg.M, "a": cfg.a, "r_o": cfg.r_o, "theta": cfg.theta_o, "fov": cfg.fov,
             })
     print(f"Class masks at 512 and 1024 ({len(jobs)} images)", flush=True)
@@ -1109,7 +1112,7 @@ def _principal_and_eta(report: Report):
 
     def quality(n_phi: float, n_r_sign: float) -> float:
         n_r = n_r_sign * math.sqrt(1.0 - n_phi * n_phi)
-        return abs(launch_from_local(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, n_r, 0.0, n_phi).K)
+        return abs(launch_from_local(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, n_r, 0.0, n_phi, cfg.charge).K)
 
     for _ in range(50):
         mid = 0.5 * (lo + hi)
@@ -1119,15 +1122,15 @@ def _principal_and_eta(report: Report):
             lo = mid
     n_phi = 0.5 * (lo + hi)
     n_r = math.sqrt(1.0 - n_phi * n_phi)
-    inward = launch_from_local(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, n_r, 0.0, n_phi)
-    outward = launch_from_local(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, -n_r, 0.0, n_phi)
-    kind_in, _ = classify_radial(cfg.M, cfg.a, cfg.r_o, inward.p_r, inward.E, inward.L, inward.Q)
-    kind_out, _ = classify_radial(cfg.M, cfg.a, cfg.r_o, outward.p_r, outward.E, outward.L, outward.Q)
+    inward = launch_from_local(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, n_r, 0.0, n_phi, cfg.charge)
+    outward = launch_from_local(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, -n_r, 0.0, n_phi, cfg.charge)
+    kind_in, _ = classify_radial(cfg.M, cfg.a, cfg.r_o, inward.p_r, inward.E, inward.L, inward.Q, cfg.charge)
+    kind_out, _ = classify_radial(cfg.M, cfg.a, cfg.r_o, outward.p_r, outward.E, outward.L, outward.Q, cfg.charge)
     from m1.integrator import integrate_backward
     integrated = integrate_backward(
         cfg.M, cfg.a, cfg.r_o, cfg.theta_o, cfg.phi_o,
         inward.p_r, inward.p_theta, inward.E, inward.L, inward.Q, inward.K,
-        kind_in.value, None, VALIDATION_RTOL, VALIDATION_ATOL, 200.0, sample_captured=True,
+        kind_in.value, None, VALIDATION_RTOL, VALIDATION_ATOL, 200.0, sample_captured=True, charge=cfg.charge,
     )
     _score_c7_null(report, inward, outward, kind_in, kind_out, integrated)
 

@@ -1,4 +1,4 @@
-"""High-precision Kerr sky directions from separated Mino-time quadrature.
+"""High-precision Kerr–Newman sky directions from separated Mino-time quadrature.
 
 No code is imported from the renderer's integrator, tail or Hamiltonian. Every
 input is converted once at entry. Turning roots are factored before the
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import mpmath as mp
 
-from reference.entry import to_mpf
+from reference.entry import geometry_values, to_mpf
 
 
 class ReferenceError(RuntimeError):
@@ -45,15 +45,28 @@ def _trig(theta):
     return mp.sin(chi), -mp.cos(chi)
 
 
-def _tetrad(M, a, r, theta):
+def _outer_horizon(M, a, charge):
+    if not all(map(mp.isfinite, (M, a, charge))) or M < 0:
+        raise ReferenceError("invalid black-hole parameters")
+    disc = M*M - (a*a + charge*charge)
+    if abs(disc) <= 4 * mp.eps * M*M:
+        return M
+    if disc < 0:
+        raise ReferenceError("spin and charge exceed the extremal bound")
+    return M + mp.sqrt(disc)
+
+
+def _tetrad(M, a, r, theta, charge=0):
+    if r <= _outer_horizon(M, a, charge):
+        raise ReferenceError("observer must be exterior to the outer horizon")
     st, ct = _trig(theta)
     s2 = st * st
     c2 = ct * ct
     sigma = r * r + a * a * c2
-    delta = r * r - 2 * M * r + a * a
+    delta = r * r - 2 * M * r + a * a + charge**2
     big_a = (r * r + a * a) ** 2 - delta * a * a * s2
-    g_tt = -(1 - 2 * M * r / sigma)
-    g_tphi = -2 * M * a * r * s2 / sigma
+    g_tt = -(1 - (2 * M * r - charge**2) / sigma)
+    g_tphi = -a * (2 * M * r - charge**2) * s2 / sigma
     g_rr = sigma / delta
     g_thth = sigma
     g_phph = big_a * s2 / sigma
@@ -82,9 +95,9 @@ def _tetrad(M, a, r, theta):
     }
 
 
-def _launch(M, a, r, theta, n_r, n_theta, n_phi, tangential: bool):
+def _launch(M, a, r, theta, n_r, n_theta, n_phi, tangential: bool, charge=0):
     """Future-directed covariant momentum. ``n_*`` is the photon direction."""
-    frame = _tetrad(M, a, r, theta)
+    frame = _tetrad(M, a, r, theta, charge)
     p_t_up = frame["ut"] + n_phi * frame["e_ph_t"]
     p_r_up = n_r * frame["e_r_r"]
     p_th_up = n_theta * frame["e_th_th"]
@@ -102,6 +115,9 @@ def _launch(M, a, r, theta, n_r, n_theta, n_phi, tangential: bool):
         P = E * (r * r + a * a) - a * L
         K = P * P / frame["delta"]
         Q = K - (L - a * E) ** 2
+        if a == 0:
+            # K − L² loses the entire polar amplitude near the equator.
+            Q = p_theta**2 + (L * ct / st)**2
     else:
         cot = ct / st
         Q = p_theta ** 2 - a * a * E * E * ct * ct + L * L * cot * cot
@@ -129,9 +145,9 @@ def _direction_from_pinhole(x, y):
 # Radial potential
 # ---------------------------------------------------------------------------
 
-def _R(M, a, E, L, K, r):
+def _R(M, a, E, L, K, r, charge=0):
     P = E * (r * r + a * a) - a * L
-    delta = r * r - 2 * M * r + a * a
+    delta = r * r - 2 * M * r + a * a + charge**2
     return P * P - delta * K
 
 
@@ -144,19 +160,19 @@ def _R_derivs(M, a, E, L, K, r):
     return Rp, Rpp
 
 
-def _radial_roots(M, a, E, L, Q):
+def _radial_roots(M, a, E, L, Q, charge=0):
     K = Q + (L - a * E) ** 2
     # R = E² r^4 + 0 r³ + c2 r² + c1 r + c0
     a2 = a * a
     c2 = 2 * E * E * a2 - 2 * E * a * L - K
     # Re-expand to be sure: P = E r² + E a² - a L
     # P² = E² r^4 + 2 E (E a² - a L) r² + (E a² - a L)²
-    # Δ K = K r² - 2 M K r + a² K
+    # Δ K = K r² - 2 M K r + (a² + charge²) K
     c2 = 2 * E * (E * a2 - a * L) - K
     c1 = 2 * M * K
-    c0 = (E * a2 - a * L) ** 2 - a2 * K
+    c0 = (E * a2 - a * L) ** 2 - (a2 + charge**2) * K
     coeffs = [E * E, mp.mpf(0), c2, c1, c0]
-    roots = mp.polyroots(coeffs)
+    roots = mp.polyroots(coeffs, maxsteps=200, extraprec=mp.mp.prec)
     real_roots = []
     # A quartic has complex conjugate roots as well as real ones. A large
     # imaginary part means the root is not real and is discarded. A tiny
@@ -178,10 +194,10 @@ def _bracket(M, a, E, L, K, r_t, z):
     return Rp + Rpp / 2 * z + 4 * E * E * r_t * z * z + E * E * z ** 3
 
 
-def _quad_from_root(M, a, E, L, K, r_t, r_hi, moment: str):
+def _quad_from_root(M, a, E, L, K, r_t, r_hi, moment: str, charge):
     """∫_{r_t}^{r_hi} w(r) dr/sqrt(R) with the simple root at ``r_t`` factored.
 
-    ``moment`` is ``"s"`` (w = 1) or ``"phi"`` (w = a(2 M E r - a L)/Δ).
+    ``moment`` is ``"s"`` (w = 1) or ``"phi"`` (w = a((2 M r - charge²) E - a L)/Δ).
     """
     if r_hi < r_t:
         raise ReferenceError("radial leg is mis-ordered")
@@ -199,57 +215,57 @@ def _quad_from_root(M, a, E, L, K, r_t, r_hi, moment: str):
         if moment == "s":
             return base
         r = r_t + z
-        delta = r * r - 2 * M * r + a * a
-        return base * a * (2 * M * E * r - a * L) / delta
+        delta = r * r - 2 * M * r + a * a + charge**2
+        return base * a * ((2 * M * r - charge**2) * E - a * L) / delta
 
     return mp.quad(integrand, [mp.mpf(0), mp.sqrt(span)])
 
 
-def _w2(E, L, Q, K, a, M, u):
+def _w2(E, L, Q, K, a, M, u, charge=0):
     B = a * a * E * E - L * L - Q
-    return E * E + B * u * u + 2 * M * K * u ** 3 - a * a * Q * u ** 4
+    return E * E + B * u * u + 2 * M * K * u ** 3 - (a * a * Q + charge**2 * K) * u ** 4
 
 
-def _quad_to_infinity(M, a, E, L, Q, K, r_split, moment: str):
+def _quad_to_infinity(M, a, E, L, Q, K, r_split, moment: str, charge):
     """∫_{r_split}^{∞} w(r) dr/sqrt(R) via u = 1/r."""
     u_split = 1 / r_split
 
     def integrand(u):
-        rad = _w2(E, L, Q, K, a, M, u)
+        rad = _w2(E, L, Q, K, a, M, u, charge)
         rad = _require_real(rad, "asymptotic radial radicand")
         if rad <= 0:
             raise ReferenceError("asymptotic radicand is not positive")
         root = mp.sqrt(rad)
         if moment == "s":
             return 1 / root
-        delta_u = 1 - 2 * M * u + a * a * u * u
-        return a * u * (2 * M * E - a * L * u) / (delta_u * root)
+        delta_u = 1 - 2 * M * u + (a * a + charge**2) * u * u
+        return a * u * (2 * M * E - (a * L + charge**2 * E) * u) / (delta_u * root)
 
     return mp.quad(integrand, [mp.mpf(0), u_split])
 
 
-def _leg(M, a, E, L, Q, K, r_lo, r_hi, moment: str, lo_is_root: bool):
+def _leg(M, a, E, L, Q, K, r_lo, r_hi, moment: str, lo_is_root: bool, charge):
     """Integral from r_lo up to r_hi, or to infinity when ``r_hi`` is None."""
     if r_hi is None:
         if lo_is_root:
             r_split = r_lo + max(mp.mpf(1), abs(r_lo))
-            near = _quad_from_root(M, a, E, L, K, r_lo, r_split, moment)
-            far = _quad_to_infinity(M, a, E, L, Q, K, r_split, moment)
+            near = _quad_from_root(M, a, E, L, K, r_lo, r_split, moment, charge)
+            far = _quad_to_infinity(M, a, E, L, Q, K, r_split, moment, charge)
             return near + far
-        return _quad_to_infinity(M, a, E, L, Q, K, r_lo, moment)
+        return _quad_to_infinity(M, a, E, L, Q, K, r_lo, moment, charge)
     if lo_is_root:
-        return _quad_from_root(M, a, E, L, K, r_lo, r_hi, moment)
+        return _quad_from_root(M, a, E, L, K, r_lo, r_hi, moment, charge)
     # Regular closed interval. Used only when a root is not sitting on it.
     def integrand(r):
-        rad = _R(M, a, E, L, K, r)
+        rad = _R(M, a, E, L, K, r, charge)
         rad = _require_real(rad, "radial radicand")
         if rad <= 0:
             raise ReferenceError("radial radicand is not positive")
         base = 1 / mp.sqrt(rad)
         if moment == "s":
             return base
-        delta = r * r - 2 * M * r + a * a
-        return base * a * (2 * M * E * r - a * L) / delta
+        delta = r * r - 2 * M * r + a * a + charge**2
+        return base * a * ((2 * M * r - charge**2) * E - a * L) / delta
 
     return mp.quad(integrand, [r_lo, r_hi])
 
@@ -601,61 +617,105 @@ def _advance_separatrix(a, E, L, Q, mu0, direction, s_total):
     return mu, mp.acos(mu), S, 0
 
 
-def _radial_mino(M, a, E, L, Q, K, r_o, p_r, tangential: bool):
-    roots, _ = _radial_roots(M, a, E, L, Q)
-    r_plus = M + mp.sqrt(M * M - a * a) if M > 0 else mp.mpf(0)
+def _spherical_root(M, a, E, L, K, horizon, charge):
+    """Check the outer stationary point of R before solving the quartic.
+
+    A repeated root defeats simple-root quadrature. Solve the depressed
+    cubic R' = 0 independently of the renderer's factored potential.
+    """
+    c = 2 * (a*a - a*L/E) - K/E**2
+    if c >= 0:
+        return None
+    h = mp.sqrt(-c / 6)
+    z = -M*K / (4 * h**3 * E**2)
+    if abs(z) > 1 + 8*mp.eps:
+        return None
+    r = 2*h * mp.cos(mp.acos(max(-1, min(1, z))) / 3)
+    if r > horizon and abs(_R(M, a, E, L, K, r, charge)) <= 256*mp.eps * E**2 * r**4:
+        return r
+    return None
+
+
+def _radial_mino(M, a, E, L, Q, K, r_o, p_r, tangential: bool, charge=0):
+    if K == 0 and p_r > 0 and M > 0:
+        return None, None, "captured", None
+    if a == 0 and K == 0 and p_r < 0:
+        # Outward radial ray in spherical symmetry. R = E² r⁴ has a
+        # quadruple root at zero, so integrate directly without polyroots.
+        return 1 / (E * r_o), mp.mpf(0), "escaped", None
+    if tangential or p_r == 0:
+        # The launch is already a known root. At a photon orbit the
+        # derivative also vanishes and no finite leg reaches infinity.
+        slope, _ = _R_derivs(M, a, E, L, K, r_o)
+        scale = 4*E**2*r_o**3 + 4*abs(E*a*L*r_o) + 2*r_o*K
+        if abs(slope) <= 64 * mp.eps * scale:
+            return None, None, "critical", r_o
+        if slope < 0:
+            return None, None, "captured", r_o
+        s = _leg(M, a, E, L, Q, K, r_o, None, "s", True, charge)
+        phi_r = _leg(M, a, E, L, Q, K, r_o, None, "phi", True, charge)
+        return s, phi_r, "escaped", r_o
+    r_plus = _outer_horizon(M, a, charge)
+    if M and r_plus == M and abs(M*M + a*a - a*L/E) <= 64*mp.eps*M*M:
+        # Deflate the repeated horizon root. A simple outer root can
+        # shield the horizon from the incident ray.
+        turn = mp.sqrt(K)/E - M
+        if turn <= M and p_r > 0:
+            return None, None, "critical", M
+        roots = [turn]
+    else:
+        orbit = _spherical_root(M, a, E, L, K, r_plus, charge)
+        if orbit is None:
+            roots, _ = _radial_roots(M, a, E, L, Q, charge)
+        elif (r_o - orbit) * p_r > 0:
+            return None, None, "critical", orbit
+        else:
+            roots = []  # Moving away from the repeated root.
     exterior = []
     for r in roots:
         if M == 0 or r > r_plus * (1 + mp.mpf(10) ** (-(mp.mp.dps - 6))):
             # Confirm it is actually a root of R, otherwise reject.
-            if abs(_R(M, a, E, L, K, r)) > mp.mpf(10) ** (-(mp.mp.dps - 8)) * max(1, abs(r)) ** 4:
+            if abs(_R(M, a, E, L, K, r, charge)) > mp.mpf(10) ** (-(mp.mp.dps - 8)) * max(1, abs(r)) ** 4:
                 raise ReferenceError(f"radial root does not lie on R: {r}")
             exterior.append(r)
     exterior.sort()
-    tracing_inward = p_r > 0 and not tangential
-    if tangential or p_r == 0:
-        r_turn = r_o
-        s = _leg(M, a, E, L, Q, K, r_o, None, "s", True)
-        phi_r = _leg(M, a, E, L, Q, K, r_o, None, "phi", True)
-        return s, phi_r, "escaped", r_turn
-    if not tracing_inward:
+    if p_r < 0:
         outer = [r for r in exterior if r > r_o]
         if outer:
             return None, None, "captured", min(outer)
-        s = _leg(M, a, E, L, Q, K, r_o, None, "s", False)
-        phi_r = _leg(M, a, E, L, Q, K, r_o, None, "phi", False)
+        s = _leg(M, a, E, L, Q, K, r_o, None, "s", False, charge)
+        phi_r = _leg(M, a, E, L, Q, K, r_o, None, "phi", False, charge)
         return s, phi_r, "escaped", None
     inner = [r for r in exterior if r < r_o]
-    if not inner:
+    if not inner or any(r > r_o for r in exterior):
         return None, None, "captured", None
     r_turn = max(inner)
-    s = _leg(M, a, E, L, Q, K, r_turn, r_o, "s", True) + _leg(M, a, E, L, Q, K, r_turn, None, "s", True)
-    phi_r = _leg(M, a, E, L, Q, K, r_turn, r_o, "phi", True) + _leg(M, a, E, L, Q, K, r_turn, None, "phi", True)
+    s = _leg(M, a, E, L, Q, K, r_turn, r_o, "s", True, charge) + _leg(M, a, E, L, Q, K, r_turn, None, "s", True, charge)
+    phi_r = _leg(M, a, E, L, Q, K, r_turn, r_o, "phi", True, charge) + _leg(M, a, E, L, Q, K, r_turn, None, "phi", True, charge)
     return s, phi_r, "escaped", r_turn
 
 
-def sky(M, a, r_o, theta_o, phi_o, n_r, n_theta, n_phi, dps: int = 40, tangential: bool = False):
+def sky(M, a, r_o, theta_o, phi_o, n_r, n_theta, n_phi, dps: int = 40, tangential: bool = False, charge=0):
     """Asymptotic ``(θ, φ_unwrapped, class)`` for one photon direction.
 
     All of ``M, a, r_o, theta_o, phi_o, n_*`` are converted once here.
     """
     _dps(dps)
-    M = to_mpf(M, dps)
-    a = to_mpf(a, dps)
+    M, a, charge = geometry_values(M, a, charge, dps)
     r_o = to_mpf(r_o, dps)
     theta_o = to_mpf(theta_o, dps)
     phi_o = to_mpf(phi_o, dps)
     n_r = to_mpf(n_r, dps)
     n_theta = to_mpf(n_theta, dps)
     n_phi = to_mpf(n_phi, dps)
-    launch = _launch(M, a, r_o, theta_o, n_r, n_theta, n_phi, tangential)
+    launch = _launch(M, a, r_o, theta_o, n_r, n_theta, n_phi, tangential, charge)
     E, L, Q, K = launch["E"], launch["L"], launch["Q"], launch["K"]
     p_r, p_theta = launch["p_r"], launch["p_theta"]
     st, ct = launch["st"], launch["ct"]
     mu0 = ct
     # dμ/ds = sinθ * p_θ  (backward).
     direction = p_theta
-    s, phi_r, kind, r_turn = _radial_mino(M, a, E, L, Q, K, r_o, p_r, tangential)
+    s, phi_r, kind, r_turn = _radial_mino(M, a, E, L, Q, K, r_o, p_r, tangential, charge)
     if kind != "escaped":
         return {"class": kind, "turn": r_turn, "E": E, "L": L, "Q": Q, "K": K}
     _mu, theta, S, n_poles = _advance_polar(a, E, L, Q, mu0, direction, s, st)
@@ -678,14 +738,14 @@ def sky(M, a, r_o, theta_o, phi_o, n_r, n_theta, n_phi, dps: int = 40, tangentia
     }
 
 
-def sky_pinhole(M, a, r_o, theta_o, phi_o, x, y, dps: int = 40, tangential: bool = False):
+def sky_pinhole(M, a, r_o, theta_o, phi_o, x, y, dps: int = 40, tangential: bool = False, charge=0):
     _dps(dps)
     x = to_mpf(x, dps)
     y = to_mpf(y, dps)
     if tangential:
         raise ReferenceError("a pinhole coordinate cannot represent a tangential launch")
     n_r, n_theta, n_phi = _direction_from_pinhole(x, y)
-    return sky(M, a, r_o, theta_o, phi_o, n_r, n_theta, n_phi, dps=dps, tangential=False)
+    return sky(M, a, r_o, theta_o, phi_o, n_r, n_theta, n_phi, dps=dps, tangential=False, charge=charge)
 
 
 def sky_converged(M, a, r_o, theta_o, phi_o, x, y, dps: int = 30, dps_hi: int | None = None, **kwargs):

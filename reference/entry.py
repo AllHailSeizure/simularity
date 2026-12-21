@@ -1,13 +1,13 @@
 """Convert every reference input once, at the working precision.
 
-Binary64 values are accepted only through their shortest decimal
-representation when that representation round-trips, and otherwise through
-the exact binary value. Configuration parameters that were specified as
-decimals (``0.9``, ``0.2``) must be passed as strings or as exact mpmath
-numbers so a float ``a`` is never multiplied in before the conversion.
+Most floats enter through the shortest round-tripping decimal. Charged
+geometry inputs also preserve binary64 distinctions at the spin–charge bound.
+Pass specified decimals (``0.9``, ``0.2``) as strings or exact mpmath numbers.
 """
 
 from __future__ import annotations
+
+from fractions import Fraction
 
 import mpmath as mp
 
@@ -42,3 +42,19 @@ def to_mpf(value, dps: int | None = None) -> mp.mpf:
 def convert_many(values, dps: int) -> tuple:
     mp.mp.dps = dps
     return tuple(to_mpf(v) for v in values)
+
+
+def geometry_values(M, a, charge, dps: int) -> tuple:
+    """Use decimal fixtures as specified and preserve charged float triples.
+
+    Rounding each member of a scaled Pythagorean triple to a separate
+    decimal can change which side of the bound it falls on. Preserve the
+    binary inputs unless their shortest decimals give exact equality.
+    """
+    values = (M, a, charge)
+    if charge and all(isinstance(x, (int, float)) and mp.isfinite(x) for x in values):
+        m, s, q = (Fraction(str(x)) for x in values)
+        if m*m != s*s + q*q:
+            mp.mp.dps = dps
+            return tuple(mp.mpf(x) for x in values)
+    return convert_many(values, dps)

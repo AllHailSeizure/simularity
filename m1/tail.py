@@ -3,7 +3,7 @@
 Backward Mino time ``s`` obeys
 
     du/ds = w,
-    dw/ds = B u + 3 M K u² - 2 a² Q u³,
+    dw/ds = B u + 3 M K u² - 2 (a² Q + charge² K) u³,
 
 with ``B = a² E² - L² - Q`` and ``w → -E`` at ``u = 0``. The angular equations
 are the separated Carter equations in the same parameter, with the backward
@@ -20,8 +20,8 @@ from scipy.integrate import solve_ivp
 from m1.hamiltonian import POLE_EPSILON
 
 
-def _w2(E: float, B: float, M: float, K: float, a: float, Q: float, u: float) -> float:
-    return E * E + B * u * u + 2.0 * M * K * u ** 3 - a * a * Q * u ** 4
+def _w2(E: float, B: float, M: float, K: float, a: float, Q: float, u: float, charge: float = 0.0) -> float:
+    return E * E + B * u * u + 2.0 * M * K * u ** 3 - (a * a * Q + charge * charge * K) * u ** 4
 
 
 def extend_to_infinity(
@@ -37,6 +37,7 @@ def extend_to_infinity(
     p_theta: float,
     rtol: float,
     atol: float,
+    charge: float = 0.0,
 ) -> dict:
     """Integrate the regular tail from ``r`` to ``u = 0``.
 
@@ -46,7 +47,7 @@ def extend_to_infinity(
         raise ValueError("tail handoff radius must be positive")
     u0 = 1.0 / r
     B = a * a * E * E - L * L - Q
-    rad = _w2(E, B, M, K, a, Q, u0)
+    rad = _w2(E, B, M, K, a, Q, u0, charge)
     if rad <= 0.0:
         raise RuntimeError("tail first integral is not positive at handoff")
     w0 = -math.sqrt(rad)
@@ -98,9 +99,9 @@ def extend_to_infinity(
             dp_theta = -0.5 * theta_prime
             dp_chi = hemisphere * dp_theta
             _ = sigma
-        dw = B * u + 3.0 * M * K * u * u - 2.0 * a * a * Q * u ** 3
-        delta_u = 1.0 - 2.0 * M * u + a * a * u * u
-        radial_phi = a * u * (2.0 * M * E - a * L * u) / delta_u
+        dw = B * u + 3.0 * M * K * u * u - 2.0 * (a * a * Q + charge * charge * K) * u ** 3
+        delta_u = 1.0 - 2.0 * M * u + (a * a + charge * charge) * u * u
+        radial_phi = a * u * (2.0 * M * E - (a * L + charge * charge * E) * u) / delta_u
         dphi = -radial_phi - L / (sin_theta * sin_theta)
         return (w, dw, dchi, dp_chi, dphi)
 

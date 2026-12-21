@@ -34,7 +34,9 @@ def trace(observer, direction, rtol=VALIDATION_RTOL, atol=VALIDATION_ATOL):
         result = TraceResult("escaped", t, f, E=p.E, L=p.L, Q=p.Q, K=p.K)
     else:
         try:
-            result = trace_launch(e.M, e.a, e.r, e.theta, e.phi, p, rtol, atol)
+            result = trace_launch(
+                e.M, e.a, e.r, e.theta, e.phi, p, rtol, atol, charge=e.charge
+            )
         except (
             ArithmeticError,
             RuntimeError,

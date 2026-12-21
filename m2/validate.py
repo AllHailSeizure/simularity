@@ -2,12 +2,13 @@
 
 import argparse
 import json
-from math import pi, sqrt
+from math import cos, pi, sin, sqrt
 from pathlib import Path
 
 import numpy as np
 
 from m1.angles import cartesian_from_angles, great_circle
+from m1.metric import delta_at
 from m1.potentials import RayClass, classify_radial
 
 from .critical import aberrate, clear, shell
@@ -59,6 +60,13 @@ def validate():
         _, g = trace(o, [1, 0, 0])
         check("Schwarzschild infall", abs(g * (1 + sqrt(2 / r)) - 1))
 
+    # Radial light arriving from infinity in Reissner–Nordström.
+    rn = Event(1, 0, 2.5, charge=0.8)
+    speed2 = 2 * rn.M / rn.r - (rn.charge / rn.r)**2
+    for model, factor in (("static", sqrt(1 - speed2)), ("infall", 1 + sqrt(speed2))):
+        _, g = trace(Observer(rn, model), [1, 0, 0])
+        check("Reissner–Nordström " + model, abs(g * factor - 1))
+
     for a in (0.9, -0.9):
         for model, r in (("prograde", 2.0), ("prograde", 3.0), ("retrograde", 10.0)):
             o = Observer(Event(1, a, r), model)
@@ -101,6 +109,8 @@ def validate():
         (Event(1, 0.9, 3), "prograde"),
         (Event(1, 0.9, 10), "retrograde"),
         (Event(1, 0.9, 1.8), "infall"),
+        (Event(1, 0.8, 1.8, charge=0.5), "infall"),
+        (Event(1, -0.6, 4, charge=0.7), "prograde"),
         (Event(1, -0.7, 8, 1.1, 0.4), "boost"),
     ]
     for e, model in pairs:
@@ -164,8 +174,12 @@ def validate_archive(path):
             error = abs(data[key][escaped] / g**power - 1)
             rows[key + " relative error"] = (error.max(initial=0), 1e-12)
         event = identity["event"]
-        if event["a"] == 0 and identity["model"] in ("static", "zamo"):
-            expected = 1 / sqrt(1 - 2 * event["M"] / event["r"])
+        if identity["model"] == "static" or (identity["model"] == "zamo" and event["a"] == 0):
+            # Static observers measure g = 1/sqrt(-g_tt) for every sky direction.
+            r = event["r"]
+            sigma = r**2 + (event["a"] * cos(event["theta"]))**2
+            delta = delta_at(event["M"], event["a"], r, event.get("charge", 0))
+            expected = sqrt(sigma / (delta - (event["a"] * sin(event["theta"]))**2))
             rows["static frequency"] = (abs(g / expected - 1).max(initial=0), 1e-12)
         return rows, counts
 

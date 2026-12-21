@@ -1,6 +1,6 @@
 # Simularity
 
-Simularity traces light rays around Schwarzschild and Kerr black holes. It renders the lensed sky as a labelled checkerboard, computes frequency-shift maps for moving observers, and includes an independent high-precision reference solver for checking results.
+Simularity traces light rays around black holes with mass, spin and electric charge. It renders the lensed sky as a labelled checkerboard, computes frequency-shift maps for moving observers, and includes an independent high-precision reference solver for checking results.
 
 ![Kerr black hole with spin a = 0.9, seen from r = 10M with a 120° field of view (configuration C4)](https://raw.githubusercontent.com/AllHailSeizure/simularity/master/renders/1024/C4_cheap.png)
 
@@ -45,9 +45,50 @@ export("moving", camera, 64, radians(90))
 
 `export` writes a checkerboard image, diagnostic heatmaps, and `fields.npz` with the sky direction, `g`, `g4` and temperature ratio for each pixel.
 
+## Add electric charge
+
+Set `charge` on an `m2.observer.Event` or an `m1.configs.Configuration`. The default is zero. In geometrized units, `M`, `a` (angular momentum per unit mass) and `charge` all have units of length. With `M=1`, a charge of `0.4` means a charge-to-mass ratio of 0.4.
+
+| | Zero charge | Nonzero charge |
+|---|---|---|
+| No spin | Schwarzschild | Reissner–Nordström |
+| Nonzero spin | Kerr | Kerr–Newman |
+
+The black-hole bound is `a² + charge² ≤ M²`. The observer must be outside the outer horizon, at `r > M + sqrt(M² - a² - charge²)`. A static observer must also be outside the ergosphere.
+
+The renderer accepts exact equality in either the binary inputs or their shortest decimal representations. This lets you use `M=1, a=0.6, charge=0.8` for an extremal hole. Nearby values can produce very different paths for light that passes close to the horizon.
+
+For example, compare a nonrotating and a rotating hole at the same charge, radius and viewing angle.
+
+```python
+from math import radians
+from m2.observer import Event, Observer
+from m2.render import export
+
+for name, spin in [("reissner-nordstrom", 0.0), ("kerr-newman", 0.9)]:
+    event = Event(M=1, a=spin, r=10, charge=0.4)
+    export(name, Observer(event, "static"), 32, radians(100))
+```
+
+For the parallel static renderer, create a charged camera without changing the C0–C9 presets.
+
+```python
+from math import pi, radians
+from m1.configs import Configuration
+from m1.render import render_configuration
+
+camera = Configuration("KN", "kerr-newman", M=1, a=0.9, r_o=10,
+                       theta_o=pi/2, fov=radians(100), charge=0.4)
+image = render_configuration(camera, 32, 32, rtol=1e-8, atol=1e-10)
+```
+
+Charge changes the geometry traversed by light and neutral observers. Reversing its sign leaves their trajectories unchanged. The exported event records the signed charge. The ray's `Q` is the Carter constant. The simulation keeps the hole's charge fixed and does not model electromagnetic forces on charged particles.
+
+Close to the hole, part of the shadow boundary can lie behind the camera. The analytic forward outline in `m1.critical` raises `ValueError` in that case. You can still render the visible pixels, use `capture_mask_potential` for their capture mask, or use `m2.critical.shell` with a ZAMO for the boundary across the whole sky.
+
 ## Reference solver
 
-`reference` computes sky directions with mpmath at 40 decimal digits, independently of the renderer.
+`reference` computes sky directions with mpmath at 40 decimal digits, independently of the renderer. For charged holes pass a decimal string such as `charge="0.4"` to `sky_pinhole`.
 
 ```python
 from reference.kerr import sky_pinhole

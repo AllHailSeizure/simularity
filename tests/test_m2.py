@@ -92,7 +92,7 @@ def test_critical_projection(event):
 
 @pytest.mark.parametrize("kind", ["captured", "critical", "unresolved"])
 def test_masks(kind, monkeypatch):
-    monkeypatch.setattr(render, "trace_launch", lambda *args: TraceResult(kind))
+    monkeypatch.setattr(render, "trace_launch", lambda *args, charge=0.0: TraceResult(kind))
     data = render.render(Observer(Event(1, 0, 10)), 1, pi / 2)
     assert data["ray_class"].item() == kind
     for key in render.FIELDS:
