@@ -14,6 +14,7 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 
 from m1.board import class_value
+from m1.camera import build_tetrad
 from m1.configs import Configuration
 from m1.workers import render_band
 
@@ -33,6 +34,8 @@ def render_configuration(
     workers: int | None = None,
     band_rows: int = 8,
 ) -> dict:
+    # Invalid black-hole or camera parameters are not unresolved pixels.
+    build_tetrad(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, cfg.charge)
     if workers is None:
         workers = os.cpu_count() or 1
     bands = []
@@ -40,6 +43,7 @@ def render_configuration(
         bands.append({
             "M": cfg.M,
             "a": cfg.a,
+            "charge": cfg.charge,
             "r_o": cfg.r_o,
             "theta": cfg.theta_o,
             "phi": cfg.phi_o,
@@ -156,7 +160,7 @@ def unresolved_population(cfg: Configuration, image: dict) -> dict:
         from m1.camera import pinhole_xy
         from m1.critical import build_curve
 
-        curve = build_curve(cfg.M, cfg.a, cfg.r_o, cfg.theta_o)
+        curve = build_curve(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, charge=cfg.charge)
         for i, j in listed:
             x, y = pinhole_xy(i, j, width, height, cfg.fov)
             alpha = math.atan2(math.hypot(x, y), 1.0)

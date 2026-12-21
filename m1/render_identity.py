@@ -51,6 +51,7 @@ def configuration_parameters(name: str) -> dict:
     return {
         "M": cfg.M,
         "a": cfg.a,
+        "charge": cfg.charge,
         "r_o": cfg.r_o,
         "theta": cfg.theta_o,
         "phi": cfg.phi_o,

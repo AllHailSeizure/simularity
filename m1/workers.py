@@ -54,6 +54,7 @@ def run_spec(spec: dict) -> dict:
                 rtol=rtol, atol=spec["atol"],
                 handoff_r=spec.get("handoff"),
                 sample_captured=spec.get("sample_captured", False),
+                charge=spec.get("charge", 0.0),
             )
             packed = _pack_trace(result)
             packed["rtol"] = rtol
@@ -66,8 +67,8 @@ def run_spec(spec: dict) -> dict:
 
                 theta_f, phi_f = flat_sky(spec["x"], spec["y"], spec["theta"], spec["phi"])
                 out["reference"] = {"class": "escaped", "theta": theta_f, "phi": phi_f}
-            elif spec["a"] == 0.0:
-                # At zero spin the certified sky is the Schwarzschild elliptic
+            elif spec["a"] == 0.0 and not spec.get("charge"):
+                # At zero spin and charge the certified sky is the Schwarzschild elliptic
                 # integral. The Kerr quadrature mis-branches some near-edge
                 # equatorial azimuths (it returned −3π against a sweep of 6.75).
                 from reference.schwarzschild import sky_direction
@@ -88,6 +89,7 @@ def run_spec(spec: dict) -> dict:
                 ref = sky_pinhole(
                     spec["M_text"], spec["a_text"], spec["r_o"], spec["theta"], spec["phi"],
                     spec["x"], spec["y"], dps=spec.get("dps", 20),
+                    charge=spec.get("charge", 0.0),
                 )
                 if ref["class"] == "escaped":
                     out["reference"] = {
@@ -98,6 +100,8 @@ def run_spec(spec: dict) -> dict:
                 else:
                     out["reference"] = {"class": ref["class"], "theta": None, "phi": None}
         if spec.get("elliptic"):
+            if spec.get("charge"):
+                raise ValueError("the Schwarzschild elliptic reference requires zero charge")
             from reference.schwarzschild import sky_direction
 
             alpha = math.atan2(math.hypot(spec["x"], spec["y"]), 1.0)
@@ -144,6 +148,7 @@ def render_band(payload: dict) -> dict:
                 result = trace_pinhole(
                     payload["M"], payload["a"], payload["r_o"], payload["theta"], payload["phi"],
                     x, y, rtol=payload["rtol"], atol=payload["atol"],
+                    charge=payload.get("charge", 0.0),
                 )
             except Exception:
                 result = None
@@ -221,17 +226,18 @@ def compare_masks(payload: dict) -> dict:
             "potential": 0,
             "disagree": 0,
         }
-    curve = build_curve(payload["M"], payload["a"], payload["r_o"], payload["theta"])
+    charge = payload.get("charge", 0.0)
+    curve = build_curve(payload["M"], payload["a"], payload["r_o"], payload["theta"], charge)
     cmask = capture_mask_curve(curve, width, height, payload["fov"])
     potential = 0
     disagree = 0
     for j in range(height):
         for i in range(width):
             x, y = pinhole_xy(i, j, width, height, payload["fov"])
-            photon = launch_from_pinhole(payload["M"], payload["a"], payload["r_o"], payload["theta"], x, y)
+            photon = launch_from_pinhole(payload["M"], payload["a"], payload["r_o"], payload["theta"], x, y, charge)
             kind, _turn = classify_radial(
                 payload["M"], payload["a"], payload["r_o"],
-                photon.p_r, photon.E, photon.L, photon.Q,
+                photon.p_r, photon.E, photon.L, photon.Q, charge,
             )
             cap = kind is RayClass.CAPTURED
             if cap:
@@ -256,6 +262,7 @@ def time_rays(payload: dict) -> dict:
         trace_pinhole(
             payload["M"], payload["a"], payload["r_o"], payload["theta"], payload["phi"],
             x, y, rtol=payload["rtol"], atol=payload["atol"],
+            charge=payload.get("charge", 0.0),
         )
         n += 1
     return {"seconds": time.perf_counter() - started, "n": n}

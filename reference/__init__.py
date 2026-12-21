@@ -1,4 +1,4 @@
-"""Independent high-precision reference for Schwarzschild and Kerr photons.
+"""Independent high-precision reference for photons in the Kerr–Newman family.
 
 Quadrature of the separated Hamilton–Jacobi integrals, in mpmath. A second
 implementation, ``reference.kerr_ode``, integrates the Boyer–Lindquist

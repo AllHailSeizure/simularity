@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "simularity"
 version = "0.1.0"
-description = "Schwarzschild and Kerr photon tracing, moving-observer rendering and high-precision reference solvers"
+description = "Photon tracing, moving-observer rendering and high-precision reference solvers for the Kerr–Newman family"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

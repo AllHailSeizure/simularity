@@ -1,4 +1,4 @@
-"""Kerr sky directions by integrating the Boyer–Lindquist Hamiltonian.
+"""Kerr–Newman sky directions by integrating the Boyer–Lindquist Hamiltonian.
 
 This is a second implementation of the reference, mathematically distinct from
 the separated Mino-time quadrature in ``reference.kerr``. Derivatives of the
@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import mpmath as mp
 
-from reference.entry import to_mpf
+from reference.entry import geometry_values, to_mpf
 from reference.kerr import ReferenceError, _direction_from_pinhole, _launch
 
 
@@ -58,20 +58,20 @@ def _axpy(y, h, acc):
     return [y[i] + h * acc[i] for i in range(len(y))]
 
 
-def _hamiltonian(M, a, E, L, r, theta, p_r, p_theta):
+def _hamiltonian(M, a, E, L, r, theta, p_r, p_theta, charge=0):
     st = mp.sin(theta)
     ct = mp.cos(theta)
     s2 = st * st
     if s2 == 0:
         raise ReferenceError("ODE reference hit a coordinate pole")
     sigma = r * r + a * a * ct * ct
-    delta = r * r - 2 * M * r + a * a
+    delta = r * r - 2 * M * r + a * a + charge**2
     if delta == 0 or sigma == 0:
         raise ReferenceError("ODE reference hit a horizon or the ring")
     big_a = (r * r + a * a) ** 2 - delta * a * a * s2
     pt = -E
     gtt = -big_a / (sigma * delta)
-    gtph = -2 * M * a * r / (sigma * delta)
+    gtph = -a * (2 * M * r - charge**2) / (sigma * delta)
     grr = delta / sigma
     gth = 1 / sigma
     gph = 1 / (sigma * s2) - a * a / (sigma * delta)
@@ -80,26 +80,26 @@ def _hamiltonian(M, a, E, L, r, theta, p_r, p_theta):
     )
 
 
-def _field(M, a, E, L):
+def _field(M, a, E, L, charge=0):
     """Backward affine field ``(dr, dθ, dφ, dp_r, dp_θ)`` via ``mp.diff``."""
 
     def f(_t, y):
         r, theta, _phi, p_r, p_theta = y
 
         def H_r(rr):
-            return _hamiltonian(M, a, E, L, rr, theta, p_r, p_theta)
+            return _hamiltonian(M, a, E, L, rr, theta, p_r, p_theta, charge)
 
         def H_th(tt):
-            return _hamiltonian(M, a, E, L, r, tt, p_r, p_theta)
+            return _hamiltonian(M, a, E, L, r, tt, p_r, p_theta, charge)
 
         def H_pr(pp):
-            return _hamiltonian(M, a, E, L, r, theta, pp, p_theta)
+            return _hamiltonian(M, a, E, L, r, theta, pp, p_theta, charge)
 
         def H_pt(pp):
-            return _hamiltonian(M, a, E, L, r, theta, p_r, pp)
+            return _hamiltonian(M, a, E, L, r, theta, p_r, pp, charge)
 
         def H_pphi(pp):
-            return _hamiltonian_L(M, a, E, pp, r, theta, p_r, p_theta)
+            return _hamiltonian(M, a, E, pp, r, theta, p_r, p_theta, charge)
 
         dH_dr = mp.diff(H_r, r)
         dH_dth = mp.diff(H_th, theta)
@@ -110,10 +110,6 @@ def _field(M, a, E, L):
         return [-dH_dpr, -dH_dpt, -dH_dL, dH_dr, dH_dth]
 
     return f
-
-
-def _hamiltonian_L(M, a, E, L, r, theta, p_r, p_theta):
-    return _hamiltonian(M, a, E, L, r, theta, p_r, p_theta)
 
 
 def _dp_step(f, t, y, h):
@@ -137,9 +133,9 @@ def _scale(err, y, h, rtol, atol):
     return worst
 
 
-def integrate_to_handoff(M, a, E, L, y0, handoff, rtol, atol, max_steps=20000):
+def integrate_to_handoff(M, a, E, L, y0, handoff, rtol, atol, max_steps=20000, charge=0):
     """Integrate the backward ray until ``r`` crosses ``handoff`` outward."""
-    f = _field(M, a, E, L)
+    f = _field(M, a, E, L, charge)
     t = mp.mpf(0)
     y = list(y0)
     h = mp.mpf("1e-2")
@@ -177,7 +173,7 @@ def integrate_to_handoff(M, a, E, L, y0, handoff, rtol, atol, max_steps=20000):
     raise ReferenceError("ODE reference did not reach the handoff")
 
 
-def _tail_field(M, a, E, L, Q, K):
+def _tail_field(M, a, E, L, Q, K, charge=0):
     B = a * a * E * E - L * L - Q
 
     def f(_s, y):
@@ -185,28 +181,28 @@ def _tail_field(M, a, E, L, Q, K):
         st = mp.sin(theta)
         ct = mp.cos(theta)
         s2 = st * st
-        dw = B * u + 3 * M * K * u * u - 2 * a * a * Q * u ** 3
+        dw = B * u + 3 * M * K * u * u - 2 * (a * a * Q + charge**2 * K) * u ** 3
         # dθ/ds = -p_θ, dp_θ/ds = -Θ'/2, Θ' = -a² E² sin 2θ + 2 L² cos / sin³
         dtheta = -p_theta
         theta_prime = -2 * a * a * E * E * st * ct
         if L != 0:
             theta_prime += 2 * L * L * ct / (st * s2)
         dp_theta = -theta_prime / 2
-        delta_u = 1 - 2 * M * u + a * a * u * u
-        dphi = -a * u * (2 * M * E - a * L * u) / delta_u - L / s2
+        delta_u = 1 - 2 * M * u + (a * a + charge**2) * u * u
+        dphi = -a * u * (2 * M * E - (a * L + charge**2 * E) * u) / delta_u - L / s2
         return [w, dw, dtheta, dp_theta, dphi]
 
     return f
 
 
-def integrate_tail(M, a, E, L, Q, K, r, theta, phi, p_theta, rtol, atol):
+def integrate_tail(M, a, E, L, Q, K, r, theta, phi, p_theta, rtol, atol, charge=0):
     u0 = 1 / r
     B = a * a * E * E - L * L - Q
-    w2 = E * E + B * u0 * u0 + 2 * M * K * u0 ** 3 - a * a * Q * u0 ** 4
+    w2 = E * E + B * u0 * u0 + 2 * M * K * u0 ** 3 - (a * a * Q + charge**2 * K) * u0 ** 4
     if w2 <= 0:
         raise ReferenceError("ODE tail first integral is not positive")
     y = [u0, -mp.sqrt(w2), theta, p_theta, phi]
-    f = _tail_field(M, a, E, L, Q, K)
+    f = _tail_field(M, a, E, L, Q, K, charge)
     s = mp.mpf(0)
     h = u0 / max(E, mp.mpf("1e-6")) / 20
     for _ in range(20000):
@@ -234,28 +230,27 @@ def integrate_tail(M, a, E, L, Q, K, r, theta, phi, p_theta, rtol, atol):
     raise ReferenceError("ODE tail did not reach u = 0")
 
 
-def sky_pinhole_ode(M, a, r_o, theta_o, phi_o, x, y, dps: int = 20):
+def sky_pinhole_ode(M, a, r_o, theta_o, phi_o, x, y, dps: int = 20, charge=0):
     """Regenerate one pinhole sky direction with the Hamiltonian ODE."""
     mp.mp.dps = dps
-    M = to_mpf(M, dps)
-    a = to_mpf(a, dps)
+    M, a, charge = geometry_values(M, a, charge, dps)
     r_o = to_mpf(r_o, dps)
     theta_o = to_mpf(theta_o, dps)
     phi_o = to_mpf(phi_o, dps)
     x = to_mpf(x, dps)
     y = to_mpf(y, dps)
     n_r, n_theta, n_phi = _direction_from_pinhole(x, y)
-    launch = _launch(M, a, r_o, theta_o, n_r, n_theta, n_phi, tangential=False)
+    launch = _launch(M, a, r_o, theta_o, n_r, n_theta, n_phi, tangential=False, charge=charge)
     if launch["p_r"] <= 0:
         raise ReferenceError("ODE fixture helper expects an inward-traced pinhole ray")
     y0 = [r_o, theta_o, phi_o, launch["p_r"], launch["p_theta"]]
     handoff = max(4 * r_o, mp.mpf(200))
     rtol = mp.mpf(10) ** (-(dps - 6))
     atol = mp.mpf(10) ** (-(dps - 4))
-    _t, y = integrate_to_handoff(M, a, launch["E"], launch["L"], y0, handoff, rtol, atol)
+    _t, y = integrate_to_handoff(M, a, launch["E"], launch["L"], y0, handoff, rtol, atol, charge=charge)
     tail = integrate_tail(
         M, a, launch["E"], launch["L"], launch["Q"], launch["K"],
-        y[0], y[1], y[2], y[4], rtol, atol,
+        y[0], y[1], y[2], y[4], rtol, atol, charge=charge,
     )
     return {
         "theta": tail[2],

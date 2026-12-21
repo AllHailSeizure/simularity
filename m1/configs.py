@@ -14,7 +14,7 @@ from dataclasses import dataclass
 class Configuration:
     """One milestone-1 camera configuration.
 
-    ``M`` and ``a`` are in geometrized units. C0 uses a fiducial length with
+    ``M``, ``a`` and ``charge`` are in geometrized units. C0 uses a fiducial length with
     ``M = a = 0`` and ``r_o = 50`` fiducial units.
     """
 
@@ -26,6 +26,7 @@ class Configuration:
     theta_o: float
     fov: float
     phi_o: float = 0.0
+    charge: float = 0.0
 
     @property
     def a_star(self) -> float:
@@ -35,7 +36,7 @@ class Configuration:
 
     @property
     def flat(self) -> bool:
-        return self.M == 0.0 and self.a == 0.0
+        return self.M == self.a == self.charge == 0.0
 
 
 def _deg(value: float) -> float:
