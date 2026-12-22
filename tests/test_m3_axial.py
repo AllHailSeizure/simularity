@@ -22,11 +22,12 @@ from m3.axial import (
     shadow_radii,
     trace_pinhole,
 )
+from m2.observer import Event
 from m3.camera import CartesianObserver
 from m3.configs import C7_AXIAL, C7_AXIAL_SOUTH, C7_INCLINATION_SEQUENCE_DEG
-from m3.critical import axial_shadow_angle
+from m3.critical import axial_curve_for_observer, axial_shadow_angle
 from m3.geometry import Geometry
-from m3.trace import trace_launch
+from m3.trace import CHART_BOYER_LINDQUIST, CHART_KERR_SCHILD, trace_launch, trace_observer
 
 
 def test_c7_axial_configuration_matches_the_planning_view():
@@ -168,6 +169,54 @@ def test_axial_handoff_radius_leaves_the_sky_converged():
     )
     assert south_ray.ray_class == "escaped" and south_ray.failure is None
     assert south_ray.theta is not None and south_ray.theta < pi
+
+
+def test_rolled_off_axis_charts_trace_the_same_physical_ray():
+    event = Event(1.0, 0.9, 20.0, 1.1, 0.3)
+    roll = radians(35.0)
+    rolled = CartesianObserver.from_bl(event, "static", roll=roll)
+    direction = np.array([-0.8, 0.3, -0.5])
+    direction /= np.linalg.norm(direction)
+    ks = trace_observer(
+        rolled, direction, chart=CHART_KERR_SCHILD, rtol=1e-10, atol=1e-12
+    )
+    bl = trace_observer(
+        rolled, direction, chart=CHART_BOYER_LINDQUIST, rtol=1e-10, atol=1e-12
+    )
+    assert ks.ray_class == bl.ray_class == "escaped"
+    assert ks.theta is not None and bl.theta is not None
+    assert great_circle(ks.theta, ks.phi, bl.theta, bl.phi) < 1e-8
+    # The unrolled camera at the same local direction is a different ray.
+    plain = CartesianObserver.from_bl(event, "static")
+    other = trace_observer(
+        plain, direction, chart=CHART_BOYER_LINDQUIST, rtol=1e-10, atol=1e-12
+    )
+    assert other.ray_class == "escaped"
+    assert great_circle(ks.theta, ks.phi, other.theta, other.phi) > 0.05
+
+
+@pytest.mark.parametrize(
+    "model,beta",
+    [
+        ("infall", None),
+        ("boost", (0.2, 0.0, 0.0)),
+        ("boost", (0.0, 0.15, -0.1)),
+    ],
+)
+def test_axial_critical_curve_rejects_moving_observers(model, beta):
+    if beta is None:
+        observer = axial_observer(C7_AXIAL, model=model)
+    else:
+        observer = CartesianObserver(
+            Geometry(1.0, 0.9, 0.0), 0.0, 0.0, 50.0, "boost", beta=beta
+        )
+    with pytest.raises(ValueError, match="static or ZAMO"):
+        axial_curve_for_observer(observer)
+    with pytest.raises(ValueError, match="static or ZAMO"):
+        check_circular_shadow(observer)
+    static = axial_observer(C7_AXIAL, model="static")
+    zamo = axial_observer(C7_AXIAL, model="zamo")
+    assert axial_curve_for_observer(static).rho == axial_curve_for_observer(zamo).rho
 
 
 def test_v5_limit_is_the_milestone_threshold():

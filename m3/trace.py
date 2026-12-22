@@ -29,7 +29,7 @@ from m1.settings import VALIDATION_ATOL, VALIDATION_RTOL
 from m1.tail import extend_to_infinity
 from m1.trace import default_handoff
 from m2.observer import Observer
-from m3.camera import CartesianObserver
+from m3.camera import CartesianObserver, direction_in_unrolled_frame
 from m3.geometry import (
     Geometry,
     axial_angular_momentum,
@@ -597,6 +597,9 @@ def trace_observer(
             if observer.on_axis or observer.bl_event is None:
                 raise ValueError("Boyer-Lindquist tracing requires an off-axis camera")
             source = Observer(observer.bl_event, observer.model, observer.beta if observer.model == "boost" else None)
+            # The M2 camera is unrolled. Map the rolled local direction back
+            # so both charts launch the same physical photon.
+            direction = direction_in_unrolled_frame(direction, observer.roll)
         else:
             source = observer
         if nfev_max != 250_000:

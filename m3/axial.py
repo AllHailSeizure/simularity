@@ -167,6 +167,10 @@ def check_circular_shadow(
         observer = axial_observer()
     if curve is None:
         curve = axial_curve_for_observer(observer)
+    else:
+        # A caller-supplied static curve is still the wrong boundary for a
+        # moving camera, whose aberrated shadow is not that circle.
+        axial_curve_for_observer(observer)
     radii = shadow_radii(observer, n_psi)
     spread = float(np.max(radii) - np.min(radii))
     radius_err = float(np.max(np.abs(radii - curve.rho)))

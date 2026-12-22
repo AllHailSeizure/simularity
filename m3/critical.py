@@ -4,7 +4,9 @@ Every ray launched from an observer on the spin axis has ``L = 0``. The
 shadow boundary is therefore the spherical photon orbit whose radial
 potential satisfies ``R(r) = R'(r) = 0`` at that angular momentum. The
 orbit fixes ``Q_crit``, and the static axial tetrad turns that constant
-into one angular radius on the observer's screen.
+into one angular radius on the observer's screen. Infall and a nonzero
+boost aberrate that circle, so the observer helper accepts only a static
+or ZAMO camera.
 """
 
 from __future__ import annotations
@@ -116,9 +118,31 @@ def axial_shadow_angle(
     )
 
 
-def axial_curve_for_observer(observer) -> AxialCriticalCurve:
-    """Critical curve of a Cartesian observer seated on the spin axis."""
+def _require_static_axial_observer(observer) -> None:
+    """The circular ``L = 0`` screen curve is the static or ZAMO result.
+
+    Infall and a nonzero boost aberrate that circle: the shadow radius
+    changes, and a transverse boost also moves its centre. Those cameras
+    are rejected here rather than scored against the static boundary.
+    A zero boost is the ZAMO frame and is accepted.
+    """
     if not getattr(observer, "on_axis", False):
         raise ValueError("axial critical curve requires an observer on the spin axis")
+    model = getattr(observer, "model", None)
+    beta = getattr(observer, "beta", (0.0, 0.0, 0.0))
+    speed2 = float(sum(float(component) ** 2 for component in beta))
+    if model in ("static", "zamo") and speed2 == 0.0:
+        return
+    if model == "boost" and speed2 == 0.0:
+        return
+    raise ValueError(
+        "axial critical curve requires a static or ZAMO observer; "
+        "infall and nonzero boost aberrate the shadow"
+    )
+
+
+def axial_curve_for_observer(observer) -> AxialCriticalCurve:
+    """Critical curve of a static or ZAMO observer seated on the spin axis."""
+    _require_static_axial_observer(observer)
     geometry = observer.geometry
     return axial_shadow_angle(geometry.M, geometry.a, observer.r, geometry.charge)

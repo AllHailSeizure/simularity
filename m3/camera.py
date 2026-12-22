@@ -63,6 +63,30 @@ def _on_axis(x: float, y: float) -> bool:
     return x == 0.0 and y == 0.0
 
 
+def direction_in_unrolled_frame(direction, roll: float) -> np.ndarray:
+    """Express a rolled camera direction in the unrolled tetrad.
+
+    ``CartesianObserver`` stores the rolled frame, so a local direction is
+    measured against the rolled ``e_θ`` and ``e_φ``. The Boyer–Lindquist
+    camera has no roll. This inverse rotation is the same physical ray in
+    that unrolled basis:
+
+        n_θ' = n_θ cos(roll) − n_φ sin(roll)
+        n_φ' = n_θ sin(roll) + n_φ cos(roll)
+    """
+    n = np.asarray(direction, dtype=float)
+    if n.shape != (3,):
+        raise ValueError("expected a three-component local direction")
+    if roll == 0.0:
+        return n
+    cosine = math.cos(roll)
+    sine = math.sin(roll)
+    return np.array(
+        [n[0], n[1] * cosine - n[2] * sine, n[1] * sine + n[2] * cosine],
+        dtype=float,
+    )
+
+
 def _roll_frame(frame: np.ndarray, roll: float) -> np.ndarray:
     """Rotate ``e_θ`` and ``e_φ`` around the optical axis ``e_r``.
 
