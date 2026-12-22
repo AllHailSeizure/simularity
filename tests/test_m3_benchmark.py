@@ -59,6 +59,7 @@ def test_worker_and_cache_reporting():
     assert record["workers"] == 3
     assert record["cpu_count"] >= 1
     assert record["cache_state"].startswith("cold")
+    assert "master_commit" in record
     assert record["python"]
     assert record["numpy"]
     assert record["scipy"]
@@ -102,6 +103,7 @@ def test_compare_frames_and_unresolved_accounting():
     assert comparison["class_mask_diffs"] == 0
     assert comparison["unresolved_a"] == 0
     assert comparison["pixel_rule_ok"] is True
+    assert comparison["angular_ok"] is True
     right["rgb"] = right["rgb"].copy()
     right["rgb"][0, 0] = (1, 2, 3)
     changed = compare_frames(left, right)
@@ -140,11 +142,12 @@ def test_calibration_and_projection_on_tiny_c3():
         size=4,
         workers=1,
         configs=("C3",),
-        candidates=CHEAP_CANDIDATES[1:2],
+        candidates=CHEAP_CANDIDATES[2:3],
     )
     assert calibration["rule"] == PIXEL_RULE
     assert calibration["reference"] == TIGHT
     assert calibration["candidates"]
+    assert calibration["chosen"]["name"] == "mid"
     matched = matched_runs(size=4, workers=1, rtol=1e-8, atol=1e-10, configs=("C0", "C3"))
     matched["calibration_tight_core_seconds"] = calibration["tight_metrics"]["C3"]["core_seconds"]
     cheap = {"name": "bl-cheap", "rtol": 1e-8, "atol": 1e-10, "core_seconds": 0.01}

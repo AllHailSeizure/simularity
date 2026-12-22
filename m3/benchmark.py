@@ -18,6 +18,7 @@ import math
 import os
 import platform
 import pstats
+import subprocess
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -33,7 +34,7 @@ from m1.camera import pinhole_xy
 from m1.configs import CONFIG_ORDER, CONFIGS, Configuration
 from m1.render import colour_difference, shadow_edge
 from m1.render_identity import source_commit
-from m1.settings import VALIDATION_ATOL, VALIDATION_RTOL
+from m1.settings import V3_ANGLE, VALIDATION_ATOL, VALIDATION_RTOL
 from m1.tail import extend_to_infinity
 from m1.trace import trace_pinhole
 from m2.observer import Event
@@ -58,11 +59,14 @@ HISTORICAL_M1 = {
     ),
 }
 
-# Pixel rule carried forward from M1 calibration.
+# Pixel rule carried forward from M1 calibration, plus the ordinary-sky
+# angular bound. A checkerboard match alone can hide a 1e-5 rad error.
 PIXEL_RULE = (
     "zero off-edge colour differences and at most 1% of shadow-edge pixels; "
-    "class masks compared separately and required to match"
+    "class masks compared separately and required to match; "
+    f"escaped-ray sky error versus the Cartesian tight reference ≤ {V3_ANGLE:.0e} rad"
 )
+ANGULAR_LIMIT = V3_ANGLE
 
 # Cartesian cheap candidates, loosest first. BL's rtol=1e-8 is one candidate,
 # not an assumption that it transfers unchanged.
@@ -142,6 +146,18 @@ def default_workers(requested: int | None = None) -> int:
     return os.cpu_count() or 1
 
 
+def _git_rev(name: str) -> str | None:
+    try:
+        value = subprocess.check_output(
+            ["git", "rev-parse", name],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return value or None
+
+
 def hardware_record(workers: int, cache_state: str) -> dict:
     cpu_model = platform.processor() or ""
     try:
@@ -160,6 +176,7 @@ def hardware_record(workers: int, cache_state: str) -> dict:
         "numpy": NUMPY_VERSION,
         "scipy": SCIPY_VERSION,
         "git_revision": source_commit(),
+        "master_commit": _git_rev("origin/master") or _git_rev("master"),
         "cache_state": cache_state,
         "hostname": platform.node(),
     }
@@ -435,6 +452,10 @@ def compare_frames(frame_a: dict, frame_b: dict) -> dict:
         "unresolved_b": frame_b["n_unresolved"],
         "angular": angular_error(frame_a, frame_b),
         "pixel_rule_ok": pixel_ok,
+        "angular_ok": (
+            angular_error(frame_a, frame_b)["max_rad"] is None
+            or angular_error(frame_a, frame_b)["max_rad"] <= ANGULAR_LIMIT
+        ),
     }
 
 
@@ -450,8 +471,15 @@ def public_metrics(frame: dict) -> dict:
     return {key: frame[key] for key in keys if key in frame}
 
 
+def candidate_meets_rule(comparison: dict) -> bool:
+    """Pixel rule plus the ordinary-sky angular bound against the tight frame."""
+    angular = comparison["angular"]["max_rad"]
+    angular_ok = angular is None or angular <= ANGULAR_LIMIT
+    return bool(comparison["pixel_rule_ok"] and angular_ok)
+
+
 def choose_cheap(candidate_rows: list[dict]) -> dict | None:
-    """Return the first (loosest) candidate that met the pixel rule on every config."""
+    """Return the first (loosest) candidate that met the calibration rule."""
     for row in candidate_rows:
         if row.get("passed"):
             return row
@@ -487,7 +515,7 @@ def calibrate_cheap(
                 "metrics": public_metrics(cheap),
                 "vs_tight": comparison,
             }
-            passed = passed and comparison["pixel_rule_ok"]
+            passed = passed and candidate_meets_rule(comparison)
             wall += cheap["wall_seconds"]
             core += cheap["core_seconds"]
         rows.append({
@@ -707,11 +735,17 @@ def profile_inner_loop(*, rtol: float, atol: float, repeats: int = 8) -> dict:
             rhs_s = _time_call(rhs_setup, max(repeats * 20, 20))
             radius_s = _time_call(radius_setup, max(repeats * 20, 20))
             metric_s = _time_call(metric_deriv_setup, repeats)
-            integrate_s = _time_call(integrate_setup, max(1, repeats // 2))
             profiler.enable()
             result = trace_launch(camera, p_cov, rtol=rtol, atol=atol)
             profiler.disable()
             trace_s = _time_call(trace_setup, max(1, repeats // 2))
+            # Captured camera rays are classified and not integrated. Timing an
+            # unconstrained Hamiltonian step to lam_max would not measure the
+            # renderer path.
+            if result.ray_class == "escaped":
+                integrate_s = _time_call(integrate_setup, max(1, repeats // 2))
+            else:
+                integrate_s = None
             n_eval = 0 if result.diagnostics is None else int(result.diagnostics.n_eval)
             n_steps = 0 if result.diagnostics is None else int(result.diagnostics.n_steps)
             samples.append({
@@ -728,7 +762,9 @@ def profile_inner_loop(*, rtol: float, atol: float, repeats: int = 8) -> dict:
                 "inverse_metric_and_derivatives_seconds": metric_s,
                 "integrate_hamiltonian_seconds": integrate_s,
                 "trace_launch_seconds": trace_s,
-                "rhs_share_of_integrate": None if integrate_s == 0.0 else (rhs_s * max(n_eval, 1)) / integrate_s,
+                "rhs_share_of_integrate": (
+                    None if not integrate_s else (rhs_s * max(n_eval, 1)) / integrate_s
+                ),
             })
     stats = pstats.Stats(profiler, stream=profile_blob).sort_stats("cumulative")
     stats.print_stats(25)
@@ -751,7 +787,9 @@ def profile_inner_loop(*, rtol: float, atol: float, repeats: int = 8) -> dict:
         "hamiltonian_rhs_seconds": sum(item["hamiltonian_rhs_seconds"] for item in samples),
         "kerr_radius_seconds": sum(item["kerr_radius_seconds"] for item in samples),
         "inverse_metric_and_derivatives_seconds": sum(item["inverse_metric_and_derivatives_seconds"] for item in samples),
-        "integrate_hamiltonian_seconds": sum(item["integrate_hamiltonian_seconds"] for item in samples),
+        "integrate_hamiltonian_seconds": sum(
+            item["integrate_hamiltonian_seconds"] or 0.0 for item in samples
+        ),
         "trace_launch_seconds": sum(item["trace_launch_seconds"] for item in samples),
         "camera_setup_seconds": sum(item["camera_setup_seconds"] for item in samples),
         "launch_seconds": sum(item["launch_seconds"] for item in samples),
@@ -888,6 +926,7 @@ def write_markdown(payload: dict) -> str:
         f"- Cores: {hw['cpu_count']}",
         f"- Workers: {hw['workers']}",
         f"- Git revision: `{hw['git_revision']}`",
+        f"- Master commit: `{hw.get('master_commit')}`",
         f"- Python: {hw['python']}",
         f"- NumPy: {hw['numpy']}",
         f"- SciPy: {hw['scipy']}",
@@ -1003,7 +1042,7 @@ def write_markdown(payload: dict) -> str:
         lines.append(
             f"| {sample['config']} | {sample['ray']} | {sample['class']} | {sample['n_steps']} | "
             f"{sample['n_eval']} | {sample['trace_launch_seconds']:.4e} | "
-            f"{sample['integrate_hamiltonian_seconds']:.4e} | {sample['hamiltonian_rhs_seconds']:.4e} |"
+            f"{_fmt(sample['integrate_hamiltonian_seconds'], 4)} | {sample['hamiltonian_rhs_seconds']:.4e} |"
         )
     lines.extend(["", "cProfile cumulative top entries:", "", "```", profile["cprofile"].rstrip(), "```"])
     m2 = payload["m2"]
@@ -1025,6 +1064,11 @@ def write_markdown(payload: dict) -> str:
     for row in m2["cheap_sample"]:
         lines.append(
             f"| {row['name']} | cheap | {row['wall_seconds']:.3f} | {row['core_hours']:.5f} | "
+            f"{row['n_escaped']} | {row['n_captured']} | {row['n_unresolved']} |"
+        )
+    for row in m2["tight_sample"]:
+        lines.append(
+            f"| {row['name']} | tight | {row['wall_seconds']:.3f} | {row['core_hours']:.5f} | "
             f"{row['n_escaped']} | {row['n_captured']} | {row['n_unresolved']} |"
         )
     handoff = payload["handoff"]
@@ -1073,7 +1117,7 @@ def run_benchmark(
         m2_size = 8 if m2_size is None else m2_size
         configs = ("C0", "C3")
         calibration_configs = ("C3",)
-        candidates = CHEAP_CANDIDATES[1:2]
+        candidates = CHEAP_CANDIDATES[1:3]
         sample_names = ("D10", "D10_outward")
         skip_1024 = True
         profile_repeats = 2
@@ -1087,6 +1131,7 @@ def run_benchmark(
         sample_names = M2_SAMPLE_NAMES
         profile_repeats = 6
 
+    print("calibrating Cartesian cheap tolerance", file=sys.stderr, flush=True)
     calibration = calibrate_cheap(
         size=calibration_size,
         workers=workers,
@@ -1106,6 +1151,7 @@ def run_benchmark(
         cheap_core = chosen_row["core_seconds"]
         cheap = cheap | {"core_seconds": cheap_core, "wall_seconds": chosen_row["wall_seconds"]}
 
+    print("running short matched C0–C9 frames", file=sys.stderr, flush=True)
     matched = matched_runs(
         size=match_size,
         workers=workers,
@@ -1117,6 +1163,7 @@ def run_benchmark(
 
     measured_full = None
     if not skip_1024:
+        print(f"rendering measured {full_size}² {full_config}", file=sys.stderr, flush=True)
         cfg = CONFIGS[full_config]
         ks = render_configuration_frame(cfg, full_size, cheap["rtol"], cheap["atol"], workers, "kerr-schild")
         bl = render_configuration_frame(cfg, full_size, cheap["rtol"], cheap["atol"], workers, "boyer-lindquist")
@@ -1136,7 +1183,9 @@ def run_benchmark(
         tight=TIGHT,
         workers=workers,
     )
+    print("profiling Cartesian inner loop", file=sys.stderr, flush=True)
     profile = profile_inner_loop(rtol=cheap["rtol"], atol=cheap["atol"], repeats=profile_repeats)
+    print("sampling M2 production views", file=sys.stderr, flush=True)
     m2 = estimate_m2_production(
         size=m2_size,
         workers=workers,
