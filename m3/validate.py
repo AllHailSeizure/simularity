@@ -240,6 +240,64 @@ def _drift(ray) -> dict:
     }
 
 
+def _score_ks_drift(report: Report, camera: CameraSpec, direction, ray, handoff_r: float) -> None:
+    """Score null, E, L_z and Carter drift for one integrated Kerr–Schild sample."""
+    if ray is None:
+        return
+    drift = _drift(ray)
+    for key in ("null", "E", "L", "Q"):
+        report.worst[f"drift_{key}"] = max(report.worst.get(f"drift_{key}", 0.0), drift[key])
+    if ray.diagnostics is None or ray.diagnostics.n_eval <= 0:
+        return
+    if drift["null"] > NULL_LIMIT:
+        report.fail(
+            Failure(
+                "null-drift",
+                camera.name,
+                f"|g p p|/E² {drift['null']:.3e}",
+                direction.tolist(),
+                "kerr-schild",
+                handoff_r,
+                NULL_LIMIT,
+                _camera_record(camera),
+            )
+        )
+    if max(drift["E"], drift["L"]) > CONSERVED_ABS * max(1.0, abs(ray.E), abs(ray.L)):
+        report.fail(
+            Failure(
+                "EL-drift",
+                camera.name,
+                f"E {drift['E']:.3e} L {drift['L']:.3e}",
+                direction.tolist(),
+                "kerr-schild",
+                handoff_r,
+                CONSERVED_ABS,
+                _camera_record(camera),
+            )
+        )
+    scale = (camera.r if camera.flat else max(camera.M, 1.0)) ** 2 * (ray.E or 1.0) ** 2
+    kappa = abs(ray.K) / max(scale, 1e-30)
+    q_abs = drift["Q"] / max(scale, 1e-30)
+    q_rel = drift["Q"] / max(abs(ray.Q), 1e-30)
+    report.worst["drift_Q_abs"] = max(report.worst.get("drift_Q_abs", 0.0), q_abs)
+    # M1 Carter rule: absolute when K is small, otherwise relative.
+    small = kappa < K_SWITCH or abs(ray.Q) / max(scale, 1e-30) < K_SWITCH
+    q_ok = q_abs <= CARTER_ABS if small else q_rel <= CARTER_REL
+    if not q_ok:
+        report.fail(
+            Failure(
+                "Q-drift",
+                camera.name,
+                f"Q abs {q_abs:.3e} rel {q_rel:.3e}",
+                direction.tolist(),
+                "kerr-schild",
+                handoff_r,
+                CARTER_ABS if small else CARTER_REL,
+                _camera_record(camera),
+            )
+        )
+
+
 @dataclass
 class Failure:
     """One reproducible failed comparison."""
@@ -420,6 +478,7 @@ def _compare_camera(
         ks_a, g_ks_a, bl_a, g_bl_a = _trace_pair(
             ks, direction, rtol=rtol, atol=atol, handoff_r=handoffs[0]
         )
+        _score_ks_drift(report, camera, direction, ks_a, handoffs[0])
         record = {
             "camera": camera.name,
             "family": camera.family,
@@ -540,12 +599,14 @@ def _compare_camera(
                             _camera_record(camera),
                         )
                     )
+                _score_ks_drift(report, camera, direction, sampled, handoffs[0])
             continue
 
         ordinary += 1
         ks_b, g_ks_b, bl_b, g_bl_b = _trace_pair(
             ks, direction, rtol=rtol, atol=atol, handoff_r=handoffs[1]
         )
+        _score_ks_drift(report, camera, direction, ks_b, handoffs[1])
         if bl_a is None:
             # Axial cameras have no Boyer–Lindquist chart. The farther
             # handoff still has to escape and agree with the first sky.
@@ -679,58 +740,6 @@ def _compare_camera(
                             _camera_record(camera),
                         )
                     )
-
-        drift = _drift(ks_a)
-        for key in ("null", "E", "L", "Q"):
-            report.worst[f"drift_{key}"] = max(report.worst.get(f"drift_{key}", 0.0), drift[key])
-        if ks_a.diagnostics is not None and ks_a.diagnostics.n_eval > 0:
-            if drift["null"] > NULL_LIMIT:
-                report.fail(
-                    Failure(
-                        "null-drift",
-                        camera.name,
-                        f"|g p p|/E² {drift['null']:.3e}",
-                        direction.tolist(),
-                        "kerr-schild",
-                        handoffs[0],
-                        NULL_LIMIT,
-                        _camera_record(camera),
-                    )
-                )
-            if max(drift["E"], drift["L"]) > CONSERVED_ABS * max(1.0, abs(ks_a.E), abs(ks_a.L)):
-                report.fail(
-                    Failure(
-                        "EL-drift",
-                        camera.name,
-                        f"E {drift['E']:.3e} L {drift['L']:.3e}",
-                        direction.tolist(),
-                        "kerr-schild",
-                        handoffs[0],
-                        CONSERVED_ABS,
-                        _camera_record(camera),
-                    )
-                )
-            scale = (camera.r if camera.flat else max(camera.M, 1.0)) ** 2 * (ks_a.E or 1.0) ** 2
-            kappa = abs(ks_a.K) / max(scale, 1e-30)
-            q_abs = drift["Q"] / max(scale, 1e-30)
-            q_rel = drift["Q"] / max(abs(ks_a.Q), 1e-30)
-            report.worst["drift_Q_abs"] = max(report.worst.get("drift_Q_abs", 0.0), q_abs)
-            # M1 Carter rule: absolute when K is small, otherwise relative.
-            small = kappa < K_SWITCH or abs(ks_a.Q) / max(scale, 1e-30) < K_SWITCH
-            q_ok = q_abs <= CARTER_ABS if small else q_rel <= CARTER_REL
-            if not q_ok:
-                report.fail(
-                    Failure(
-                        "Q-drift",
-                        camera.name,
-                        f"Q abs {q_abs:.3e} rel {q_rel:.3e}",
-                        direction.tolist(),
-                        "kerr-schild",
-                        handoffs[0],
-                        CARTER_ABS if small else CARTER_REL,
-                        _camera_record(camera),
-                    )
-                )
 
         if check_reference and (camera.model == "static" or camera.axial) and not camera.flat:
             try:

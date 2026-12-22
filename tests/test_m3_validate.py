@@ -15,6 +15,7 @@ from m3.sample import (
     FROZEN_DIRECTIONS,
     NEAR_EDGE_EXCLUSION_DEG,
     NEAR_EXTREMAL_NOTE,
+    NULL_LIMIT,
     ORDINARY_SKY,
     SHADOW_EDGE,
     handoff_pair,
@@ -219,3 +220,50 @@ def test_matching_unresolved_same_event_pair_fails_validation(monkeypatch):
     assert not report.passed
     assert any(item["check"] == "aberration-unresolved" for item in report.failures)
     assert report.population.get("aberration", {}).get("compared", 0) > 0
+
+
+def _inflate_ks_drift(ray):
+    if ray is None or ray.diagnostics is None:
+        return
+    ray.diagnostics.null_max = 1.0
+    ray.diagnostics.e_max_abs = 1.0
+    ray.diagnostics.l_max_abs = 1.0
+    ray.diagnostics.q_max_abs = 1.0
+
+
+def test_ks_b_and_captured_conservation_drift_fail_validation(monkeypatch):
+    from m3.validate import _trace_pair
+
+    camera = next(item for item in FAST_CAMERAS if item.name == "C4")
+    _first, second = handoff_pair(camera.r)
+    real = _trace_pair
+
+    def drifting_second(*args, **kwargs):
+        ks_ray, g_ks, bl_ray, g_bl = real(*args, **kwargs)
+        if kwargs.get("handoff_r") == second:
+            _inflate_ks_drift(ks_ray)
+        return ks_ray, g_ks, bl_ray, g_bl
+
+    monkeypatch.setattr("m3.validate._trace_pair", drifting_second)
+    escaped = _score_one(camera, (1.0, 0.0, 0.0))
+    assert not escaped.passed
+    assert any(item["check"] == "null-drift" for item in escaped.failures)
+    assert escaped.worst.get("drift_null", 0.0) > NULL_LIMIT
+    assert escaped.worst.get("drift_E", 0.0) >= 1.0
+    assert escaped.worst.get("drift_L", 0.0) >= 1.0
+    assert escaped.worst.get("drift_Q", 0.0) >= 1.0
+
+    def drifting_captured(*args, **kwargs):
+        ks_ray, g_ks, bl_ray, g_bl = real(*args, **kwargs)
+        if kwargs.get("sample_captured"):
+            _inflate_ks_drift(ks_ray)
+        return ks_ray, g_ks, bl_ray, g_bl
+
+    monkeypatch.setattr("m3.validate._trace_pair", drifting_captured)
+    captured = _score_one(camera, (-1.0, 0.0, 0.0))
+    assert not captured.passed
+    assert any(item["check"] == "null-drift" for item in captured.failures)
+    assert captured.worst.get("drift_null", 0.0) > NULL_LIMIT
+    assert captured.worst.get("drift_E", 0.0) >= 1.0
+    assert captured.worst.get("drift_L", 0.0) >= 1.0
+    assert captured.worst.get("drift_Q", 0.0) >= 1.0
