@@ -280,19 +280,90 @@ def test_frozen_m4_baseline_fixtures_match_native_and_python():
         _close(ray["trace"]["L"], ray["Lz"])
 
 
-def test_native_bindings_honor_strides_shapes_and_boost_beta():
-    momentum = np.arange(8.0)[::2]
-    assert native.axial_angular_momentum(momentum, 1.0, 0.0) == pytest.approx(4.0)
+def _strided(values):
+    values = np.asarray(values, dtype=float)
+    packed = np.zeros(2 * values.size, dtype=float)
+    packed[::2] = values.reshape(-1)
+    return packed[::2].reshape(values.shape)
+
+
+def _reversed(values):
+    values = np.asarray(values, dtype=float)
+    return values[(slice(None, None, -1),) * values.ndim]
+
+
+TRANSFORMS = (
+    native.transform_vector_bl_to_ks,
+    native.transform_vector_ks_to_bl,
+    native.transform_covector_bl_to_ks,
+    native.transform_covector_ks_to_bl,
+)
+
+
+def test_native_bindings_honor_strided_and_reversed_views():
     geometry = native.Geometry(1.0, 0.9, 0.0)
+    strided_momentum = np.arange(8.0)[::2]
+    assert strided_momentum.flags["C_CONTIGUOUS"] is False
+    _close(native.axial_angular_momentum(strided_momentum, 1.0, 0.0), 4.0)
+
+    momentum = np.array([-1.0, -0.2, 0.3, 0.1])
+    for view in (_strided(momentum), _reversed(momentum)):
+        expected = np.array(view, dtype=float, copy=True)
+        assert view.flags["C_CONTIGUOUS"] is False
+        _close(native.killing_energy(view), -expected[0])
+        _close(native.axial_angular_momentum(view, 1.0, 0.0), expected[2])
+        constants = native.constants_from_ks(geometry, 3.0, 0.9, 0.0, view)
+        dense = native.constants_from_ks(geometry, 3.0, 0.9, 0.0, expected)
+        _close(constants["E"], dense["E"])
+        _close(constants["L"], dense["L"])
+        _close(constants["Q"], dense["Q"], abs_tol=1e-12)
+        _close(
+            native.null_residual(geometry, 3.0, 0.9, 0.0, view),
+            native.null_residual(geometry, 3.0, 0.9, 0.0, expected),
+        )
+
     camera = native.CartesianObserver.from_bl(1.0, 0.9, 10.0, model="static")
-    direction = np.arange(6.0)
-    direction[1] = 0.0
-    direction[3] = 0.0
-    direction[5] = 1.0
-    launch = camera.launch(direction[1::2])
-    assert abs(launch["p_cov"] @ camera.u + 1.0) < 1e-12
+    direction = np.array([0.0, 0.0, 1.0])
+    for view in (_strided(direction), _reversed(direction)):
+        expected = np.array(view, dtype=float, copy=True)
+        assert view.flags["C_CONTIGUOUS"] is False
+        _close(camera.launch(view)["p_cov"], camera.launch(expected)["p_cov"])
+
+    beta = np.array([0.2, 0.1, -0.3])
+    for view in (_strided(beta), _reversed(beta)):
+        expected = np.array(view, dtype=float, copy=True)
+        assert view.flags["C_CONTIGUOUS"] is False
+        boosted = native.CartesianObserver.from_bl(1.0, 0.9, 10.0, model="boost", beta=view)
+        dense_boost = native.CartesianObserver.from_bl(1.0, 0.9, 10.0, model="boost", beta=expected)
+        _close(boosted.beta, dense_boost.beta)
+        _close(boosted.frame, dense_boost.frame)
+
+    jacobian = native.jacobian_bl_to_ks(geometry, 8.0, 0.7, -0.4)
+    vector = np.array([1.2, -0.3, 0.4, 0.5])
+    packed_jac = np.zeros((8, 8), dtype=float)
+    packed_jac[::2, ::2] = jacobian
+    strided_jac = packed_jac[::2, ::2]
+    for transform in TRANSFORMS:
+        for jac_view, vec_view in (
+            (strided_jac, _strided(vector)),
+            (_reversed(jacobian), _reversed(vector)),
+        ):
+            jac_expected = np.array(jac_view, dtype=float, copy=True)
+            vec_expected = np.array(vec_view, dtype=float, copy=True)
+            assert jac_view.flags["C_CONTIGUOUS"] is False
+            assert vec_view.flags["C_CONTIGUOUS"] is False
+            _close(transform(jac_view, vec_view), transform(jac_expected, vec_expected))
+
+
+@pytest.mark.parametrize("transform", TRANSFORMS)
+@pytest.mark.parametrize("jacobian", [np.eye(3), np.zeros((4, 3)), np.zeros((3, 4))])
+def test_native_transforms_reject_wrong_shape_jacobians(transform, jacobian):
     with pytest.raises(ValueError, match="4x4"):
-        native.transform_vector_bl_to_ks(np.eye(3), np.ones(4))
+        transform(jacobian, np.ones(4))
+
+
+def test_native_off_axis_boost_requires_beta():
+    geometry = native.Geometry(1.0, 0.9, 0.0)
     with pytest.raises(ValueError, match="boost model requires beta"):
         native.CartesianObserver.from_bl(1.0, 0.9, 10.0, model="boost")
     with pytest.raises(ValueError, match="boost model requires beta"):
