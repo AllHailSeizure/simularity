@@ -405,3 +405,45 @@ def test_native_subnormal_discriminant_rounding(mass, spin, expected):
 
     _signed_equal(horizon_discriminant(mass, spin, 0.0), expected)
     _signed_equal(native.horizon_discriminant(mass, spin, 0.0), expected)
+
+
+def test_decimal_345_probe_is_extremal():
+    from decimal import Decimal
+    from m1.metric import horizon_discriminant
+
+    mass, spin, charge = 5.000000000000005e16, 3.000000000000003e16, 4.000000000000004e16
+    assert Decimal(str(mass)) ** 2 == Decimal(str(spin)) ** 2 + Decimal(str(charge)) ** 2
+    assert horizon_discriminant(mass, spin, charge) == 0.0
+    assert native.horizon_discriminant(mass, spin, charge) == 0.0
+    assert PyGeometry(mass, spin, charge).extremal()
+    assert native.Geometry(mass, spin, charge).extremal()
+
+
+@pytest.mark.parametrize("scale", [1.0, 1e16, 1e20, 1e100, 1e-100])
+def test_scaled_345_triples_match_python_decimal_extremality(scale):
+    from decimal import Decimal
+    from m1.metric import horizon_discriminant
+
+    mass, spin, charge = 5.0 * scale, 3.0 * scale, 4.0 * scale
+    python_disc = horizon_discriminant(mass, spin, charge)
+    native_disc = native.horizon_discriminant(mass, spin, charge)
+    _signed_equal(native_disc, python_disc)
+    decimal_extremal = Decimal(str(mass)) ** 2 == Decimal(str(spin)) ** 2 + Decimal(str(charge)) ** 2
+    if decimal_extremal and python_disc == 0.0:
+        assert PyGeometry(mass, spin, charge).extremal()
+        assert native.Geometry(mass, spin, charge).extremal()
+    elif python_disc < 0.0:
+        with pytest.raises(ValueError, match="extremal bound"):
+            PyGeometry(mass, spin, charge)
+        with pytest.raises(ValueError, match="extremal bound"):
+            native.Geometry(mass, spin, charge)
+
+
+def test_decimal_345_at_1e100_matches_python():
+    from m1.metric import horizon_discriminant
+
+    mass, spin, charge = 5e100, 3e100, 4e100
+    assert horizon_discriminant(mass, spin, charge) == 0.0
+    assert native.horizon_discriminant(mass, spin, charge) == 0.0
+    assert PyGeometry(mass, spin, charge).extremal()
+    assert native.Geometry(mass, spin, charge).extremal()

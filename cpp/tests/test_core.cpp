@@ -147,6 +147,37 @@ int main() {
     }
     check(threw, "Geometry(1e-162, 2e-162, 0) rejects super-extremal spin");
 
+    const double probe_m = 5.000000000000005e16;
+    const double probe_a = 3.000000000000003e16;
+    const double probe_q = 4.000000000000004e16;
+    check(horizon_discriminant(probe_m, probe_a, probe_q) == 0.0, "decimal 3-4-5 probe is extremal");
+    check(Geometry(probe_m, probe_a, probe_q).extremal(), "Geometry decimal 3-4-5 probe constructs");
+
+    const double scales[] = {1.0, 1e16, 1e20, 1e-100};
+    for (double scale : scales) {
+        const double mass = 5.0 * scale;
+        const double spin = 3.0 * scale;
+        const double charge = 4.0 * scale;
+        check(
+            horizon_discriminant(mass, spin, charge) == 0.0,
+            "scaled decimal 3-4-5 triple is extremal"
+        );
+        check(Geometry(mass, spin, charge).extremal(), "scaled decimal 3-4-5 Geometry constructs");
+    }
+    check(horizon_discriminant(5e100, 3e100, 4e100) == 0.0, "decimal 5e100/3e100/4e100 is extremal");
+    check(Geometry(5e100, 3e100, 4e100).extremal(), "Geometry 5e100/3e100/4e100 constructs");
+    check(
+        horizon_discriminant(5.0 * 1e100, 3.0 * 1e100, 4.0 * 1e100) < 0.0,
+        "products 5*1e100, 3*1e100, 4*1e100 are not extremal"
+    );
+    threw = false;
+    try {
+        Geometry(5.0 * 1e100, 3.0 * 1e100, 4.0 * 1e100);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    check(threw, "Geometry rejects non-extremal 1e100 products");
+
     if (g_failures) {
         std::cerr << g_failures << " C++ checks failed\n";
         return 1;

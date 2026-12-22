@@ -572,10 +572,11 @@ Rational parse_decimal(const std::string& text) {
 }
 
 std::string shortest_float(double x) {
-    // Match Python's str(float) closely enough for the decimal extremality
-    // check: use the shortest round-trip representation.
+    // Match Python Decimal(str(float)): scientific to_chars keeps the shortest
+    // round-trip significand. The format-less overload can emit a shorter
+    // fixed-point integer with extra digits, which breaks decimal extremality.
     char buf[64];
-    auto result = std::to_chars(buf, buf + sizeof(buf), x);
+    auto result = std::to_chars(buf, buf + sizeof(buf), x, std::chars_format::scientific);
     if (result.ec != std::errc()) {
         throw std::runtime_error("failed to format float");
     }
