@@ -20,6 +20,7 @@ from m1.camera import PhotonLaunch
 from m1.metric import outer_horizon, sigma_delta
 from m1.potentials import classify_radial, radial_value
 from m1.settings import K_SWITCH, VALIDATION_ATOL, VALIDATION_RTOL
+from m1.tail import extend_to_infinity
 from m1.trace import trace_launch as bl_trace_launch
 from m2.critical import aberrate, clear, shell
 from m2.observer import Event, Observer
@@ -186,6 +187,21 @@ def _conditioning_limited(camera: CameraSpec, turn: float | None) -> bool:
     return (turn - horizon) <= NEAR_EXTREMAL_HORIZON_GAP * max(camera.M, 1.0)
 
 
+def _integration_failed(ray) -> bool:
+    """True when a chart returned an unresolved or invalid integration."""
+    return ray.ray_class in {"unresolved", "invalid"} or bool(ray.failure)
+
+
+def _unresolved_allowed(camera: CameraSpec, ks_ray, bl_ray) -> bool:
+    """Documented near-extremal exception: KS unresolved, BL escaped, close to r₊."""
+    if bl_ray is None:
+        return False
+    if ks_ray.ray_class != "unresolved" or bl_ray.ray_class != "escaped":
+        return False
+    turn = bl_ray.turn if bl_ray.turn is not None else ks_ray.turn
+    return _conditioning_limited(camera, turn)
+
+
 def _trace_pair(ks_observer, direction, *, rtol, atol, handoff_r, sample_captured=False):
     ks_ray, ks_g = trace(
         ks_observer,
@@ -345,6 +361,39 @@ def _radau_handoff_state(observer: CartesianObserver, direction, handoff_r: floa
     return solution.y_events[0][-1]
 
 
+def _radau_extended_sky(
+    observer: CartesianObserver,
+    direction,
+    handoff_r: float,
+    rtol: float,
+    atol: float,
+    camera: CameraSpec,
+):
+    """Radau Cartesian handoff, then the M1 tail to an asymptotic sky direction."""
+    radau = _radau_handoff_state(observer, direction, handoff_r, rtol, atol)
+    if radau is None:
+        return None, None
+    constants = constants_from_ks(
+        observer.geometry, float(radau[1]), float(radau[2]), float(radau[3]), radau[4:]
+    )
+    tail = extend_to_infinity(
+        camera.M,
+        camera.a,
+        constants.E,
+        constants.L,
+        constants.Q,
+        constants.K,
+        constants.r,
+        constants.theta,
+        0.0 if constants.phi is None else constants.phi,
+        constants.p_theta,
+        rtol,
+        atol,
+        camera.charge,
+    )
+    return constants, tail
+
+
 def _compare_camera(
     report: Report,
     camera: CameraSpec,
@@ -407,6 +456,24 @@ def _compare_camera(
                         f"KS {ks_a.ray_class} vs BL {bl_a.ray_class}",
                         direction.tolist(),
                         "kerr-schild/boyer-lindquist",
+                        handoffs[0],
+                        0.0,
+                        _camera_record(camera),
+                    )
+                )
+            continue
+
+        if _integration_failed(ks_a) or (bl_a is not None and _integration_failed(bl_a)):
+            if not _unresolved_allowed(camera, ks_a, bl_a):
+                chart = "kerr-schild" if bl_a is None else "kerr-schild/boyer-lindquist"
+                bl_class = "none" if bl_a is None else bl_a.ray_class
+                report.fail(
+                    Failure(
+                        "unresolved",
+                        camera.name,
+                        f"KS {ks_a.ray_class} BL {bl_class}",
+                        direction.tolist(),
+                        chart,
                         handoffs[0],
                         0.0,
                         _camera_record(camera),
@@ -613,8 +680,13 @@ def _compare_camera(
                 # Quadrature can reject a near-axis or purely azimuthal
                 # launch. The independent Radau Cartesian integration is
                 # the fallback high-precision check for that ray.
-                radau = _radau_handoff_state(ks, direction, handoffs[0], rtol, atol)
-                if radau is None or ks_a.theta is None:
+                try:
+                    _constants, tail = _radau_extended_sky(
+                        ks, direction, handoffs[0], rtol, atol, camera
+                    )
+                except Exception:
+                    tail = None
+                if tail is None or ks_a.theta is None:
                     report.fail(
                         Failure(
                             "reference-error",
@@ -628,26 +700,6 @@ def _compare_camera(
                         )
                     )
                     continue
-                from m1.tail import extend_to_infinity
-
-                constants = constants_from_ks(
-                    ks.geometry, float(radau[1]), float(radau[2]), float(radau[3]), radau[4:]
-                )
-                tail = extend_to_infinity(
-                    camera.M,
-                    camera.a,
-                    ks_a.E,
-                    ks_a.L,
-                    ks_a.Q,
-                    ks_a.K,
-                    constants.r,
-                    constants.theta,
-                    0.0 if constants.phi is None else constants.phi,
-                    constants.p_theta,
-                    rtol,
-                    atol,
-                    camera.charge,
-                )
                 angle = great_circle(ks_a.theta, ks_a.phi, tail["theta"], tail["phi"])
                 report.worst["reference"] = max(report.worst.get("reference", 0.0), angle)
                 if angle > ORDINARY_SKY:
@@ -697,13 +749,18 @@ def _compare_camera(
                     )
 
         if check_radau and ks_a.diagnostics is not None and ks_a.handoff_r is not None:
-            radau = _radau_handoff_state(ks, direction, handoffs[0], rtol, atol)
-            if radau is None:
+            try:
+                constants, tail = _radau_extended_sky(
+                    ks, direction, handoffs[0], rtol, atol, camera
+                )
+            except Exception:
+                constants, tail = None, None
+            if constants is None or tail is None or ks_a.theta is None:
                 report.fail(
                     Failure(
                         "radau",
                         camera.name,
-                        "Radau handoff failed",
+                        "Radau handoff or tail failed",
                         direction.tolist(),
                         "kerr-schild",
                         handoffs[0],
@@ -712,12 +769,24 @@ def _compare_camera(
                     )
                 )
             else:
-                constants = constants_from_ks(
-                    ks.geometry, float(radau[1]), float(radau[2]), float(radau[3]), radau[4:]
-                )
                 report.worst["radau_r"] = max(
                     report.worst.get("radau_r", 0.0), abs(constants.r - float(ks_a.handoff_r or 0.0))
                 )
+                angle = great_circle(ks_a.theta, ks_a.phi, tail["theta"], tail["phi"])
+                report.worst["radau"] = max(report.worst.get("radau", 0.0), angle)
+                if angle > ORDINARY_SKY:
+                    report.fail(
+                        Failure(
+                            "radau-sky",
+                            camera.name,
+                            f"Radau sky {angle:.3e} rad",
+                            direction.tolist(),
+                            "radau",
+                            handoffs[0],
+                            ORDINARY_SKY,
+                            _camera_record(camera),
+                        )
+                    )
 
     # Shadow locations: classified shell samples, including the signed
     # full-sky boundary when the camera sits inside the photon shell.

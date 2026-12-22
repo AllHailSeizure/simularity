@@ -6,7 +6,9 @@ import numpy as np
 import pytest
 
 from m1.settings import V3_ANGLE, V5_ANGLE
+from m1.settings import VALIDATION_ATOL, VALIDATION_RTOL
 from m3.sample import (
+    AXIAL_CAMERAS,
     FAST_CAMERAS,
     FULL_CAMERAS,
     NEAR_EDGE_EXCLUSION_DEG,
@@ -16,7 +18,8 @@ from m3.sample import (
     handoff_pair,
     sample_manifest,
 )
-from m3.validate import validate
+from m3.trace import CartesianTraceResult
+from m3.validate import Report, _compare_camera, validate
 
 
 def test_frozen_sample_covers_required_families():
@@ -89,3 +92,64 @@ def test_fast_sample_keeps_charge_sign_and_inner_shell():
     assert inner.r == pytest.approx(1.8)
     assert inner.theta == pytest.approx(pi / 2)
     assert np.isfinite(inner.r)
+
+
+def _score_one(camera, direction, *, check_radau=False):
+    report = Report()
+    _compare_camera(
+        report,
+        camera,
+        (np.asarray(direction, dtype=float),),
+        rtol=VALIDATION_RTOL,
+        atol=VALIDATION_ATOL,
+        curve_samples=32,
+        check_reference=False,
+        check_radau=check_radau,
+        dps=20,
+    )
+    return report
+
+
+def test_matching_unresolved_ordinary_ray_fails_validation(monkeypatch):
+    unresolved = CartesianTraceResult("unresolved", failure="forced unresolved")
+
+    def fake_trace_pair(*_args, **_kwargs):
+        return unresolved, float("nan"), unresolved, float("nan")
+
+    monkeypatch.setattr("m3.validate._trace_pair", fake_trace_pair)
+    camera = next(item for item in FAST_CAMERAS if item.name == "C4")
+    report = _score_one(camera, (1.0, 0.0, 0.0))
+    assert not report.passed
+    assert any(item["check"] == "unresolved" for item in report.failures)
+
+
+def test_unresolved_exact_axis_ray_fails_validation(monkeypatch):
+    unresolved = CartesianTraceResult("unresolved", failure="forced unresolved")
+
+    def fake_trace_pair(*_args, **_kwargs):
+        return unresolved, float("nan"), None, None
+
+    monkeypatch.setattr("m3.validate._trace_pair", fake_trace_pair)
+    report = _score_one(AXIAL_CAMERAS[0], (0.0, 0.0, 1.0))
+    assert not report.passed
+    assert any(item["check"] == "unresolved" for item in report.failures)
+
+
+def test_diverging_radau_trajectory_fails_reference_check(monkeypatch):
+    from m3.validate import _radau_handoff_state
+
+    real = _radau_handoff_state
+
+    def diverging_radau(*args, **kwargs):
+        state = real(*args, **kwargs)
+        if state is None:
+            return None
+        perturbed = np.array(state, dtype=float, copy=True)
+        perturbed[2] += 0.5
+        return perturbed
+
+    monkeypatch.setattr("m3.validate._radau_handoff_state", diverging_radau)
+    camera = next(item for item in FULL_CAMERAS if item.name == "C4")
+    report = _score_one(camera, (1.0, 0.0, 0.0), check_radau=True)
+    assert not report.passed
+    assert any(item["check"] in {"radau", "radau-sky"} for item in report.failures)
