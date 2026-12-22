@@ -360,64 +360,76 @@ Dyadic sub_dyadic(Dyadic a, Dyadic b) {
     return add_dyadic(a, b);
 }
 
+uint64_t bigint_to_u64(const BigInt& a) {
+    if (bit_length(a) > 64) {
+        throw std::runtime_error("dyadic conversion overflow");
+    }
+    uint64_t value = 0;
+    if (!a.d.empty()) {
+        value = a.d[0];
+    }
+    if (a.d.size() > 1) {
+        value |= static_cast<uint64_t>(a.d[1]) << 32;
+    }
+    return value;
+}
+
+uint64_t round_shift_to_u64(const BigInt& mag, int shift) {
+    // Round mag * 2^{-shift} to nearest even. A non-positive shift is exact.
+    if (shift <= 0) {
+        return bigint_to_u64(shl(mag, -shift));
+    }
+    const bool round_bit = bit_at(mag, shift - 1);
+    bool sticky = false;
+    for (int i = 0; i < shift - 1; ++i) {
+        if (bit_at(mag, i)) {
+            sticky = true;
+            break;
+        }
+    }
+    uint64_t mantissa = bigint_to_u64(shr(mag, shift));
+    if (round_bit && (sticky || (mantissa & 1ull))) {
+        ++mantissa;
+    }
+    return mantissa;
+}
+
 double dyadic_to_double(const Dyadic& x) {
     if (x.mant.is_zero()) {
         return 0.0;
     }
     const bool negative = x.mant.neg;
-    BigInt mag = abs_of(x.mant);
+    const BigInt mag = abs_of(x.mant);
     const int bits = bit_length(mag);
     int exp = x.exp + bits - 1;  // unbiased exponent of the leading bit
-    // Take 53 bits of mantissa with round-to-nearest-even.
-    int shift = bits - 53;
-    uint64_t mantissa = 0;
-    bool round_bit = false;
-    bool sticky = false;
-    if (shift > 0) {
-        round_bit = bit_at(mag, shift - 1);
-        for (int i = 0; i < shift - 1; ++i) {
-            if (bit_at(mag, i)) {
-                sticky = true;
-                break;
-            }
-        }
-        mag = shr(mag, shift);
-    } else if (shift < 0) {
-        mag = shl(mag, -shift);
+    if (exp > 1023) {
+        return negative ? -INFINITY : INFINITY;
     }
-    for (int i = 0; i < 53; ++i) {
-        if (bit_at(mag, i)) {
-            mantissa |= (1ull << i);
-        }
-    }
-    if (round_bit && (sticky || (mantissa & 1ull))) {
-        ++mantissa;
+
+    uint64_t bits_out = 0;
+    if (exp >= -1022) {
+        // Normal: one round-to-nearest-even step onto a 53-bit significand.
+        uint64_t mantissa = round_shift_to_u64(mag, bits - 53);
         if (mantissa == (1ull << 53)) {
             mantissa >>= 1;
             ++exp;
         }
-    }
-    if (exp > 1023) {
-        return negative ? -INFINITY : INFINITY;
-    }
-    uint64_t bits_out = 0;
-    if (exp >= -1022) {
+        if (exp > 1023) {
+            return negative ? -INFINITY : INFINITY;
+        }
         const uint64_t frac = mantissa & ((1ull << 52) - 1);
         const uint64_t raw_exp = static_cast<uint64_t>(exp + 1023);
         bits_out = (raw_exp << 52) | frac;
     } else {
-        // subnormal
-        int sub_shift = -1022 - exp;
-        if (sub_shift >= 53) {
-            bits_out = 0;
+        // Subnormal: round once onto the 2^-1074 grid. A prior 53-bit round
+        // would double-round values just above the halfway point 2^-1075.
+        // Values strictly greater than 2^-1075 become ±denorm_min; exact
+        // 2^-1075 ties to even ±0; smaller magnitudes flush to ±0.
+        const int shift = -(x.exp + 1074);
+        uint64_t sub = round_shift_to_u64(mag, shift);
+        if (sub >= (1ull << 52)) {
+            bits_out = 1ull << 52;  // smallest normal, 2^-1022
         } else {
-            uint64_t sub = mantissa >> sub_shift;
-            const uint64_t lost_mask = (1ull << sub_shift) - 1;
-            const uint64_t lost = mantissa & lost_mask;
-            const uint64_t halfway = 1ull << (sub_shift - 1);
-            if (sub_shift > 0 && (lost > halfway || (lost == halfway && (sub & 1ull)))) {
-                ++sub;
-            }
             bits_out = sub;
         }
     }

@@ -1,10 +1,12 @@
 #include "simularity/camera.hpp"
 #include "simularity/charts.hpp"
 #include "simularity/constants.hpp"
+#include "simularity/exact.hpp"
 #include "simularity/geometry.hpp"
 
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -121,6 +123,29 @@ int main() {
         threw = true;
     }
     check(threw, "off-axis boost camera requires beta");
+
+    const double denorm = std::numeric_limits<double>::denorm_min();
+    check(horizon_discriminant(0x1.8p-538, 0x1.0p-539, 0.0) == 0.0, "exact +2^-1075 ties to +0");
+    check(!std::signbit(horizon_discriminant(0x1.8p-538, 0x1.0p-539, 0.0)), "exact +2^-1075 sign");
+    check(horizon_discriminant(0x1.0p-539, 0x1.8p-538, 0.0) == 0.0, "exact -2^-1075 ties to -0");
+    check(std::signbit(horizon_discriminant(0x1.0p-539, 0x1.8p-538, 0.0)), "exact -2^-1075 sign");
+    check(horizon_discriminant(0x1.cp-538, 0x1.08p-538, 0.0) == 0.0, "below +2^-1075 flushes to +0");
+    check(horizon_discriminant(0x1.8p-539, 0x1.98p-538, 0.0) == 0.0, "below -2^-1075 flushes to -0");
+    check(std::signbit(horizon_discriminant(0x1.8p-539, 0x1.98p-538, 0.0)), "below -2^-1075 sign");
+    check(horizon_discriminant(0x1.0p-537, 0x1.68p-538, 0.0) == denorm, "above +2^-1075 rounds to +denorm_min");
+    check(horizon_discriminant(0x1.0p-540, 0x1.7p-538, 0.0) == -denorm, "above -2^-1075 rounds to -denorm_min");
+    check(horizon_discriminant(0x1.4p-538, 0x1.8p-539, 0.0) == 0.0, "+2^-1076 flushes to +0");
+    check(horizon_discriminant(0x1.8p-539, 0x1.4p-538, 0.0) == 0.0, "-2^-1076 flushes to -0");
+    check(std::signbit(horizon_discriminant(0x1.8p-539, 0x1.4p-538, 0.0)), "-2^-1076 sign");
+    check(horizon_discriminant(0x1.0p-537, 0.0, 0.0) == denorm, "exact +denorm_min stays +denorm_min");
+    check(horizon_discriminant(1e-162, 2e-162, 0.0) == -denorm, "1e-162/2e-162 discriminant rounds to -denorm_min");
+    threw = false;
+    try {
+        Geometry(1e-162, 2e-162, 0.0);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    check(threw, "Geometry(1e-162, 2e-162, 0) rejects super-extremal spin");
 
     if (g_failures) {
         std::cerr << g_failures << " C++ checks failed\n";

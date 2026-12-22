@@ -1,6 +1,7 @@
 #include "simularity/camera.hpp"
 #include "simularity/charts.hpp"
 #include "simularity/constants.hpp"
+#include "simularity/exact.hpp"
 #include "simularity/geometry.hpp"
 
 #include <pybind11/numpy.h>
@@ -171,6 +172,7 @@ PYBIND11_MODULE(_native, m) {
         .def("delta", &Geometry::delta)
         .def("extremal", &Geometry::extremal);
 
+    m.def("horizon_discriminant", &horizon_discriminant, py::arg("M"), py::arg("a"), py::arg("charge") = 0.0);
     m.def("cartesian_distance", &cartesian_distance);
     m.def("kerr_radius", &kerr_radius, py::arg("x"), py::arg("y"), py::arg("z"), py::arg("a") = 0.0);
     m.def("metric", [](const Geometry& g, double x, double y, double z) {

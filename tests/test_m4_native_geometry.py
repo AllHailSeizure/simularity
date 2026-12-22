@@ -368,3 +368,40 @@ def test_native_off_axis_boost_requires_beta():
         native.CartesianObserver.from_bl(1.0, 0.9, 10.0, model="boost")
     with pytest.raises(ValueError, match="boost model requires beta"):
         native.CartesianObserver(geometry, 4.0, 0.0, 0.0, model="boost")
+
+
+def _signed_equal(got, expected):
+    assert got == expected
+    assert math.copysign(1.0, got) == math.copysign(1.0, expected)
+
+
+def test_tiny_superextremal_geometry_is_rejected():
+    from m1.metric import horizon_discriminant
+
+    assert horizon_discriminant(1e-162, 2e-162, 0.0) == -5e-324
+    with pytest.raises(ValueError, match="extremal bound"):
+        PyGeometry(1e-162, 2e-162, 0.0)
+    with pytest.raises(ValueError, match="extremal bound"):
+        native.Geometry(1e-162, 2e-162, 0.0)
+    _signed_equal(native.horizon_discriminant(1e-162, 2e-162, 0.0), -5e-324)
+
+
+@pytest.mark.parametrize(
+    "mass,spin,expected",
+    [
+        (float.fromhex("0x1.8p-538"), float.fromhex("0x1.0p-539"), 0.0),
+        (float.fromhex("0x1.0p-539"), float.fromhex("0x1.8p-538"), -0.0),
+        (float.fromhex("0x1.cp-538"), float.fromhex("0x1.08p-538"), 0.0),
+        (float.fromhex("0x1.8p-539"), float.fromhex("0x1.98p-538"), -0.0),
+        (float.fromhex("0x1.0p-537"), float.fromhex("0x1.68p-538"), 5e-324),
+        (float.fromhex("0x1.0p-540"), float.fromhex("0x1.7p-538"), -5e-324),
+        (float.fromhex("0x1.4p-538"), float.fromhex("0x1.8p-539"), 0.0),
+        (float.fromhex("0x1.8p-539"), float.fromhex("0x1.4p-538"), -0.0),
+        (float.fromhex("0x1.0p-537"), 0.0, 5e-324),
+    ],
+)
+def test_native_subnormal_discriminant_rounding(mass, spin, expected):
+    from m1.metric import horizon_discriminant
+
+    _signed_equal(horizon_discriminant(mass, spin, 0.0), expected)
+    _signed_equal(native.horizon_discriminant(mass, spin, 0.0), expected)
