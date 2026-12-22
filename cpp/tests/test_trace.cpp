@@ -33,6 +33,7 @@ void check_near(double got, double expected, double tol, const std::string& mess
 struct RecordingObserver {
     mutable std::vector<double> times;
     mutable std::vector<std::array<double, 8>> states;
+    mutable std::vector<double> dense_times;
     mutable std::vector<double> dense_r;
     mutable int accepted = 0;
     mutable int dense = 0;
@@ -47,8 +48,9 @@ struct RecordingObserver {
         states.push_back(state);
     }
     bool record_dense() const { return true; }
-    void dense_sample(double, const double* y, int) const {
+    void dense_sample(double t, const double* y, int) const {
         ++dense;
+        dense_times.push_back(t);
         dense_r.push_back(simularity::kerr_radius(y[1], y[2], y[3], 0.9));
     }
 };
@@ -187,6 +189,77 @@ int main() {
     CountingNullObserver counter;
     const CartesianTraceResult counted = trace_launch(camera, outward.p_cov, topt, counter);
     check(counted.ray_class == "escaped" && counter.calls >= 2, "optional observer can count steps");
+
+    {
+        const CartesianObserver clip_camera = CartesianObserver::from_bl(1.0, 0.9, 10.0);
+        TraceOptions clip_opt;
+        clip_opt.rtol = 1e-10;
+        clip_opt.atol = 1e-12;
+        clip_opt.handoff_r = 40.0;
+        RecordingObserver clip_recorder;
+        const CartesianTraceResult clipped =
+            trace_observer(clip_camera, Vec3{0.5, 0.0, -1.0}, clip_opt, clip_recorder);
+        check(clipped.ray_class == "escaped", "handoff-clip ray escapes");
+        check(clipped.handoff_r.has_value(), "handoff-clip ray reports a handoff radius");
+        check(!clip_recorder.states.empty(), "handoff-clip observer recorded states");
+        const auto& last = clip_recorder.states.back();
+        const double last_r = kerr_radius(last[1], last[2], last[3], 0.9);
+        check_near(last_r, 40.0, 1e-8, "final observer radius matches the terminal handoff");
+        for (size_t i = 0; i < clip_recorder.states.size(); ++i) {
+            const double r = kerr_radius(
+                clip_recorder.states[i][1],
+                clip_recorder.states[i][2],
+                clip_recorder.states[i][3],
+                0.9
+            );
+            check(r <= 40.0 + 1e-8, "accepted observer radius stays inside the handoff");
+        }
+        for (size_t i = 0; i < clip_recorder.dense_times.size(); ++i) {
+            check(clip_recorder.dense_r[i] <= 40.0 + 1e-8, "dense observer radius stays inside the handoff");
+            if (i > 0) {
+                check(
+                    clip_recorder.dense_times[i] >= clip_recorder.dense_times[i - 1],
+                    "dense observer times stay ordered"
+                );
+            }
+            check(
+                clip_recorder.dense_times[i] <= clip_recorder.times.back() + 1e-15,
+                "dense samples stay inside the retained terminal interval"
+            );
+        }
+        check(
+            clip_recorder.times.back() + 1e-15 >= clip_recorder.times.front(),
+            "terminal observer time is retained"
+        );
+    }
+
+    {
+        const CartesianObserver turn_camera = CartesianObserver::from_bl(1.0, 0.9, 10.0);
+        TraceOptions turn_opt;
+        turn_opt.rtol = 1e-10;
+        turn_opt.atol = 1e-12;
+        turn_opt.handoff_r = 40.0;
+        RecordingObserver turn_recorder;
+        const CartesianTraceResult turned =
+            trace_observer(turn_camera, Vec3{-0.5, 0.0, -1.0}, turn_opt, turn_recorder);
+        check(turned.ray_class == "escaped", "turning-point ray escapes");
+        check(turn_recorder.times.size() >= 3, "turning-point observer recorded the continuation");
+        for (size_t i = 1; i < turn_recorder.times.size(); ++i) {
+            check(
+                turn_recorder.times[i] > turn_recorder.times[i - 1],
+                "observer affine timestamps stay strictly monotonic across the radial turn"
+            );
+        }
+        for (size_t i = 1; i < turn_recorder.dense_times.size(); ++i) {
+            check(
+                turn_recorder.dense_times[i] > turn_recorder.dense_times[i - 1],
+                "dense affine timestamps stay strictly monotonic across the radial turn"
+            );
+        }
+        const auto& last = turn_recorder.states.back();
+        const double last_r = kerr_radius(last[1], last[2], last[3], 0.9);
+        check_near(last_r, 40.0, 1e-8, "turning-point final observer radius matches handoff_r");
+    }
 
     TraceOptions bad = topt;
     Vec4 nan_p = outward.p_cov;

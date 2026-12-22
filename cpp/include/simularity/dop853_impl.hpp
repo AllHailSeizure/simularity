@@ -306,7 +306,9 @@ Dop853Result integrate_dop853(
         double t = t0;
         result.t_history.push_back(t);
         result.y_history.push_back(y);
-        observer.accepted_step(t, y.data(), n, 0.0);
+        if (options.emit_initial) {
+            observer.accepted_step(t, y.data(), n, 0.0);
+        }
 
         std::vector<double> g(events.size());
         std::vector<double> g_new(events.size());
@@ -451,20 +453,7 @@ Dop853Result integrate_dop853(
                         segment.F[(3 + p) * n + i] = h * acc;
                     }
                 }
-                if (options.dense_output) {
-                    result.interpolants.push_back(segment);
-                }
-                if (observer.record_dense()) {
-                    std::vector<double> sample(n);
-                    for (int k = 1; k <= 3; ++k) {
-                        const double ts = t_old + (static_cast<double>(k) / 4.0) * h;
-                        segment.evaluate(ts, sample.data());
-                        observer.dense_sample(ts, sample.data(), n);
-                    }
-                }
             }
-
-            observer.accepted_step(t, y.data(), n, h);
 
             bool terminated = false;
             if (!events.empty()) {
@@ -524,6 +513,25 @@ Dop853Result integrate_dop853(
                 }
                 g.swap(g_new);
             }
+
+            if (need_dense) {
+                if (options.dense_output) {
+                    result.interpolants.push_back(segment);
+                }
+                if (observer.record_dense()) {
+                    std::vector<double> sample(n);
+                    for (int k = 1; k <= 3; ++k) {
+                        const double ts = t_old + (static_cast<double>(k) / 4.0) * h;
+                        if (ts > t) {
+                            break;
+                        }
+                        segment.evaluate(ts, sample.data());
+                        observer.dense_sample(ts, sample.data(), n);
+                    }
+                }
+            }
+
+            observer.accepted_step(t, y.data(), n, t - t_old);
 
             result.t_history.push_back(t);
             result.y_history.push_back(y);

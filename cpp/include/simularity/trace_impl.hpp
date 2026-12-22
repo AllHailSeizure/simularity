@@ -351,12 +351,16 @@ CartesianTraceResult trace_launch(
     }
 
     HamiltonianState state = integrated.state;
+    double lam = integrated.lam;
     int guard = 0;
     while (!(future_outward(geometry, state) && handoff_ready(geometry, state, handoff_r)) && guard < 8) {
         guard += 1;
         const EventSpec event = handoff_event(geometry, state, handoff_r);
+        iopt.lam0 = lam;
+        iopt.emit_initial = false;
         IntegrationResult continued =
             integrate_hamiltonian(geometry, state, iopt, {event}, step_observer);
+        lam = continued.lam;
         if (result.diagnostics.has_value()) {
             merge_diagnostics(*result.diagnostics, continued.diagnostics);
             result.r_min = result.diagnostics->r_min;

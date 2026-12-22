@@ -127,13 +127,14 @@ IntegrationResult integrate_hamiltonian(
     Dop853Options dop;
     dop.rtol = options.rtol;
     dop.atol = options.atol;
-    dop.t_bound = options.lam_max;
+    dop.t_bound = options.lam0 + options.lam_max;
     dop.max_step = options.max_step;
     dop.nfev_max = options.nfev_max;
     dop.dense_output = options.record_history;
+    dop.emit_initial = options.emit_initial;
 
     const std::vector<double> y0(packed.begin(), packed.end());
-    Dop853Result integrated = integrate_dop853(rhs, 0.0, y0, dop, user_events, observer);
+    Dop853Result integrated = integrate_dop853(rhs, options.lam0, y0, dop, user_events, observer);
     diag.n_steps = integrated.n_steps;
     diag.n_eval = integrated.nfev;
     for (const auto& column : integrated.y_history) {
@@ -164,7 +165,7 @@ IntegrationResult integrate_hamiltonian(
         sample_conservation(geometry, last, result.diagnostics, true);
         return result;
     }
-    if (integrated.t >= options.lam_max - 1e-15) {
+    if (integrated.t >= options.lam0 + options.lam_max - 1e-15) {
         result.success = false;
         result.failure = "step budget exhausted";
         return result;

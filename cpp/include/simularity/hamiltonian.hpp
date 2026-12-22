@@ -97,6 +97,8 @@ struct IntegrateOptions {
     bool stop_on_ring = true;
     double max_step = std::numeric_limits<double>::infinity();
     bool record_history = false;
+    double lam0 = 0.0;
+    bool emit_initial = true;
 };
 
 template <class Observer>

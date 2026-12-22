@@ -19,6 +19,7 @@ struct Dop853Options {
     double max_step = std::numeric_limits<double>::infinity();
     int nfev_max = 250000;
     bool dense_output = false;
+    bool emit_initial = true;
 };
 
 struct EventSpec {
