@@ -547,9 +547,68 @@ def _compare_camera(
             ks, direction, rtol=rtol, atol=atol, handoff_r=handoffs[1]
         )
         if bl_a is None:
-            # Axial cameras have no Boyer–Lindquist chart. Score the sky
-            # against the independent axial quadrature below.
-            pass
+            # Axial cameras have no Boyer–Lindquist chart. The farther
+            # handoff still has to escape and agree with the first sky.
+            if _integration_failed(ks_b) or ks_b.ray_class != "escaped":
+                report.fail(
+                    Failure(
+                        "handoff-class",
+                        camera.name,
+                        f"second handoff KS {ks_b.ray_class}",
+                        direction.tolist(),
+                        "kerr-schild",
+                        handoffs[1],
+                        0.0,
+                        _camera_record(camera),
+                    )
+                )
+                continue
+            angle = _sky_angle(ks_a, ks_b)
+            report.worst["direction"] = max(report.worst.get("direction", 0.0), angle)
+            if angle > ORDINARY_SKY:
+                report.fail(
+                    Failure(
+                        "handoff-ks",
+                        camera.name,
+                        f"sky {angle:.3e} rad",
+                        direction.tolist(),
+                        "kerr-schild",
+                        handoffs[1],
+                        ORDINARY_SKY,
+                        _camera_record(camera),
+                    )
+                )
+            gap = _rel_gap(float(g_ks_a), float(g_ks_b))
+            report.worst["frequency"] = max(report.worst.get("frequency", 0.0), gap)
+            if gap > CHART_FREQUENCY:
+                report.fail(
+                    Failure(
+                        "frequency",
+                        camera.name,
+                        f"g relative {gap:.3e}",
+                        direction.tolist(),
+                        "kerr-schild",
+                        handoffs[1],
+                        CHART_FREQUENCY,
+                        _camera_record(camera),
+                    )
+                )
+            r_gap = _r_min_gap(ks_a, ks_b)
+            if r_gap is not None:
+                report.worst["r_min"] = max(report.worst.get("r_min", 0.0), r_gap)
+                if r_gap > R_MIN_ABS * max(camera.M, 1.0):
+                    report.fail(
+                        Failure(
+                            "r_min",
+                            camera.name,
+                            f"r_min gap {r_gap:.3e}",
+                            direction.tolist(),
+                            "kerr-schild",
+                            handoffs[1],
+                            R_MIN_ABS,
+                            _camera_record(camera),
+                        )
+                    )
         else:
             if ks_b.ray_class != "escaped" or bl_b.ray_class != "escaped":
                 report.fail(
@@ -700,21 +759,39 @@ def _compare_camera(
                         )
                     )
                     continue
-                angle = great_circle(ks_a.theta, ks_a.phi, tail["theta"], tail["phi"])
-                report.worst["reference"] = max(report.worst.get("reference", 0.0), angle)
-                if angle > ORDINARY_SKY:
-                    report.fail(
-                        Failure(
-                            "reference-radau",
-                            camera.name,
-                            f"Radau sky {angle:.3e} rad",
-                            direction.tolist(),
-                            "radau",
-                            handoffs[0],
-                            ORDINARY_SKY,
-                            _camera_record(camera),
+                scored = [(ks_a, handoffs[0])]
+                if camera.axial:
+                    scored.append((ks_b, handoffs[1]))
+                for ray, handoff in scored:
+                    if ray.theta is None:
+                        report.fail(
+                            Failure(
+                                "reference-error",
+                                camera.name,
+                                "escaped ray has no sky direction",
+                                direction.tolist(),
+                                "reference",
+                                handoff,
+                                ORDINARY_SKY,
+                                _camera_record(camera),
+                            )
                         )
-                    )
+                        continue
+                    angle = great_circle(ray.theta, ray.phi, tail["theta"], tail["phi"])
+                    report.worst["reference"] = max(report.worst.get("reference", 0.0), angle)
+                    if angle > ORDINARY_SKY:
+                        report.fail(
+                            Failure(
+                                "reference-radau",
+                                camera.name,
+                                f"Radau sky {angle:.3e} rad",
+                                direction.tolist(),
+                                "radau",
+                                handoff,
+                                ORDINARY_SKY,
+                                _camera_record(camera),
+                            )
+                        )
                 continue
             if reference is None or reference["class"] != "escaped":
                 report.fail(
@@ -730,23 +807,41 @@ def _compare_camera(
                     )
                 )
             else:
-                angle = great_circle(
-                    ks_a.theta, ks_a.phi, float(reference["theta"]), float(reference["phi"])
-                )
-                report.worst["reference"] = max(report.worst.get("reference", 0.0), angle)
-                if angle > ORDINARY_SKY:
-                    report.fail(
-                        Failure(
-                            "reference",
-                            camera.name,
-                            f"reference sky {angle:.3e} rad",
-                            direction.tolist(),
-                            "reference",
-                            handoffs[0],
-                            ORDINARY_SKY,
-                            _camera_record(camera),
+                scored = [(ks_a, handoffs[0])]
+                if camera.axial:
+                    scored.append((ks_b, handoffs[1]))
+                for ray, handoff in scored:
+                    if ray.theta is None:
+                        report.fail(
+                            Failure(
+                                "reference-error",
+                                camera.name,
+                                "escaped ray has no sky direction",
+                                direction.tolist(),
+                                "reference",
+                                handoff,
+                                ORDINARY_SKY,
+                                _camera_record(camera),
+                            )
                         )
+                        continue
+                    angle = great_circle(
+                        ray.theta, ray.phi, float(reference["theta"]), float(reference["phi"])
                     )
+                    report.worst["reference"] = max(report.worst.get("reference", 0.0), angle)
+                    if angle > ORDINARY_SKY:
+                        report.fail(
+                            Failure(
+                                "reference",
+                                camera.name,
+                                f"reference sky {angle:.3e} rad",
+                                direction.tolist(),
+                                "reference",
+                                handoff,
+                                ORDINARY_SKY,
+                                _camera_record(camera),
+                            )
+                        )
 
         if check_radau and ks_a.diagnostics is not None and ks_a.handoff_r is not None:
             try:

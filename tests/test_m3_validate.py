@@ -11,6 +11,7 @@ from m3.sample import (
     AXIAL_CAMERAS,
     FAST_CAMERAS,
     FULL_CAMERAS,
+    FROZEN_DIRECTIONS,
     NEAR_EDGE_EXCLUSION_DEG,
     NEAR_EXTREMAL_NOTE,
     ORDINARY_SKY,
@@ -94,7 +95,7 @@ def test_fast_sample_keeps_charge_sign_and_inner_shell():
     assert np.isfinite(inner.r)
 
 
-def _score_one(camera, direction, *, check_radau=False):
+def _score_one(camera, direction, *, check_radau=False, check_reference=False):
     report = Report()
     _compare_camera(
         report,
@@ -103,7 +104,7 @@ def _score_one(camera, direction, *, check_radau=False):
         rtol=VALIDATION_RTOL,
         atol=VALIDATION_ATOL,
         curve_samples=32,
-        check_reference=False,
+        check_reference=check_reference,
         check_radau=check_radau,
         dps=20,
     )
@@ -153,3 +154,26 @@ def test_diverging_radau_trajectory_fails_reference_check(monkeypatch):
     report = _score_one(camera, (1.0, 0.0, 0.0), check_radau=True)
     assert not report.passed
     assert any(item["check"] in {"radau", "radau-sky"} for item in report.failures)
+
+
+def test_diverging_exact_axis_second_handoff_fails_validation(monkeypatch):
+    from m3.validate import _trace_pair
+
+    camera = AXIAL_CAMERAS[0]
+    _first, second = handoff_pair(camera.r)
+    real = _trace_pair
+
+    def diverging_second(*args, **kwargs):
+        ks_ray, g_ks, bl_ray, g_bl = real(*args, **kwargs)
+        if kwargs.get("handoff_r") == second and ks_ray.ray_class == "escaped":
+            ks_ray.theta = float(ks_ray.theta) + 0.1
+            if ks_ray.turn is not None:
+                ks_ray.turn = float(ks_ray.turn) + 1.0
+        return ks_ray, g_ks, bl_ray, g_bl
+
+    monkeypatch.setattr("m3.validate._trace_pair", diverging_second)
+    direction = np.asarray(FROZEN_DIRECTIONS[2], dtype=float)
+    report = _score_one(camera, direction, check_reference=True)
+    assert not report.passed
+    checks = {item["check"] for item in report.failures}
+    assert checks & {"handoff-ks", "r_min", "reference"}
