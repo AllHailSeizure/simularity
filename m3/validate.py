@@ -446,7 +446,7 @@ def _compare_camera(
                 "conditioning_limited": limited,
             }
             report.class_disagreements.append(disagreement)
-            if limited and {ks_a.ray_class, bl_a.ray_class} <= {"escaped", "unresolved"}:
+            if _unresolved_allowed(camera, ks_a, bl_a):
                 report.conditioning.append(disagreement)
             else:
                 report.fail(
@@ -994,6 +994,20 @@ def _compare_aberration(report: Report, cameras: tuple[CameraSpec, ...], *, rtol
                         )
                     )
                     continue
+                if _integration_failed(first) or _integration_failed(second):
+                    report.fail(
+                        Failure(
+                            "aberration-unresolved",
+                            camera.name,
+                            f"{chart} {first.ray_class} vs {second.ray_class}",
+                            seed.tolist(),
+                            chart,
+                            handoff,
+                            0.0,
+                            _camera_record(camera),
+                        )
+                    )
+                    continue
                 if first.ray_class != "escaped":
                     continue
                 angle = _sky_angle(first, second)
@@ -1058,6 +1072,16 @@ def _charge_symmetry(report: Report, *, rtol, atol, fast: bool) -> None:
                 Failure("charge-sign", left, f"{skies[0].ray_class} vs {skies[1].ray_class}")
             )
             continue
+        if _integration_failed(skies[0]) or _integration_failed(skies[1]):
+            report.fail(
+                Failure(
+                    "charge-sign",
+                    left,
+                    f"unresolved {skies[0].ray_class} vs {skies[1].ray_class}",
+                    direction.tolist(),
+                )
+            )
+            continue
         if skies[0].ray_class == "escaped":
             angle = _sky_angle(skies[0], skies[1])
             worst = max(worst, angle)
@@ -1083,6 +1107,20 @@ def _series_changes(report: Report, *, rtol, atol, fast: bool) -> None:
             ray, _g = trace(
                 ks, direction, rtol, atol, handoff_r=handoff_pair(camera.r)[0]
             )
+            if _integration_failed(ray):
+                report.fail(
+                    Failure(
+                        family,
+                        name,
+                        f"unresolved series ray {ray.ray_class}",
+                        direction.tolist(),
+                        "kerr-schild",
+                        handoff_pair(camera.r)[0],
+                        0.0,
+                        _camera_record(camera),
+                    )
+                )
+                continue
             if ray.ray_class == "escaped":
                 skies.append((name, ray.theta, ray.phi))
         if family == "spin-series" and not fast and len(skies) >= 2:
