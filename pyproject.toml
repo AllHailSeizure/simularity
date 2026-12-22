@@ -27,5 +27,5 @@ Repository = "https://github.com/AllHailSeizure/simularity"
 Issues = "https://github.com/AllHailSeizure/simularity/issues"
 
 [tool.setuptools]
-packages = ["m1", "m2", "reference"]
+packages = ["m1", "m2", "m3", "reference"]
 include-package-data = false
