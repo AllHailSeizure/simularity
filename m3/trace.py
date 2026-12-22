@@ -324,6 +324,14 @@ def _sky_from_handoff(
         }
     if constants.phi is None or constants.theta <= 0.0 or constants.theta >= math.pi:
         raise ValueError("angular tail handoff requires a ray that has left the spin axis")
+    # Cartesian integration can leave |p_θ| a few 10⁻¹⁴ off an equatorial
+    # launch. The M1 tail freezes only at 10⁻¹⁴, so snap a roundoff-level
+    # equatorial handoff before the tail divides L by sin²θ.
+    theta = constants.theta
+    p_theta = constants.p_theta
+    if abs(theta - 0.5 * math.pi) <= 1e-12 and abs(p_theta) <= 1e-12:
+        theta = 0.5 * math.pi
+        p_theta = 0.0
     # The tail divides L by sin²θ. Launch invariants stay exact; a drifted
     # Cartesian L of 10⁻¹⁴ becomes an O(1) azimuth error near a pole.
     if invariants is None:
@@ -343,9 +351,9 @@ def _sky_from_handoff(
         carter_q,
         carter_k,
         constants.r,
-        constants.theta,
+        theta,
         constants.phi,
-        constants.p_theta,
+        p_theta,
         rtol,
         atol,
         geometry.charge,

@@ -1,0 +1,973 @@
+{
+  "axial": {
+    "checks": [
+      {
+        "detail": "n=16 rho=0.09676976 spread=0.000e+00 max|rho-analytic|=2.989e-11 max|alpha-analytic|=2.962e-11 (limit 1e-07 rad)",
+        "name": "circular-shadow",
+        "passed": true
+      },
+      {
+        "detail": "n=6 max ang=6.973e-14 (limit 1e-08)",
+        "name": "V3",
+        "passed": true
+      },
+      {
+        "detail": "n=8 misses=0",
+        "name": "V4",
+        "passed": true
+      },
+      {
+        "detail": "max |bisect\u2212curve|=2.962e-11 rad (limit 1e-07)",
+        "name": "V5",
+        "passed": true
+      },
+      {
+        "detail": "sampled rays=6 failures=0",
+        "name": "V10",
+        "passed": true
+      },
+      {
+        "detail": "max |g p p|/E\u00b2=7.448e-14 (limit 1e-10) on 6 rays",
+        "name": "V11",
+        "passed": true
+      },
+      {
+        "detail": "16\u00b2 captured=4 disagree=0 unresolved=0 fraction=0.000e+00 far=0",
+        "name": "V12",
+        "passed": true
+      }
+    ]
+  },
+  "c7_sequence": [
+    {
+      "axial_rho": 0.09676975921681066,
+      "mean_rho": 0.09675413572477679,
+      "radius_gap": 0.003512860925000527,
+      "rho_spread": 0.006983200161252173,
+      "sky_gap": 0.0900595355461901,
+      "theta_deg": 5.0
+    },
+    {
+      "axial_rho": 0.09676975921681066,
+      "mean_rho": 0.09676913183838401,
+      "radius_gap": 0.0007000418619904913,
+      "rho_spread": 0.0013983742569271956,
+      "sky_gap": 0.018014441155224655,
+      "theta_deg": 1.0
+    },
+    {
+      "axial_rho": 0.09676975921681066,
+      "mean_rho": 0.09676973411557066,
+      "radius_gap": 0.0001398785219733495,
+      "rho_spread": 0.0002796886581946795,
+      "sky_gap": 0.0036029297101186557,
+      "theta_deg": 0.2
+    },
+    {
+      "axial_rho": 0.09676975921681066,
+      "mean_rho": 0.09676975924670442,
+      "radius_gap": 2.98937541387545e-11,
+      "rho_spread": 0.0,
+      "sky_gap": 0.0,
+      "theta_deg": 0.0
+    }
+  ],
+  "class_disagreements": [
+    {
+      "L": 2.0500002,
+      "bl": "escaped",
+      "camera": "near_extremal",
+      "conditioning_limited": true,
+      "ks": "unresolved",
+      "ks_failure": "field-evaluation budget exhausted",
+      "turn": 1.0000002086917645
+    },
+    {
+      "L": 2.0500001,
+      "bl": "escaped",
+      "camera": "near_extremal",
+      "conditioning_limited": true,
+      "ks": "unresolved",
+      "ks_failure": "field-evaluation budget exhausted",
+      "turn": 1.0000000963485902
+    }
+  ],
+  "conditioning": [
+    {
+      "L": 2.0500002,
+      "bl": "escaped",
+      "camera": "near_extremal",
+      "conditioning_limited": true,
+      "ks": "unresolved",
+      "ks_failure": "field-evaluation budget exhausted",
+      "turn": 1.0000002086917645
+    },
+    {
+      "L": 2.0500001,
+      "bl": "escaped",
+      "camera": "near_extremal",
+      "conditioning_limited": true,
+      "ks": "unresolved",
+      "ks_failure": "field-evaluation budget exhausted",
+      "turn": 1.0000000963485902
+    }
+  ],
+  "exclusions": [
+    {
+      "camera": "M_infall_ergo",
+      "class": "captured",
+      "direction": [
+        -0.35,
+        0.45,
+        0.8215838362577492
+      ],
+      "family": "moving",
+      "handoff_r": [
+        6.8,
+        21.8
+      ],
+      "index": 4,
+      "reason": "near-edge",
+      "separated": false
+    },
+    {
+      "camera": "A_infall",
+      "direction": [
+        0.21821789023599236,
+        0.8728715609439694,
+        -0.4364357804719847
+      ],
+      "reason": "aberration-near-edge"
+    },
+    {
+      "camera": "A_prograde_qn",
+      "direction": [
+        -0.79555728417573,
+        0.238667185252719,
+        0.556890098923011
+      ],
+      "reason": "aberration-near-edge"
+    }
+  ],
+  "failures": [],
+  "limits": {
+    "chart_frequency": 1e-10,
+    "near_edge_exclusion_deg": 0.1,
+    "near_extremal_horizon_gap": 0.005,
+    "near_extremal_sky_gap": 0.02,
+    "near_extremal_sky_rad": 1e-07,
+    "null": 1e-10,
+    "ordinary_sky_rad": 1e-08,
+    "r_min": 1e-08,
+    "same_event_frequency": 1e-10,
+    "same_event_sky_rad": 1e-08,
+    "shadow_edge_rad": 1e-07
+  },
+  "notes": [
+    "Near-extremal escaped rays that turn within 0.005 of r\u208a can wind through many Cartesian azimuths. Float64 Kerr\u2013Schild tracing may then exhaust the evaluation budget and return unresolved. Boyer\u2013Lindquist tracing remains the reference for those whirling rays. A captured result on either chart is still a failure. If both charts escape and the turning radius lies within 0.02 of r\u208a, the sky limit is 1e-07 rad rather than the ordinary 1e-08 rad.",
+    "Near-edge rays within 0.1\u00b0 of the critical curve are excluded from the ordinary 1e-8 sky comparison and scored separately at the 1e-7 rad shadow-edge limit.",
+    "Cameras inside the photon shell use the signed full-sky ZAMO boundary, aberrated into the observer frame when needed.",
+    "Captured Kerr\u2013Schild samples stop at a proven no-return radius outside r\u208a."
+  ],
+  "passed": true,
+  "population": {
+    "aberration": {
+      "compared": 70,
+      "excluded": 2
+    },
+    "axial": {
+      "cameras": 2,
+      "captured": 2,
+      "compared": 24,
+      "critical": 0,
+      "excluded": 0,
+      "ordinary_escaped": 22,
+      "unresolved": 0
+    },
+    "charge": {
+      "cameras": 5,
+      "captured": 5,
+      "compared": 60,
+      "critical": 0,
+      "excluded": 0,
+      "ordinary_escaped": 55,
+      "unresolved": 0
+    },
+    "charge-series": {
+      "cameras": 3,
+      "captured": 3,
+      "compared": 36,
+      "critical": 0,
+      "excluded": 0,
+      "ordinary_escaped": 33,
+      "unresolved": 0
+    },
+    "extremal": {
+      "cameras": 1,
+      "captured": 1,
+      "compared": 12,
+      "critical": 0,
+      "excluded": 0,
+      "ordinary_escaped": 11,
+      "unresolved": 0
+    },
+    "inner-shell": {
+      "cameras": 3,
+      "captured": 30,
+      "compared": 36,
+      "critical": 0,
+      "excluded": 0,
+      "ordinary_escaped": 6,
+      "unresolved": 0
+    },
+    "mirror": {
+      "cameras": 2,
+      "captured": 2,
+      "compared": 24,
+      "critical": 0,
+      "excluded": 0,
+      "ordinary_escaped": 22,
+      "unresolved": 0
+    },
+    "moving": {
+      "cameras": 8,
+      "captured": 9,
+      "compared": 95,
+      "critical": 0,
+      "excluded": 1,
+      "ordinary_escaped": 87,
+      "unresolved": 0
+    },
+    "near-axis": {
+      "cameras": 2,
+      "captured": 2,
+      "compared": 24,
+      "critical": 0,
+      "excluded": 0,
+      "ordinary_escaped": 22,
+      "unresolved": 0
+    },
+    "near-extremal": {
+      "cameras": 1,
+      "captured": 1,
+      "compared": 12,
+      "critical": 0,
+      "excluded": 0,
+      "ordinary_escaped": 11,
+      "unresolved": 0
+    },
+    "preset": {
+      "cameras": 8,
+      "captured": 7,
+      "compared": 96,
+      "critical": 0,
+      "excluded": 0,
+      "ordinary_escaped": 89,
+      "unresolved": 0
+    },
+    "spin-series": {
+      "cameras": 3,
+      "captured": 3,
+      "compared": 36,
+      "critical": 0,
+      "excluded": 0,
+      "ordinary_escaped": 33,
+      "unresolved": 0
+    }
+  },
+  "sample": {
+    "c7_sequence_deg": [
+      5.0,
+      1.0,
+      0.2,
+      0.0
+    ],
+    "cameras": [
+      {
+        "M": 0.0,
+        "a": 0.0,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "preset",
+        "handoff_r": [
+          100.0,
+          250.0
+        ],
+        "model": "zamo",
+        "name": "C0",
+        "phi": 0.0,
+        "r": 50.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.0,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "preset",
+        "handoff_r": [
+          100.0,
+          250.0
+        ],
+        "model": "static",
+        "name": "C1",
+        "phi": 0.0,
+        "r": 50.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.0,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "preset",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "static",
+        "name": "C2",
+        "phi": 0.0,
+        "r": 10.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "mirror",
+        "handoff_r": [
+          100.0,
+          250.0
+        ],
+        "model": "static",
+        "name": "C3",
+        "phi": 0.0,
+        "r": 50.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "preset",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "static",
+        "name": "C4",
+        "phi": 0.0,
+        "r": 10.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": -0.9,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "mirror",
+        "handoff_r": [
+          100.0,
+          250.0
+        ],
+        "model": "static",
+        "name": "C5",
+        "phi": 0.0,
+        "r": 50.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "preset",
+        "handoff_r": [
+          100.0,
+          250.0
+        ],
+        "model": "static",
+        "name": "C6",
+        "phi": 0.0,
+        "r": 50.0,
+        "theta": 1.0471975511965976
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "preset",
+        "handoff_r": [
+          100.0,
+          250.0
+        ],
+        "model": "static",
+        "name": "C7",
+        "phi": 0.0,
+        "r": 50.0,
+        "theta": 0.08726646259971647
+      },
+      {
+        "M": 1.0,
+        "a": 0.5,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "preset",
+        "handoff_r": [
+          100.0,
+          250.0
+        ],
+        "model": "static",
+        "name": "C8",
+        "phi": 0.0,
+        "r": 50.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.5,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "preset",
+        "handoff_r": [
+          100.0,
+          250.0
+        ],
+        "model": "static",
+        "name": "C9",
+        "phi": 0.0,
+        "r": 50.0,
+        "theta": 1.0471975511965976
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "axial",
+        "handoff_r": [
+          100.0,
+          250.0
+        ],
+        "model": "static",
+        "name": "C7_axial",
+        "phi": 0.0,
+        "r": 50.0,
+        "theta": 0.0
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "axial",
+        "handoff_r": [
+          100.0,
+          250.0
+        ],
+        "model": "static",
+        "name": "C7_axial_south",
+        "phi": 0.0,
+        "r": 50.0,
+        "theta": 3.141592653589793
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "near-axis",
+        "handoff_r": [
+          100.0,
+          250.0
+        ],
+        "model": "static",
+        "name": "C7_1deg",
+        "phi": 0.0,
+        "r": 50.0,
+        "theta": 0.017453292519943295
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "near-axis",
+        "handoff_r": [
+          100.0,
+          250.0
+        ],
+        "model": "static",
+        "name": "C7_0.2deg",
+        "phi": 0.0,
+        "r": 50.0,
+        "theta": 0.003490658503988659
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "moving",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "zamo",
+        "name": "M_zamo",
+        "phi": 0.0,
+        "r": 10.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "moving",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "static",
+        "name": "M_static",
+        "phi": 0.0,
+        "r": 10.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "moving",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "prograde",
+        "name": "M_prograde",
+        "phi": 0.0,
+        "r": 10.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "moving",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "retrograde",
+        "name": "M_retrograde",
+        "phi": 0.0,
+        "r": 10.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "moving",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "infall",
+        "name": "M_infall",
+        "phi": 0.0,
+        "r": 10.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": [
+          0.2,
+          0.1,
+          -0.3
+        ],
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "moving",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "boost",
+        "name": "M_boost",
+        "phi": 0.0,
+        "r": 10.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "moving",
+        "handoff_r": [
+          6.8,
+          21.8
+        ],
+        "model": "infall",
+        "name": "M_infall_ergo",
+        "phi": 0.0,
+        "r": 1.8,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": -0.7,
+        "beta": [
+          0.2,
+          0.1,
+          -0.3
+        ],
+        "charge": 0.4,
+        "conditioning": null,
+        "family": "moving",
+        "handoff_r": [
+          16.0,
+          40.0
+        ],
+        "model": "boost",
+        "name": "M_boost_charged",
+        "phi": 0.4,
+        "r": 8.0,
+        "theta": 1.0995574287564276
+      },
+      {
+        "M": 1.0,
+        "a": 0.0,
+        "beta": null,
+        "charge": 0.4,
+        "conditioning": null,
+        "family": "charge",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "static",
+        "name": "RN_plus",
+        "phi": 0.0,
+        "r": 10.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.0,
+        "beta": null,
+        "charge": -0.4,
+        "conditioning": null,
+        "family": "charge",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "static",
+        "name": "RN_minus",
+        "phi": 0.0,
+        "r": 10.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": null,
+        "charge": 0.4,
+        "conditioning": null,
+        "family": "charge",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "zamo",
+        "name": "KN_plus",
+        "phi": 0.35,
+        "r": 10.0,
+        "theta": 1.1
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": null,
+        "charge": -0.4,
+        "conditioning": null,
+        "family": "charge",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "zamo",
+        "name": "KN_minus",
+        "phi": 0.35,
+        "r": 10.0,
+        "theta": 1.1
+      },
+      {
+        "M": 1.0,
+        "a": -0.6,
+        "beta": null,
+        "charge": 0.5,
+        "conditioning": null,
+        "family": "charge",
+        "handoff_r": [
+          16.0,
+          40.0
+        ],
+        "model": "zamo",
+        "name": "KN_neg_spin",
+        "phi": 0.2,
+        "r": 8.0,
+        "theta": 1.0471975511965976
+      },
+      {
+        "M": 1.0,
+        "a": 0.0,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "spin-series",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "static",
+        "name": "spin_0",
+        "phi": 0.0,
+        "r": 10.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.5,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "spin-series",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "static",
+        "name": "spin_0.5",
+        "phi": 0.0,
+        "r": 10.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "spin-series",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "static",
+        "name": "spin_0.9",
+        "phi": 0.0,
+        "r": 10.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.0,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "charge-series",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "static",
+        "name": "charge_0",
+        "phi": 0.0,
+        "r": 10.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.0,
+        "beta": null,
+        "charge": 0.4,
+        "conditioning": null,
+        "family": "charge-series",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "static",
+        "name": "charge_0.4",
+        "phi": 0.0,
+        "r": 10.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.0,
+        "beta": null,
+        "charge": 0.8,
+        "conditioning": null,
+        "family": "charge-series",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "static",
+        "name": "charge_0.8",
+        "phi": 0.0,
+        "r": 10.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.0,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "inner-shell",
+        "handoff_r": [
+          7.5,
+          22.5
+        ],
+        "model": "zamo",
+        "name": "inner_schw",
+        "phi": 0.0,
+        "r": 2.5,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.9,
+        "beta": null,
+        "charge": 0.0,
+        "conditioning": null,
+        "family": "inner-shell",
+        "handoff_r": [
+          6.8,
+          21.8
+        ],
+        "model": "zamo",
+        "name": "inner_kerr",
+        "phi": 0.0,
+        "r": 1.8,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.0,
+        "beta": null,
+        "charge": 0.8,
+        "conditioning": null,
+        "family": "inner-shell",
+        "handoff_r": [
+          6.8,
+          21.8
+        ],
+        "model": "zamo",
+        "name": "inner_rn",
+        "phi": 0.0,
+        "r": 1.8,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.6,
+        "beta": null,
+        "charge": 0.8,
+        "conditioning": "extremal horizon; ordinary escaped rays remain scored",
+        "family": "extremal",
+        "handoff_r": [
+          16.0,
+          40.0
+        ],
+        "model": "zamo",
+        "name": "extremal_kn",
+        "phi": 0.1,
+        "r": 8.0,
+        "theta": 1.5707963267948966
+      },
+      {
+        "M": 1.0,
+        "a": 0.8,
+        "beta": null,
+        "charge": 0.599999999999999,
+        "conditioning": "Near-extremal escaped rays that turn within 0.005 of r\u208a can wind through many Cartesian azimuths. Float64 Kerr\u2013Schild tracing may then exhaust the evaluation budget and return unresolved. Boyer\u2013Lindquist tracing remains the reference for those whirling rays. A captured result on either chart is still a failure. If both charts escape and the turning radius lies within 0.02 of r\u208a, the sky limit is 1e-07 rad rather than the ordinary 1e-08 rad.",
+        "family": "near-extremal",
+        "handoff_r": [
+          20.0,
+          50.0
+        ],
+        "model": "zamo",
+        "name": "near_extremal",
+        "phi": 0.0,
+        "r": 10.0,
+        "theta": 1.5707963267948966
+      }
+    ],
+    "handoff_factors": [
+      2.0,
+      5.0
+    ],
+    "name": "m3-cross-chart",
+    "near_edge_exclusion_deg": 0.1,
+    "near_extremal_horizon_gap": 0.005,
+    "near_extremal_note": "Near-extremal escaped rays that turn within 0.005 of r\u208a can wind through many Cartesian azimuths. Float64 Kerr\u2013Schild tracing may then exhaust the evaluation budget and return unresolved. Boyer\u2013Lindquist tracing remains the reference for those whirling rays. A captured result on either chart is still a failure. If both charts escape and the turning radius lies within 0.02 of r\u208a, the sky limit is 1e-07 rad rather than the ordinary 1e-08 rad.",
+    "ordinary_sky_rad": 1e-08,
+    "same_event_frequency": 1e-10,
+    "same_event_sky_rad": 1e-08,
+    "shadow_edge_rad": 1e-07
+  },
+  "worst": {
+    "charge_series_gap": 0.006629645270551058,
+    "charge_sign": 0.0,
+    "direction": 2.2237966343091907e-11,
+    "drift_E": 0.0,
+    "drift_L": 4.509947970632311e-11,
+    "drift_Q": 1.6189005691558123e-10,
+    "drift_Q_abs": 1.6863321742444323e-10,
+    "drift_null": 3.85370932963042e-11,
+    "frequency": 9.372855434205822e-16,
+    "near_extremal_sky": 7.304097066201997e-08,
+    "r_min": 3.552713678800501e-14,
+    "radau_r": 2.842170943040401e-14,
+    "reference": 6.985531542653272e-13,
+    "same_event_frequency": 2.3405276844503586e-15,
+    "same_event_sky": 9.23717905865766e-13,
+    "shadow_mismatch": 0.0,
+    "spin_series_gap": 0.019146190338857703
+  }
+}

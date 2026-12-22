@@ -155,9 +155,10 @@ From a checkout of the repository:
 python -m pytest          # unit tests
 python -m m1              # reference and renderer checks, writes reports/validation_report.md
 python -m m2.validate     # moving-observer checks, writes reports/m2.md
+python -m m3.validate     # Boyer–Lindquist / Kerr–Schild comparison, writes reports/m3.md
 ```
 
-Each command prints pass or fail per check and exits with status 1 on failure. `python -m m1` also renders the 512² calibration images, which can take hours. Results are in [`reports/`](https://github.com/AllHailSeizure/simularity/tree/master/reports).
+Each command prints pass or fail per check and exits with status 1 on failure. `python -m m1` also renders the 512² calibration images, which can take hours. `python -m m3.validate --fast` runs the CI-sized cross-chart sample. Results are in [`reports/`](https://github.com/AllHailSeizure/simularity/tree/master/reports).
 
 ## License
 
