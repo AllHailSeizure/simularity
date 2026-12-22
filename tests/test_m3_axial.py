@@ -147,6 +147,15 @@ def test_axial_view_meets_milestone_v3(cfg, south):
     assert result.passed, result.detail
 
 
+@pytest.mark.parametrize("cfg,south", [(C7_AXIAL, False), (C7_AXIAL_SOUTH, True)])
+def test_rolled_axial_view_meets_milestone_v3_and_v4(cfg, south):
+    observer = axial_observer(cfg, roll=radians(30.0))
+    v3 = check_v3(observer, south=south)
+    v4 = check_v4(observer, south=south)
+    assert v3.passed, v3.detail
+    assert v4.passed, v4.detail
+
+
 def test_axial_view_meets_milestone_v4_v5_and_v10_v12():
     observer = axial_observer(C7_AXIAL)
     v4 = check_v4(observer, south=False)

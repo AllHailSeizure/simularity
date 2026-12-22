@@ -197,21 +197,48 @@ def check_circular_shadow(
     return CheckResult("circular-shadow", passed, detail)
 
 
+def _observer_is_south(observer: CartesianObserver, south: bool) -> bool:
+    """Use the seated pole, and reject a flag that names the other pole."""
+    if observer.on_axis:
+        actual = observer.event.z < 0.0
+        if south != actual:
+            raise ValueError("south flag does not match the axial observer")
+        return actual
+    return south
+
+
+def _unrolled_pixel(observer: CartesianObserver, x: float, y: float) -> tuple[float, float]:
+    """Map a rolled screen pixel onto the pinned axial tetrad.
+
+    Positive roll turns image ``+x`` toward image ``+y``, so the same
+    physical ray sits at the oppositely rotated pixel. ``sky_axial_pinhole``
+    always reads the unrolled tetrad.
+    """
+    roll = float(observer.roll)
+    if roll == 0.0:
+        return x, y
+    cosine = math.cos(roll)
+    sine = math.sin(roll)
+    return x * cosine - y * sine, x * sine + y * cosine
+
+
 def check_v3(observer: CartesianObserver, *, south: bool, dps: int = 25) -> CheckResult:
     """Escaped axial rays against the independent axial quadrature."""
     worst = 0.0
     failures = []
     geometry = observer.geometry
+    south = _observer_is_south(observer, south)
     for x, y in V3_PIXELS:
         ray = trace_pinhole(
             observer, x, y, rtol=VALIDATION_RTOL, atol=VALIDATION_ATOL
         )
+        x_ref, y_ref = _unrolled_pixel(observer, x, y)
         reference = sky_axial_pinhole(
             geometry.M,
             geometry.a,
             observer.r,
-            x,
-            y,
+            x_ref,
+            y_ref,
             dps=dps,
             south=south,
             charge=geometry.charge,
@@ -234,6 +261,7 @@ def check_v4(observer: CartesianObserver, *, south: bool, dps: int = 25) -> Chec
     """Near-edge sky error at the loose and tight validation tolerances."""
     curve = axial_curve_for_observer(observer)
     geometry = observer.geometry
+    south = _observer_is_south(observer, south)
     misses = []
     checked = 0
     for k in range(V4_AZIMUTHS):
@@ -243,12 +271,13 @@ def check_v4(observer: CartesianObserver, *, south: bool, dps: int = 25) -> Chec
             rho = math.tan(alpha)
             x = rho * math.cos(psi)
             y = rho * math.sin(psi)
+            x_ref, y_ref = _unrolled_pixel(observer, x, y)
             reference = sky_axial_pinhole(
                 geometry.M,
                 geometry.a,
                 observer.r,
-                x,
-                y,
+                x_ref,
+                y_ref,
                 dps=dps,
                 south=south,
                 charge=geometry.charge,
