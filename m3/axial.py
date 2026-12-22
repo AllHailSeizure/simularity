@@ -130,15 +130,24 @@ def classify_pinhole(observer: CartesianObserver, x: float, y: float) -> str:
 
 
 def _bisect_alpha(observer: CartesianObserver, psi: float) -> float:
+    # Start inside the old bound, then open the bracket across the forward
+    # hemisphere until an escaped direction is found. A close observer can
+    # have a shadow wider than 1.2 rad. Stay a little short of π/2 so the
+    # pinhole radius tan α remains a usable screen coordinate.
     lo = 0.0
     hi = 1.2
+    limit = 0.5 * math.pi - 1e-4
 
     def captured(alpha: float) -> bool:
         rho = math.tan(alpha)
         return classify_pinhole(observer, rho * math.cos(psi), rho * math.sin(psi)) == RayClass.CAPTURED.value
 
-    if not captured(lo) or captured(hi):
+    if not captured(lo):
         raise RuntimeError(f"axial bisection bracket failed at ψ={psi}")
+    while captured(hi):
+        if hi >= limit:
+            raise RuntimeError(f"axial bisection bracket failed at ψ={psi}")
+        hi = min(limit, hi + 0.15)
     while hi - lo > V5_BISECT:
         mid = 0.5 * (lo + hi)
         if captured(mid):

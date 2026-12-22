@@ -73,6 +73,22 @@ def test_analytic_axial_shadow_matches_the_l_zero_orbit():
     # Zero spin recovers the Schwarzschild circle seen by C1.
     schw = axial_shadow_angle(1.0, 0.0, 50.0)
     assert schw.alpha_deg == pytest.approx(5.8441783, abs=5e-8)
+    # A uniform rescaling of C7 is the same geometry in smaller units.
+    scaled = axial_shadow_angle(1e-13, 9e-14, 5e-12)
+    assert scaled.alpha == pytest.approx(curve.alpha, rel=1e-12)
+    assert scaled.rho == pytest.approx(curve.rho, rel=1e-12)
+    assert scaled.r_photon == pytest.approx(curve.r_photon * 1e-13, rel=1e-12)
+
+
+def test_close_axial_observer_brackets_the_wide_shadow():
+    curve = axial_shadow_angle(1.0, 0.0, 3.5)
+    assert curve.alpha == pytest.approx(1.3332089953329984, rel=1e-12)
+    assert curve.alpha > 1.2
+    observer = CartesianObserver(Geometry(1.0, 0.0, 0.0), 0.0, 0.0, 3.5, "static")
+    result = check_circular_shadow(observer, n_psi=8)
+    assert result.passed, result.detail
+    radii = shadow_radii(observer, 8)
+    assert float(np.max(np.abs(radii - curve.rho))) < 1e-6
 
 
 @pytest.mark.parametrize("cfg", [C7_AXIAL, C7_AXIAL_SOUTH])

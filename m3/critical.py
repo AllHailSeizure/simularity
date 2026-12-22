@@ -70,15 +70,20 @@ def axial_photon_orbit(M: float, a: float, charge: float = 0.0) -> tuple[float, 
         from_slope = 2.0 * radius * sigma / (radius - M)
         return from_slope - from_value
 
-    lo = horizon * (1.0 + 1e-12) + 1e-12
-    hi = 8.0 * M
-    if residual(lo) == 0.0:
-        root = lo
+    # Solve in u = r / M so the bracket offsets stay proportional to the mass.
+    def residual_u(u: float) -> float:
+        return residual(u * M)
+
+    lo = (horizon / M) * (1.0 + 1e-12)
+    hi = 8.0
+    if residual_u(lo) == 0.0:
+        root_u = lo
     else:
         # The L = 0 orbit lies outside the horizon and inside a few M.
-        if residual(lo) * residual(hi) > 0.0:
+        if residual_u(lo) * residual_u(hi) > 0.0:
             raise RuntimeError("failed to bracket the L = 0 photon orbit")
-        root = brentq(residual, lo, hi, xtol=1e-15 * M)
+        root_u = brentq(residual_u, lo, hi, xtol=1e-15)
+    root = root_u * M
     delta = delta_at(M, a, root, charge)
     sigma = root * root + a * a
     kappa = sigma * sigma / delta
