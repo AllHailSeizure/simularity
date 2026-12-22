@@ -84,6 +84,20 @@ image = render_configuration(camera, 32, 32, rtol=1e-8, atol=1e-10)
 
 Charge changes the geometry traversed by light and neutral observers. Reversing its sign leaves their trajectories unchanged. The exported event records the signed charge. The ray's `Q` is the Carter constant. The simulation keeps the hole's charge fixed and does not model electromagnetic forces on charged particles.
 
+## Cartesian Kerr–Schild frames
+
+`m3` describes the same exterior camera in ingoing Cartesian Kerr–Schild coordinates `(T, x, y, z)`. The metric signature is `(-, +, +, +)` and the units are geometric (`G = c = 1`). The spin axis is `+z`. The Kerr radius `r` solves `(x² + y²)/(r² + a²) + z²/r² = 1` and is distinct from the Cartesian distance `sqrt(x² + y² + z²)`. Boyer–Lindquist and Cartesian azimuths differ by the asymptotic twist `Δφ(r) = ∫_r^∞ (a/Δ) dr`, which equals `a/(r₊ - r₋) ln((r - r₋)/(r - r₊))` off extremality and `a/(r - M)` on the extremal boundary.
+
+```python
+from m2.observer import Event
+from m3.camera import CartesianObserver
+
+camera = CartesianObserver.from_bl(Event(1, 0.9, 10, charge=0.4), "zamo")
+launch = camera.launch([-1, 0, 0])  # future photon, unit observed energy
+```
+
+The Boyer–Lindquist renderer is unchanged. An observer exactly on the spin axis uses the `θ_o → 0⁺` limit of the `φ_o = 0` Boyer–Lindquist tetrad. At infinity, and for zero spin, that basis has image `+x` along `+ŷ` and image `+y` along `-x̂`.
+
 Close to the hole, part of the shadow boundary can lie behind the camera. The analytic forward outline in `m1.critical` raises `ValueError` in that case. You can still render the visible pixels, use `capture_mask_potential` for their capture mask, or use `m2.critical.shell` with a ZAMO for the boundary across the whole sky.
 
 ## Reference solver
