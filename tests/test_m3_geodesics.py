@@ -1,6 +1,6 @@
 """Cartesian null geodesics, capture classification and horizon crossing."""
 
-from math import pi, sqrt
+from math import acos, pi, sqrt
 
 import numpy as np
 import pytest
@@ -202,6 +202,32 @@ def test_outward_polar_cap_ray_beyond_handoff_reaches_the_tail(z_sign):
     )
     assert bl.ray_class == "escaped"
     assert great_circle(near_ray.theta, near_ray.phi, bl.theta, bl.phi) < 1e-7
+
+
+def test_nonradial_axis_ray_does_not_take_the_polar_shortcut():
+    # Codex regression: an on-axis camera already past 2 * handoff_r looking
+    # off the radial direction must not return the pole. The straight-line
+    # sky of local direction (0.8, 0.6, 0) is theta = acos(0.8).
+    camera = CartesianObserver(Geometry(0), 0, 0, 10, "static")
+    direction = np.array([0.8, 0.6, 0.0])
+    launch = camera.launch(direction)
+    ray = trace_launch(camera, launch.p_cov, rtol=RTOL, atol=ATOL, handoff_r=4.0)
+    assert ray.ray_class == "escaped" and ray.failure is None
+    assert ray.theta == pytest.approx(acos(0.8), abs=1e-10)
+    assert ray.handoff_theta is not None and ray.handoff_theta > 0.0
+    traced, g = trace(camera, direction, RTOL, ATOL, handoff_r=4.0)
+    assert traced.ray_class == "escaped" and g == pytest.approx(1.0, abs=1e-12)
+    assert traced.theta == pytest.approx(acos(0.8), abs=1e-10)
+
+
+@pytest.mark.parametrize("z,expected_theta", [(10.0, 0.0), (-10.0, pi)])
+def test_axial_ray_returns_the_pole(z, expected_theta):
+    camera = CartesianObserver(Geometry(0), 0, 0, z, "static")
+    launch = camera.launch(camera.pointing(outward=True))
+    ray = trace_launch(camera, launch.p_cov, rtol=RTOL, atol=ATOL, handoff_r=4.0)
+    assert ray.ray_class == "escaped" and ray.failure is None
+    assert ray.theta == pytest.approx(expected_theta, abs=1e-12)
+    assert ray.phi == pytest.approx(0.0, abs=1e-12)
 
 
 def test_handoff_radius_leaves_asymptotic_direction_converged():

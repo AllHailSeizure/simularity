@@ -50,6 +50,7 @@ CHART_KERR_SCHILD = "kerr-schild"
 CHART_BOYER_LINDQUIST = "boyer-lindquist"
 CHARTS = (CHART_KERR_SCHILD, CHART_BOYER_LINDQUIST)
 POLE_SIN_HANDOFF = 1e-4
+AXIS_LEAVE = 1e-8
 
 
 @dataclass
@@ -195,11 +196,29 @@ def capture_stop_radius(geometry: Geometry, r_o: float) -> float:
     return r_plus + min(0.2, 0.5 * (r_o - r_plus))
 
 
+def _axis_preserving(state: np.ndarray) -> bool:
+    """True when the ray stays on the spin axis as ``r → ∞``.
+
+    On the axis, ``ℓ^x = ℓ^y = 0``, so ``dx/dλ = p_x`` and ``dy/dλ = p_y``.
+    Zero transverse displacement and momentum keep the ray on that axis.
+    An on-axis camera looking off the radial direction is not in this class.
+    """
+    return (
+        float(state[1]) == 0.0
+        and float(state[2]) == 0.0
+        and float(state[5]) == 0.0
+        and float(state[6]) == 0.0
+    )
+
+
 def _handoff_ready(geometry: Geometry, state: np.ndarray, handoff_r: float) -> bool:
     r, _theta, sin_th = bl_colatitude(
         geometry, float(state[1]), float(state[2]), float(state[3])
     )
     if r < handoff_r:
+        return False
+    if _exact_axis(float(state[1]), float(state[2])) and not _axis_preserving(state):
+        # On-axis position is not enough: transverse momentum leaves the axis.
         return False
     if sin_th < POLE_SIN_HANDOFF and r < 2.0 * handoff_r:
         return False
@@ -221,6 +240,24 @@ def _next_handoff_radius(geometry: Geometry, state: np.ndarray, handoff_r: float
     return float(handoff_r)
 
 
+def _handoff_event(geometry: Geometry, state: np.ndarray, handoff_r: float):
+    """Terminal event that fires when an outward ray is ready for the tail."""
+    r = kerr_radius_of(geometry, state)
+    target = _next_handoff_radius(geometry, state, handoff_r)
+    if r < target:
+        return radius_event(geometry, target, direction=1.0, name="handoff")
+    if not (_exact_axis(float(state[1]), float(state[2])) and not _axis_preserving(state)):
+        raise RuntimeError("handoff event requested for a ray that is already ready")
+
+    def leave_axis(_lam, current):
+        return math.hypot(float(current[1]), float(current[2])) - AXIS_LEAVE
+
+    leave_axis.direction = 1.0
+    leave_axis.terminal = True
+    leave_axis.name = "handoff"
+    return leave_axis
+
+
 def _sky_from_handoff(
     geometry: Geometry,
     state: np.ndarray,
@@ -228,7 +265,7 @@ def _sky_from_handoff(
     rtol: float,
     atol: float,
 ) -> dict:
-    if constants.on_axis or constants.phi is None or constants.theta <= 0.0 or constants.theta >= math.pi:
+    if _axis_preserving(state):
         theta = 0.0 if constants.theta <= math.pi / 2.0 else math.pi
         return {
             "theta": theta,
@@ -239,6 +276,8 @@ def _sky_from_handoff(
             "n_eval": 0,
             "pole_crossings": 0,
         }
+    if constants.phi is None or constants.theta <= 0.0 or constants.theta >= math.pi:
+        raise ValueError("angular tail handoff requires a ray that has left the spin axis")
     return extend_to_infinity(
         geometry.M,
         geometry.a,
@@ -354,16 +393,7 @@ def trace_launch(
         return result
 
     r_plus = 0.0 if geometry.flat else geometry.outer_horizon()
-    handoff_target = _next_handoff_radius(geometry, state0, handoff_r)
-
-    def outward_handoff(_lam, state):
-        return kerr_radius_of(geometry, state) - handoff_target
-
-    outward_handoff.direction = 1.0
-    outward_handoff.terminal = True
-    outward_handoff.name = "handoff"
-
-    events = [outward_handoff]
+    events = [_handoff_event(geometry, state0, handoff_r)]
     if not geometry.flat:
         def plunge(_lam, state):
             r = kerr_radius_of(geometry, state)
@@ -395,7 +425,7 @@ def trace_launch(
         return result
     if not integrated.success or integrated.event != "handoff":
         # The handoff event can miss if the ray is still inside the polar cap
-        # at handoff_r. Continue until the cap is left or the radius doubles.
+        # at handoff_r. Continue until an angular handoff is valid.
         if integrated.success and integrated.r is not None and integrated.r >= handoff_r:
             pass
         else:
@@ -408,10 +438,7 @@ def trace_launch(
     guard = 0
     while not _handoff_ready(geometry, state, handoff_r) and guard < 8:
         guard += 1
-        target = _next_handoff_radius(geometry, state, handoff_r)
-        if target <= kerr_radius_of(geometry, state):
-            target = max(2.0 * float(handoff_r), 2.0 * kerr_radius_of(geometry, state))
-        event = radius_event(geometry, target, direction=1.0, name="handoff")
+        event = _handoff_event(geometry, state, handoff_r)
         continued = integrate_hamiltonian(
             geometry,
             state,
@@ -435,6 +462,11 @@ def trace_launch(
             result.failure = continued.failure
             return result
         state = continued.state
+
+    if not _handoff_ready(geometry, state, handoff_r):
+        result.ray_class = "unresolved"
+        result.failure = "escaped ray did not reach an angular handoff"
+        return result
 
     try:
         handoff = constants_from_ks(
