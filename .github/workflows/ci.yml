@@ -33,7 +33,16 @@ jobs:
           cache-dependency-path: requirements.txt
 
       - name: Install dependencies
-        run: python3 -m pip install -r requirements.txt pytest
+        run: python3 -m pip install -r requirements.txt pytest scikit-build-core pybind11
+
+      - name: Install package and native extension
+        run: python3 -m pip install --no-build-isolation -e .
+
+      - name: Build C++ core and run CTest
+        run: |
+          cmake -S . -B build/ctest -DCMAKE_BUILD_TYPE=Release -DSIMULARITY_BUILD_PYTHON=OFF -DSIMULARITY_BUILD_TESTS=ON
+          cmake --build build/ctest --parallel
+          ctest --test-dir build/ctest --output-on-failure
 
       - name: Run unit tests
         run: python3 -m pytest

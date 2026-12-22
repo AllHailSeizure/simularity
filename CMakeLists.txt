@@ -1,0 +1,53 @@
+cmake_minimum_required(VERSION 3.20)
+project(simularity LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+# Strict IEEE-754 binary64. Never enable fast-math or flushed contractions.
+if(MSVC)
+    add_compile_options(/fp:strict /utf-8)
+else()
+    add_compile_options(-fno-fast-math -ffp-contract=off)
+endif()
+
+add_library(simularity_core STATIC
+    cpp/src/exact.cpp
+    cpp/src/linalg.cpp
+    cpp/src/geometry.cpp
+    cpp/src/charts.cpp
+    cpp/src/constants.cpp
+    cpp/src/camera.cpp
+)
+target_include_directories(simularity_core PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cpp/include>
+)
+target_compile_features(simularity_core PUBLIC cxx_std_20)
+
+option(SIMULARITY_BUILD_TESTS "Build the C++ unit tests" ON)
+if(SIMULARITY_BUILD_TESTS)
+    enable_testing()
+    add_executable(simularity_core_tests cpp/tests/test_core.cpp)
+    target_link_libraries(simularity_core_tests PRIVATE simularity_core)
+    add_test(NAME simularity_core_tests COMMAND simularity_core_tests)
+endif()
+
+option(SIMULARITY_BUILD_PYTHON "Build the pybind11 module m3._native" OFF)
+if(SKBUILD)
+    set(SIMULARITY_BUILD_PYTHON ON)
+endif()
+
+if(SIMULARITY_BUILD_PYTHON)
+    find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
+    find_package(pybind11 CONFIG REQUIRED)
+    pybind11_add_module(_native MODULE cpp/bindings/native.cpp)
+    target_link_libraries(_native PRIVATE simularity_core)
+    if(MSVC)
+        target_compile_options(_native PRIVATE /fp:strict)
+    else()
+        target_compile_options(_native PRIVATE -fno-fast-math -ffp-contract=off)
+    endif()
+    install(TARGETS _native LIBRARY DESTINATION m3 RUNTIME DESTINATION m3)
+endif()
