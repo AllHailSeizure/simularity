@@ -1,0 +1,203 @@
+#include "simularity/camera.hpp"
+#include "simularity/classify.hpp"
+#include "simularity/constants.hpp"
+#include "simularity/geometry.hpp"
+#include "simularity/hamiltonian.hpp"
+#include "simularity/trace.hpp"
+
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <string>
+#include <vector>
+
+namespace {
+
+int g_failures = 0;
+
+void check(bool cond, const std::string& message) {
+    if (!cond) {
+        ++g_failures;
+        std::cerr << "FAIL: " << message << "\n";
+    }
+}
+
+void check_near(double got, double expected, double tol, const std::string& message) {
+    if (!(std::fabs(got - expected) <= tol)) {
+        ++g_failures;
+        std::cerr << "FAIL: " << message << " got " << got << " expected " << expected << "\n";
+    }
+}
+
+struct RecordingObserver {
+    mutable std::vector<double> times;
+    mutable std::vector<std::array<double, 8>> states;
+    mutable std::vector<double> dense_r;
+    mutable int accepted = 0;
+    mutable int dense = 0;
+
+    void accepted_step(double t, const double* y, int n, double) const {
+        ++accepted;
+        times.push_back(t);
+        std::array<double, 8> state{};
+        for (int i = 0; i < n && i < 8; ++i) {
+            state[static_cast<size_t>(i)] = y[i];
+        }
+        states.push_back(state);
+    }
+    bool record_dense() const { return true; }
+    void dense_sample(double, const double* y, int) const {
+        ++dense;
+        dense_r.push_back(simularity::kerr_radius(y[1], y[2], y[3], 0.9));
+    }
+};
+
+struct CountingNullObserver {
+    mutable int calls = 0;
+    void accepted_step(double, const double*, int, double) const { ++calls; }
+    bool record_dense() const { return false; }
+    void dense_sample(double, const double*, int) const {}
+};
+
+}  // namespace
+
+int main() {
+    using namespace simularity;
+
+    const Geometry kerr(1.0, 0.9, 0.0);
+    const HamiltonianRhs fast = hamiltonian_rhs(kerr, 2.4, -1.1, 0.7, -1.1, 0.3, -0.4, 0.2);
+    Vec4 dx{};
+    Vec4 dp{};
+    hamiltonian_rhs_metric(kerr, 2.4, -1.1, 0.7, Vec4{-1.1, 0.3, -0.4, 0.2}, dx, dp);
+    check_near(fast.dT, dx[0], 1e-14, "Hamiltonian dT matches metric form");
+    check_near(fast.dx, dx[1], 1e-14, "Hamiltonian dx matches metric form");
+    check_near(fast.dp_T, 0.0, 0.0, "stationary p_T derivative");
+    check_near(fast.dp_x, dp[1], 1e-13, "Hamiltonian dp_x matches metric form");
+
+    const Geometry flat(0.0, 0.0, 0.0);
+    const HamiltonianRhs flat_rhs = hamiltonian_rhs(flat, 1.0, 2.0, 3.0, -1.0, 0.2, -0.3, 0.4);
+    check_near(flat_rhs.dT, 1.0, 0.0, "flat dT");
+    check_near(flat_rhs.dx, 0.2, 0.0, "flat dx");
+
+    const Classification captured = classify_radial(1.0, 0.9, 10.0, 1.0, 1.0, 0.0, 0.0, 0.0);
+    check(captured.kind == RayClass::Captured, "inward Schwarzschild/Kerr ray is captured");
+    const Classification escaped = classify_radial(1.0, 0.0, 10.0, -1.0, 1.0, 0.0, 0.0, 0.0);
+    check(escaped.kind == RayClass::Escaped, "outward Schwarzschild ray escapes");
+    const Classification minkowski = classify_radial(0.0, 0.0, 10.0, 1.0, 1.0, 0.0, 0.0, 0.0);
+    check(minkowski.kind == RayClass::Escaped, "flat rays escape");
+    const Classification ergosphere = classify_radial(1.0, 0.9, 1.8, 0.1, -0.2, 0.0, 0.0, 0.0);
+    check(ergosphere.kind == RayClass::Captured, "non-positive energy is captured");
+
+    IntegrateOptions iopt;
+    iopt.orientation = "forward";
+    iopt.rtol = 1e-13;
+    iopt.atol = 1e-14;
+    const HamiltonianState principal = pack_state(0.0, 3.0, 0.9, 0.0, Vec4{-1.0, -1.0, 0.0, 0.0});
+    const IntegrationResult horizon = integrate_hamiltonian(
+        kerr, principal, iopt, {radius_event(kerr, kerr.outer_horizon(), -1.0, "horizon")}
+    );
+    check(horizon.success && horizon.event.has_value() && *horizon.event == "horizon",
+          "principal null crosses the outer horizon");
+    check_near(horizon.lam, 3.0 - kerr.outer_horizon(), 1e-12, "principal-null horizon lambda");
+    check(horizon.diagnostics.null_max < 1e-10, "null residual conserved");
+    check(horizon.diagnostics.e_max_abs < 1e-12, "energy conserved");
+    check(horizon.diagnostics.r_min <= 3.0, "r_min tracks the inward principal null");
+
+    iopt.orientation = "forward";
+    iopt.nfev_max = 1;
+    const IntegrationResult budget =
+        integrate_hamiltonian(kerr, principal, iopt, {radius_event(kerr, 1.2, -1.0, "interior")});
+    check(!budget.success, "nfev_max stops Hamiltonian integration");
+    check(budget.failure.has_value() && budget.failure->find("budget") != std::string::npos,
+          "Hamiltonian budget message");
+
+    TraceOptions topt;
+    topt.rtol = 1e-10;
+    topt.atol = 1e-12;
+    const CartesianObserver camera = CartesianObserver::from_bl(1.0, 0.9, 10.0);
+    const LocalLaunch outward = camera.launch(camera.pointing(true));
+    const CartesianTraceResult escaped_ray = trace_launch(camera, outward.p_cov, topt);
+    check(escaped_ray.ray_class == "escaped" && !escaped_ray.failure.has_value(),
+          "outward Kerr camera ray escapes");
+    check(escaped_ray.theta.has_value() && escaped_ray.phi.has_value(), "escaped sky is finite");
+    check(escaped_ray.frequency > 0.0, "escaped frequency is positive");
+    check(escaped_ray.diagnostics.has_value() && escaped_ray.diagnostics->n_eval > 0,
+          "escaped ray reports evaluations");
+    check(escaped_ray.r_min.has_value() && *escaped_ray.r_min > kerr.outer_horizon(),
+          "escaped r_min stays outside the horizon");
+
+    const LocalLaunch inward = camera.launch(camera.pointing(false));
+    const CartesianTraceResult captured_ray = trace_launch(camera, inward.p_cov, topt);
+    check(captured_ray.ray_class == "captured", "inward camera ray is captured");
+    check(!captured_ray.diagnostics.has_value(), "captured rays are classified without integration");
+
+    topt.sample_captured = true;
+    const CartesianTraceResult sampled = trace_launch(camera, inward.p_cov, topt);
+    check(sampled.ray_class == "captured" && sampled.sample_r.has_value(),
+          "captured sample stays outside the horizon");
+    check(*sampled.sample_r > kerr.outer_horizon(), "captured sample radius");
+
+    topt.sample_captured = false;
+    topt.nfev_max = 250000;
+    const CartesianObserver schw = CartesianObserver::from_bl(1.0, 0.0, 10.0);
+    const CartesianTraceResult schw_ray =
+        trace_observer(schw, schw.pointing(true), topt);
+    check(schw_ray.ray_class == "escaped", "Schwarzschild a=0 escaped ray");
+
+    const CartesianObserver extremal = CartesianObserver::from_bl(1.0, 0.6, 8.0, 1.5707963267948966, 0.1, 0.8, "zamo");
+    const CartesianTraceResult extremal_ray = trace_observer(extremal, extremal.pointing(true), topt);
+    check(extremal_ray.ray_class == "escaped", "extremal escaped ray");
+
+    const CartesianObserver moving =
+        CartesianObserver::from_bl(1.0, 0.9, 10.0, 1.5707963267948966, 0.0, 0.0, "boost", Vec3{0.2, 0.1, -0.3});
+    const CartesianTraceResult moving_ray = trace_observer(moving, Vec3{0.0, 0.0, 1.0}, topt);
+    check(moving_ray.ray_class == "escaped" || moving_ray.ray_class == "captured",
+          "moving observer ray classifies");
+    if (moving_ray.ray_class == "escaped") {
+        check(std::fabs(moving_ray.frequency - 1.0 / moving_ray.E) < 1e-15, "moving frequency is 1/E");
+    }
+
+    RecordingObserver recorder;
+    topt.handoff_r = 40.0;
+    const CartesianTraceResult curved = trace_launch(camera, outward.p_cov, topt, recorder);
+    check(curved.ray_class == "escaped", "observer-hook ray escapes");
+    check(recorder.accepted >= 2, "observer records accepted steps");
+    check(recorder.dense >= 1, "observer records dense samples");
+    bool radius_changed = false;
+    for (size_t i = 1; i < recorder.states.size(); ++i) {
+        const double r0 = kerr_radius(
+            recorder.states[i - 1][1], recorder.states[i - 1][2], recorder.states[i - 1][3], 0.9
+        );
+        const double r1 =
+            kerr_radius(recorder.states[i][1], recorder.states[i][2], recorder.states[i][3], 0.9);
+        if (std::fabs(r1 - r0) > 1e-8) {
+            radius_changed = true;
+        }
+        check(recorder.times[i] >= recorder.times[i - 1], "observer times are monotone");
+    }
+    check(radius_changed, "recorded states follow a curved geodesic");
+
+    NullObserver disabled;
+    const CartesianTraceResult silent = trace_launch(camera, outward.p_cov, topt, disabled);
+    check(silent.ray_class == curved.ray_class, "null observer matches recorded class");
+    check_near(*silent.theta, *curved.theta, 1e-12, "null observer matches recorded sky theta");
+    check_near(*silent.phi, *curved.phi, 1e-12, "null observer matches recorded sky phi");
+
+    CountingNullObserver counter;
+    const CartesianTraceResult counted = trace_launch(camera, outward.p_cov, topt, counter);
+    check(counted.ray_class == "escaped" && counter.calls >= 2, "optional observer can count steps");
+
+    TraceOptions bad = topt;
+    Vec4 nan_p = outward.p_cov;
+    nan_p[1] = std::numeric_limits<double>::quiet_NaN();
+    const CartesianTraceResult nonfinite = trace_launch(camera, nan_p, bad);
+    check(nonfinite.ray_class == "unresolved", "non-finite launch is unresolved");
+
+    if (g_failures) {
+        std::cerr << g_failures << " trace checks failed\n";
+        return 1;
+    }
+    std::cout << "all C++ trace checks passed\n";
+    return 0;
+}

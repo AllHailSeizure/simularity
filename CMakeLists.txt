@@ -20,6 +20,12 @@ add_library(simularity_core STATIC
     cpp/src/charts.cpp
     cpp/src/constants.cpp
     cpp/src/camera.cpp
+    cpp/src/numeric.cpp
+    cpp/src/dop853.cpp
+    cpp/src/hamiltonian.cpp
+    cpp/src/classify.cpp
+    cpp/src/tail.cpp
+    cpp/src/trace.cpp
 )
 target_include_directories(simularity_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cpp/include>
@@ -32,6 +38,14 @@ if(SIMULARITY_BUILD_TESTS)
     add_executable(simularity_core_tests cpp/tests/test_core.cpp)
     target_link_libraries(simularity_core_tests PRIVATE simularity_core)
     add_test(NAME simularity_core_tests COMMAND simularity_core_tests)
+
+    add_executable(simularity_dop853_tests cpp/tests/test_dop853.cpp)
+    target_link_libraries(simularity_dop853_tests PRIVATE simularity_core)
+    add_test(NAME simularity_dop853_tests COMMAND simularity_dop853_tests)
+
+    add_executable(simularity_trace_tests cpp/tests/test_trace.cpp)
+    target_link_libraries(simularity_trace_tests PRIVATE simularity_core)
+    add_test(NAME simularity_trace_tests COMMAND simularity_trace_tests)
 endif()
 
 option(SIMULARITY_BUILD_PYTHON "Build the pybind11 module m3._native" OFF)

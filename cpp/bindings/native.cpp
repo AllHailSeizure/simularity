@@ -1,14 +1,20 @@
 #include "simularity/camera.hpp"
 #include "simularity/charts.hpp"
+#include "simularity/classify.hpp"
 #include "simularity/constants.hpp"
 #include "simularity/exact.hpp"
 #include "simularity/geometry.hpp"
+#include "simularity/hamiltonian.hpp"
+#include "simularity/tail.hpp"
+#include "simularity/trace.hpp"
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
 #include <array>
+#include <cmath>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -70,6 +76,14 @@ ContiguousArray as_contiguous(const py::array& array) {
     return converted;
 }
 
+void require_finite_buffer(const double* ptr, py::ssize_t n, const char* what) {
+    for (py::ssize_t i = 0; i < n; ++i) {
+        if (!std::isfinite(ptr[i])) {
+            throw std::invalid_argument(std::string(what) + " must be finite");
+        }
+    }
+}
+
 Vec4 numpy_to_vec4(const py::array& array) {
     const ContiguousArray converted = as_contiguous(array);
     auto buf = converted.request();
@@ -77,7 +91,23 @@ Vec4 numpy_to_vec4(const py::array& array) {
         throw std::invalid_argument("expected a length-4 vector");
     }
     const auto* ptr = static_cast<const double*>(buf.ptr);
+    require_finite_buffer(ptr, 4, "vector");
     return Vec4{ptr[0], ptr[1], ptr[2], ptr[3]};
+}
+
+std::array<double, 8> numpy_to_state(const py::array& array) {
+    const ContiguousArray converted = as_contiguous(array);
+    auto buf = converted.request();
+    if (buf.ndim != 1 || buf.shape[0] != 8) {
+        throw std::invalid_argument("state must be (T, x, y, z, p_T, p_x, p_y, p_z)");
+    }
+    const auto* ptr = static_cast<const double*>(buf.ptr);
+    require_finite_buffer(ptr, 8, "state");
+    std::array<double, 8> state{};
+    for (int i = 0; i < 8; ++i) {
+        state[static_cast<size_t>(i)] = ptr[i];
+    }
+    return state;
 }
 
 Vec3 numpy_to_vec3_or_seq(const py::object& obj) {
@@ -88,12 +118,14 @@ Vec3 numpy_to_vec3_or_seq(const py::object& obj) {
             throw std::invalid_argument("expected a three-component local direction");
         }
         const auto* ptr = static_cast<const double*>(buf.ptr);
+        require_finite_buffer(ptr, 3, "direction");
         return Vec3{ptr[0], ptr[1], ptr[2]};
     }
     auto seq = py::cast<std::vector<double>>(obj);
     if (seq.size() != 3) {
         throw std::invalid_argument("expected a three-component local direction");
     }
+    require_finite_buffer(seq.data(), 3, "direction");
     return Vec3{seq[0], seq[1], seq[2]};
 }
 
@@ -336,4 +368,218 @@ PYBIND11_MODULE(_native, m) {
             return launch_to_dict(o.launch(numpy_to_vec3_or_seq(direction)));
         })
         .def("pointing", &CartesianObserver::pointing, py::arg("outward") = false);
+
+    m.def(
+        "hamiltonian_rhs",
+        [](const Geometry& g, double x, double y, double z, const py::array& p) {
+            const Vec4 momentum = numpy_to_vec4(p);
+            const HamiltonianRhs rhs =
+                hamiltonian_rhs(g, x, y, z, momentum[0], momentum[1], momentum[2], momentum[3]);
+            py::array_t<double> out(8);
+            auto r = out.mutable_unchecked<1>();
+            r(0) = rhs.dT;
+            r(1) = rhs.dx;
+            r(2) = rhs.dy;
+            r(3) = rhs.dz;
+            r(4) = rhs.dp_T;
+            r(5) = rhs.dp_x;
+            r(6) = rhs.dp_y;
+            r(7) = rhs.dp_z;
+            return out;
+        }
+    );
+    m.def(
+        "classify_radial",
+        [](double M, double a, double r_o, double p_r, double E, double L, double Q, double charge) {
+            const Classification classified = classify_radial(M, a, r_o, p_r, E, L, Q, charge);
+            py::dict out;
+            out["ray_class"] = ray_class_name(classified.kind);
+            if (classified.turn.has_value()) {
+                out["turn"] = *classified.turn;
+            } else {
+                out["turn"] = py::none();
+            }
+            return out;
+        },
+        py::arg("M"),
+        py::arg("a"),
+        py::arg("r_o"),
+        py::arg("p_r"),
+        py::arg("E"),
+        py::arg("L"),
+        py::arg("Q"),
+        py::arg("charge") = 0.0
+    );
+
+    auto diagnostics_to_dict = [](const CartesianDiagnostics& d) {
+        py::dict out;
+        out["rtol_requested"] = d.rtol_requested;
+        out["rtol_effective"] = d.rtol_effective;
+        out["atol"] = d.atol;
+        out["orientation"] = d.orientation;
+        out["n_steps"] = d.n_steps;
+        out["n_eval"] = d.n_eval;
+        out["samples"] = d.samples;
+        out["null_max"] = d.null_max;
+        out["e_max_abs"] = d.e_max_abs;
+        out["l_max_abs"] = d.l_max_abs;
+        out["q_max_abs"] = d.q_max_abs;
+        out["e0"] = d.e0;
+        out["l0"] = d.l0;
+        out["q0"] = d.q0;
+        out["r_min"] = d.r_min;
+        return out;
+    };
+
+    m.def(
+        "integrate_hamiltonian",
+        [diagnostics_to_dict](
+            const Geometry& g,
+            const py::array& state,
+            const std::string& orientation,
+            double rtol,
+            double atol,
+            double lam_max,
+            int nfev_max,
+            double max_step
+        ) {
+            const auto packed = numpy_to_state(state);
+            IntegrateOptions options;
+            options.orientation = orientation;
+            options.rtol = rtol;
+            options.atol = atol;
+            options.lam_max = lam_max;
+            options.nfev_max = nfev_max;
+            options.max_step = max_step;
+            const IntegrationResult integrated =
+                integrate_hamiltonian(g, HamiltonianState::from_array(packed.data()), options, {});
+            py::dict out;
+            out["success"] = integrated.success;
+            py::array_t<double> y(8);
+            auto r = y.mutable_unchecked<1>();
+            const auto values = integrated.state.as_array();
+            for (int i = 0; i < 8; ++i) {
+                r(i) = values[static_cast<size_t>(i)];
+            }
+            out["state"] = y;
+            out["lam"] = integrated.lam;
+            out["diagnostics"] = diagnostics_to_dict(integrated.diagnostics);
+            out["event"] = integrated.event.has_value() ? py::cast(*integrated.event) : py::none();
+            out["failure"] = integrated.failure.has_value() ? py::cast(*integrated.failure) : py::none();
+            out["r"] = integrated.r.has_value() ? py::cast(*integrated.r) : py::none();
+            return out;
+        },
+        py::arg("geometry"),
+        py::arg("state"),
+        py::arg("orientation") = "forward",
+        py::arg("rtol") = 1e-10,
+        py::arg("atol") = 1e-12,
+        py::arg("lam_max") = 1.0e6,
+        py::arg("nfev_max") = 250000,
+        py::arg("max_step") = std::numeric_limits<double>::infinity()
+    );
+
+    auto optional_float = [](const std::optional<double>& value) -> py::object {
+        return value.has_value() ? py::cast(*value) : py::none();
+    };
+    auto trace_to_dict = [diagnostics_to_dict, optional_float](const CartesianTraceResult& ray) {
+        py::dict out;
+        out["ray_class"] = ray.ray_class;
+        out["theta"] = optional_float(ray.theta);
+        out["phi"] = optional_float(ray.phi);
+        out["turn"] = optional_float(ray.turn);
+        out["handoff_r"] = optional_float(ray.handoff_r);
+        out["handoff_theta"] = optional_float(ray.handoff_theta);
+        out["handoff_phi"] = optional_float(ray.handoff_phi);
+        out["handoff_p_theta"] = optional_float(ray.handoff_p_theta);
+        out["failure"] = ray.failure.has_value() ? py::cast(*ray.failure) : py::none();
+        out["diagnostics"] = ray.diagnostics.has_value()
+            ? py::object(diagnostics_to_dict(*ray.diagnostics))
+            : py::object(py::none());
+        out["E"] = ray.E;
+        out["L"] = ray.L;
+        out["Q"] = ray.Q;
+        out["K"] = ray.K;
+        out["chart"] = ray.chart;
+        out["sample_r"] = optional_float(ray.sample_r);
+        out["r_min"] = optional_float(ray.r_min);
+        out["frequency"] = ray.frequency;
+        if (ray.sample_state.has_value()) {
+            py::array_t<double> sample(8);
+            auto r = sample.mutable_unchecked<1>();
+            const auto values = ray.sample_state->as_array();
+            for (int i = 0; i < 8; ++i) {
+                r(i) = values[static_cast<size_t>(i)];
+            }
+            out["sample_state"] = sample;
+        } else {
+            out["sample_state"] = py::none();
+        }
+        return out;
+    };
+
+    m.def(
+        "trace_launch",
+        [trace_to_dict](
+            const CartesianObserver& observer,
+            const py::array& p_cov,
+            double rtol,
+            double atol,
+            const py::object& handoff_r,
+            bool sample_captured,
+            double lam_max,
+            int nfev_max
+        ) {
+            TraceOptions options;
+            options.rtol = rtol;
+            options.atol = atol;
+            if (!handoff_r.is_none()) {
+                options.handoff_r = py::cast<double>(handoff_r);
+            }
+            options.sample_captured = sample_captured;
+            options.lam_max = lam_max;
+            options.nfev_max = nfev_max;
+            return trace_to_dict(trace_launch(observer, numpy_to_vec4(p_cov), options));
+        },
+        py::arg("observer"),
+        py::arg("p_cov"),
+        py::arg("rtol") = 1e-13,
+        py::arg("atol") = 1e-14,
+        py::arg("handoff_r") = py::none(),
+        py::arg("sample_captured") = false,
+        py::arg("lam_max") = 1.0e6,
+        py::arg("nfev_max") = 250000
+    );
+    m.def(
+        "trace_observer",
+        [trace_to_dict](
+            const CartesianObserver& observer,
+            const py::object& direction,
+            double rtol,
+            double atol,
+            const py::object& handoff_r,
+            bool sample_captured,
+            double lam_max,
+            int nfev_max
+        ) {
+            TraceOptions options;
+            options.rtol = rtol;
+            options.atol = atol;
+            if (!handoff_r.is_none()) {
+                options.handoff_r = py::cast<double>(handoff_r);
+            }
+            options.sample_captured = sample_captured;
+            options.lam_max = lam_max;
+            options.nfev_max = nfev_max;
+            return trace_to_dict(trace_observer(observer, numpy_to_vec3_or_seq(direction), options));
+        },
+        py::arg("observer"),
+        py::arg("direction"),
+        py::arg("rtol") = 1e-13,
+        py::arg("atol") = 1e-14,
+        py::arg("handoff_r") = py::none(),
+        py::arg("sample_captured") = false,
+        py::arg("lam_max") = 1.0e6,
+        py::arg("nfev_max") = 250000
+    );
 }
