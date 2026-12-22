@@ -12,7 +12,7 @@ Requires Python 3.11 or later.
 pip install simularity
 ```
 
-For development from a checkout, install with `pip install -e '.[dev]'`.
+For development from a checkout, install with `pip install -e '.[dev]'`. The editable install builds the C++20 extension `m3._native` with CMake, so a C++20 compiler is required. The NumPy/SciPy packages `m1`, `m2`, `m3` and `reference` remain independently runnable.
 
 ## Render a black hole
 
