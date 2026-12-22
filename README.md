@@ -96,7 +96,21 @@ camera = CartesianObserver.from_bl(Event(1, 0.9, 10, charge=0.4), "zamo")
 launch = camera.launch([-1, 0, 0])  # future photon, unit observed energy
 ```
 
-The Boyer–Lindquist renderer is unchanged. An observer exactly on the spin axis uses the `θ_o → 0⁺` limit of the `φ_o = 0` Boyer–Lindquist tetrad. At infinity, and for zero spin, that basis has image `+x` along `+ŷ` and image `+y` along `-x̂`.
+The Boyer–Lindquist renderer is unchanged. An observer exactly on the spin axis uses the `θ_o → 0⁺` limit of the `φ_o = 0` Boyer–Lindquist tetrad. At infinity, and for zero spin, that basis has image `+x` along `+ŷ` and image `+y` along `-x̂`. The south pole uses the `θ_o → π⁻` limit. An optional `roll` rotates that basis around the optical axis. On the axis, `static` and `ZAMO` are the same observer, and `prograde` or `retrograde` circular orbits are rejected.
+
+`C7_axial` is the exact axial view that C7 (`θ_o = 5°`) approximates: `a_* = +0.9`, `r_o = 50`, `θ_o = 0`, field of view `60°`, static observer. Every axial ray has `L = 0`, so the shadow is a circle. Its angular radius comes from the double root `R = R' = 0` at that angular momentum.
+
+```python
+from m3.axial import axial_observer, inclination_sequence
+from m3.configs import C7_AXIAL
+from m3.critical import axial_shadow_angle
+from m3.render import render
+
+camera = axial_observer(C7_AXIAL)
+curve = axial_shadow_angle(C7_AXIAL.M, C7_AXIAL.a, C7_AXIAL.r_o)
+image = render(camera, 32, C7_AXIAL.fov)  # full-resolution sizes use the same call
+print(curve.alpha_deg, inclination_sequence())
+```
 
 Close to the hole, part of the shadow boundary can lie behind the camera. The analytic forward outline in `m1.critical` raises `ValueError` in that case. You can still render the visible pixels, use `capture_mask_potential` for their capture mask, or use `m2.critical.shell` with a ZAMO for the boundary across the whole sky.
 
@@ -121,6 +135,15 @@ ray, g = trace(camera, camera.pointing(outward=True), chart="kerr-schild")
 from reference.kerr import sky_pinhole
 
 sky = sky_pinhole("1", "0.9", "50", "1.5707963267948966", "0", "0.1", "0.1")
+print(sky["class"], sky["theta"], sky["phi"])
+```
+
+An observer on the spin axis uses `sky_axial_pinhole`, which launches in the pinned axial tetrad instead of the singular Boyer–Lindquist frame.
+
+```python
+from reference.kerr import sky_axial_pinhole
+
+sky = sky_axial_pinhole("1", "0.9", "50", "0.1", "0.1")
 print(sky["class"], sky["theta"], sky["phi"])
 ```
 

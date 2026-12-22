@@ -748,6 +748,117 @@ def sky_pinhole(M, a, r_o, theta_o, phi_o, x, y, dps: int = 40, tangential: bool
     return sky(M, a, r_o, theta_o, phi_o, n_r, n_theta, n_phi, dps=dps, tangential=False, charge=charge)
 
 
+def _axial_static_launch(M, a, r_o, n_r, n_theta, n_phi, charge):
+    """Static Killing constants of a photon launched on the spin axis.
+
+    ``n_*`` is the photon direction in the pinned axial tetrad. Every such
+    launch has ``L = 0``. The polar momentum is the non-negative magnitude
+    fixed by the transverse direction; the signed departure is recovered
+    later from the pole that the ray leaves.
+    """
+    sigma = r_o * r_o + a * a
+    delta = r_o * r_o - 2 * M * r_o + a * a + charge * charge
+    if delta <= 0:
+        raise ReferenceError("axial observer is not outside the outer horizon")
+    energy = mp.sqrt(delta / sigma)
+    p_r = n_r * mp.sqrt(sigma / delta)
+    n_perp = mp.sqrt(n_theta * n_theta + n_phi * n_phi)
+    p_theta = n_perp * mp.sqrt(sigma)
+    carter_k = p_theta * p_theta
+    carter_q = carter_k - a * a * energy * energy
+    return energy, p_r, carter_q, carter_k, n_perp
+
+
+def sky_axial(M, a, r_o, n_r, n_theta, n_phi, dps: int = 40, south: bool = False, charge=0):
+    """Asymptotic sky of one static axial photon.
+
+    The Boyer–Lindquist tetrad is singular at ``sin θ = 0``, so this launch
+    does not call :func:`sky`. The camera basis is the pinned
+    ``θ_o → 0⁺`` limit on the north pole, or the ``θ_o → π⁻`` limit on the
+    south pole. ``n_*`` is the photon direction, matching :func:`sky`.
+    """
+    _dps(dps)
+    M, a, charge = geometry_values(M, a, charge, dps)
+    r_o = to_mpf(r_o, dps)
+    n_r = to_mpf(n_r, dps)
+    n_theta = to_mpf(n_theta, dps)
+    n_phi = to_mpf(n_phi, dps)
+    energy, p_r, carter_q, carter_k, n_perp = _axial_static_launch(
+        M, a, r_o, n_r, n_theta, n_phi, charge
+    )
+    s, phi_r, kind, r_turn = _radial_mino(
+        M, a, energy, mp.mpf(0), carter_q, carter_k, r_o, p_r, False, charge
+    )
+    if kind != "escaped":
+        return {
+            "class": kind,
+            "turn": r_turn,
+            "E": energy,
+            "L": mp.mpf(0),
+            "Q": carter_q,
+            "K": carter_k,
+        }
+    if n_perp == 0:
+        theta = mp.pi if south else mp.mpf(0)
+        return {
+            "class": "escaped",
+            "theta": theta,
+            "phi": mp.mpf(0),
+            "turn": r_turn,
+            "Mino": s,
+            "Phi_r": phi_r,
+            "S": mp.mpf(0),
+            "n_poles": 0,
+            "E": energy,
+            "L": mp.mpf(0),
+            "Q": carter_q,
+            "K": carter_k,
+            "p_r": p_r,
+            "p_theta": mp.mpf(0),
+        }
+    # Backward tracing leaves the pole. North: μ decreases. South: μ increases.
+    mu0 = mp.mpf(-1) if south else mp.mpf(1)
+    direction = 1 if south else -1
+    _mu, theta, S, n_poles = _advance_polar(
+        a, energy, mp.mpf(0), carter_q, mu0, direction, s, mp.mpf(0)
+    )
+    # The viewing direction is opposite the photon. On the north pole the
+    # departure azimuth is atan2(n_φ, n_θ) of that viewing direction. On the
+    # south pole the pinned e_θ reverses, so the meridional argument changes sign.
+    if south:
+        phi0 = mp.atan2(-n_phi, n_theta)
+    else:
+        phi0 = mp.atan2(-n_phi, -n_theta)
+    phi = phi0 - phi_r + n_poles * mp.pi
+    return {
+        "class": "escaped",
+        "theta": theta,
+        "phi": phi,
+        "turn": r_turn,
+        "Mino": s,
+        "Phi_r": phi_r,
+        "S": S,
+        "n_poles": n_poles,
+        "E": energy,
+        "L": mp.mpf(0),
+        "Q": carter_q,
+        "K": carter_k,
+        "p_r": p_r,
+        "p_theta": n_perp * mp.sqrt(r_o * r_o + a * a),
+    }
+
+
+def sky_axial_pinhole(M, a, r_o, x, y, dps: int = 40, south: bool = False, charge=0):
+    """Axial sky of the inward pinhole pixel ``(x, y)``."""
+    _dps(dps)
+    x = to_mpf(x, dps)
+    y = to_mpf(y, dps)
+    n_r, n_theta, n_phi = _direction_from_pinhole(x, y)
+    return sky_axial(
+        M, a, r_o, n_r, n_theta, n_phi, dps=dps, south=south, charge=charge
+    )
+
+
 def sky_converged(M, a, r_o, theta_o, phi_o, x, y, dps: int = 30, dps_hi: int | None = None, **kwargs):
     """Evaluate at two precisions and only then allow a binary64 conversion."""
     if dps_hi is None:

@@ -6,7 +6,10 @@ Kerr–Schild chart, traces those rays, and checks regular propagation across
 the future horizon.
 """
 
+from m3.axial import axial_observer, inclination_sequence, run_axial_checks
 from m3.camera import CartesianObserver, LocalLaunch
+from m3.configs import AXIAL_CONFIGS, C7_AXIAL, C7_AXIAL_SOUTH
+from m3.critical import axial_curve_for_observer, axial_shadow_angle
 from m3.integrator import hamiltonian_rhs, hamiltonian_rhs_metric, integrate_hamiltonian
 from m3.trace import (
     CHART_BOYER_LINDQUIST,
@@ -39,15 +42,22 @@ from m3.geometry import (
 )
 
 __all__ = [
+    "AXIAL_CONFIGS",
     "BLEvent",
+    "C7_AXIAL",
+    "C7_AXIAL_SOUTH",
     "CHART_BOYER_LINDQUIST",
     "CHART_KERR_SCHILD",
     "CartesianObserver",
     "Geometry",
+    "axial_curve_for_observer",
+    "axial_observer",
+    "axial_shadow_angle",
     "KSEvent",
     "LocalLaunch",
     "constants_from_ks",
     "hamiltonian_rhs",
+    "inclination_sequence",
     "hamiltonian_rhs_metric",
     "integrate_hamiltonian",
     "trace_launch",
@@ -63,6 +73,7 @@ __all__ = [
     "ks_to_bl",
     "metric",
     "metric_and_derivatives",
+    "run_axial_checks",
     "transform_covector_bl_to_ks",
     "transform_covector_ks_to_bl",
     "transform_vector_bl_to_ks",
