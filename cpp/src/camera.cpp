@@ -267,6 +267,9 @@ CartesianObserver::CartesianObserver(
     if (is_on_axis(x, y)) {
         init_axis(model, beta_in);
     } else {
+        if (model == "boost" && !beta_in.has_value()) {
+            throw std::invalid_argument("boost model requires beta");
+        }
         beta = beta_in.value_or(Vec3{0.0, 0.0, 0.0});
         init_from_bl();
     }

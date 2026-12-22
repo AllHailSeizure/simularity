@@ -59,8 +59,19 @@ py::array_t<double> tensor_to_numpy(const Tensor3& t) {
     return out;
 }
 
-Vec4 numpy_to_vec4(const py::array_t<double>& array) {
-    auto buf = array.request();
+using ContiguousArray = py::array_t<double, py::array::c_style | py::array::forcecast>;
+
+ContiguousArray as_contiguous(const py::array& array) {
+    ContiguousArray converted = ContiguousArray::ensure(array);
+    if (!converted) {
+        throw std::invalid_argument("expected a numeric array");
+    }
+    return converted;
+}
+
+Vec4 numpy_to_vec4(const py::array& array) {
+    const ContiguousArray converted = as_contiguous(array);
+    auto buf = converted.request();
     if (buf.ndim != 1 || buf.shape[0] != 4) {
         throw std::invalid_argument("expected a length-4 vector");
     }
@@ -70,8 +81,8 @@ Vec4 numpy_to_vec4(const py::array_t<double>& array) {
 
 Vec3 numpy_to_vec3_or_seq(const py::object& obj) {
     if (py::isinstance<py::array>(obj)) {
-        auto array = py::cast<py::array_t<double>>(obj);
-        auto buf = array.request();
+        const ContiguousArray converted = as_contiguous(py::cast<py::array>(obj));
+        auto buf = converted.request();
         if (buf.ndim != 1 || buf.shape[0] != 3) {
             throw std::invalid_argument("expected a three-component local direction");
         }
@@ -83,6 +94,22 @@ Vec3 numpy_to_vec3_or_seq(const py::object& obj) {
         throw std::invalid_argument("expected a three-component local direction");
     }
     return Vec3{seq[0], seq[1], seq[2]};
+}
+
+Mat4 numpy_to_mat4(const py::array& array) {
+    const ContiguousArray converted = as_contiguous(array);
+    auto buf = converted.request();
+    if (buf.ndim != 2 || buf.shape[0] != 4 || buf.shape[1] != 4) {
+        throw std::invalid_argument("expected a 4x4 matrix");
+    }
+    const auto* ptr = static_cast<const double*>(buf.ptr);
+    Mat4 matrix{};
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            matrix[i][j] = ptr[i * 4 + j];
+        }
+    }
+    return matrix;
 }
 
 std::optional<Vec3> optional_beta(const py::object& beta) {
@@ -174,11 +201,11 @@ PYBIND11_MODULE(_native, m) {
     m.def("delta_phi", &delta_phi);
     m.def("time_shift", &time_shift);
     m.def("time_shift_derivative", &time_shift_derivative);
-    m.def("killing_energy", [](const py::array_t<double>& p) { return killing_energy(numpy_to_vec4(p)); });
-    m.def("axial_angular_momentum", [](const py::array_t<double>& p, double x, double y) {
+    m.def("killing_energy", [](const py::array& p) { return killing_energy(numpy_to_vec4(p)); });
+    m.def("axial_angular_momentum", [](const py::array& p, double x, double y) {
         return axial_angular_momentum(numpy_to_vec4(p), x, y);
     });
-    m.def("null_residual", [](const Geometry& g, double x, double y, double z, const py::array_t<double>& p) {
+    m.def("null_residual", [](const Geometry& g, double x, double y, double z, const py::array& p) {
         return null_residual(g, x, y, z, numpy_to_vec4(p));
     });
 
@@ -221,51 +248,23 @@ PYBIND11_MODULE(_native, m) {
             return mat4_to_numpy(jacobian_ks_to_bl(g, KSEvent{T, x, y, z}));
         }
     );
-    m.def("transform_vector_bl_to_ks", [](const py::array_t<double>& jac, const py::array_t<double>& v) {
-        Mat4 j{};
-        auto buf = jac.unchecked<2>();
-        for (int i = 0; i < 4; ++i) {
-            for (int k = 0; k < 4; ++k) {
-                j[i][k] = buf(i, k);
-            }
-        }
-        return vec4_to_numpy(transform_vector_bl_to_ks(j, numpy_to_vec4(v)));
+    m.def("transform_vector_bl_to_ks", [](const py::array& jac, const py::array& v) {
+        return vec4_to_numpy(transform_vector_bl_to_ks(numpy_to_mat4(jac), numpy_to_vec4(v)));
     });
-    m.def("transform_vector_ks_to_bl", [](const py::array_t<double>& jac, const py::array_t<double>& v) {
-        Mat4 j{};
-        auto buf = jac.unchecked<2>();
-        for (int i = 0; i < 4; ++i) {
-            for (int k = 0; k < 4; ++k) {
-                j[i][k] = buf(i, k);
-            }
-        }
-        return vec4_to_numpy(transform_vector_ks_to_bl(j, numpy_to_vec4(v)));
+    m.def("transform_vector_ks_to_bl", [](const py::array& jac, const py::array& v) {
+        return vec4_to_numpy(transform_vector_ks_to_bl(numpy_to_mat4(jac), numpy_to_vec4(v)));
     });
-    m.def("transform_covector_bl_to_ks", [](const py::array_t<double>& jac, const py::array_t<double>& v) {
-        Mat4 j{};
-        auto buf = jac.unchecked<2>();
-        for (int i = 0; i < 4; ++i) {
-            for (int k = 0; k < 4; ++k) {
-                j[i][k] = buf(i, k);
-            }
-        }
-        return vec4_to_numpy(transform_covector_bl_to_ks(j, numpy_to_vec4(v)));
+    m.def("transform_covector_bl_to_ks", [](const py::array& jac, const py::array& v) {
+        return vec4_to_numpy(transform_covector_bl_to_ks(numpy_to_mat4(jac), numpy_to_vec4(v)));
     });
-    m.def("transform_covector_ks_to_bl", [](const py::array_t<double>& jac, const py::array_t<double>& v) {
-        Mat4 j{};
-        auto buf = jac.unchecked<2>();
-        for (int i = 0; i < 4; ++i) {
-            for (int k = 0; k < 4; ++k) {
-                j[i][k] = buf(i, k);
-            }
-        }
-        return vec4_to_numpy(transform_covector_ks_to_bl(j, numpy_to_vec4(v)));
+    m.def("transform_covector_ks_to_bl", [](const py::array& jac, const py::array& v) {
+        return vec4_to_numpy(transform_covector_ks_to_bl(numpy_to_mat4(jac), numpy_to_vec4(v)));
     });
     m.def("chart_is_ill_conditioned", &chart_is_ill_conditioned);
 
     m.def(
         "constants_from_ks",
-        [](const Geometry& g, double x, double y, double z, const py::array_t<double>& p) {
+        [](const Geometry& g, double x, double y, double z, const py::array& p) {
             return constants_to_dict(constants_from_ks(g, x, y, z, numpy_to_vec4(p)));
         }
     );

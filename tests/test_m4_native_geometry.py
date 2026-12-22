@@ -278,3 +278,22 @@ def test_frozen_m4_baseline_fixtures_match_native_and_python():
         assert ray["trace"]["ray_class"] in {"escaped", "captured", "critical", "unresolved"}
         _close(ray["trace"]["E"], ray["E"])
         _close(ray["trace"]["L"], ray["Lz"])
+
+
+def test_native_bindings_honor_strides_shapes_and_boost_beta():
+    momentum = np.arange(8.0)[::2]
+    assert native.axial_angular_momentum(momentum, 1.0, 0.0) == pytest.approx(4.0)
+    geometry = native.Geometry(1.0, 0.9, 0.0)
+    camera = native.CartesianObserver.from_bl(1.0, 0.9, 10.0, model="static")
+    direction = np.arange(6.0)
+    direction[1] = 0.0
+    direction[3] = 0.0
+    direction[5] = 1.0
+    launch = camera.launch(direction[1::2])
+    assert abs(launch["p_cov"] @ camera.u + 1.0) < 1e-12
+    with pytest.raises(ValueError, match="4x4"):
+        native.transform_vector_bl_to_ks(np.eye(3), np.ones(4))
+    with pytest.raises(ValueError, match="boost model requires beta"):
+        native.CartesianObserver.from_bl(1.0, 0.9, 10.0, model="boost")
+    with pytest.raises(ValueError, match="boost model requires beta"):
+        native.CartesianObserver(geometry, 4.0, 0.0, 0.0, model="boost")

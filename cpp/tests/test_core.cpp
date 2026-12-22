@@ -114,6 +114,14 @@ int main() {
     metric_and_derivatives(kerr, 2.4, -1.1, 3.3, g_d, dg);
     check(max_mat_diff(dg[0], Mat4{}) == 0.0, "stationary metric T derivative");
 
+    threw = false;
+    try {
+        CartesianObserver::from_bl(1.0, 0.9, 10.0, 1.5707963267948966, 0.0, 0.0, "boost");
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    check(threw, "off-axis boost camera requires beta");
+
     if (g_failures) {
         std::cerr << g_failures << " C++ checks failed\n";
         return 1;
