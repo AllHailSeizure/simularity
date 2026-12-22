@@ -100,6 +100,19 @@ The Boyer–Lindquist renderer is unchanged. An observer exactly on the spin axi
 
 Close to the hole, part of the shadow boundary can lie behind the camera. The analytic forward outline in `m1.critical` raises `ValueError` in that case. You can still render the visible pixels, use `capture_mask_potential` for their capture mask, or use `m2.critical.shell` with a ZAMO for the boundary across the whole sky.
 
+## Cartesian Kerr–Schild tracing
+
+`m3` traces the same physical camera in ingoing Cartesian Kerr–Schild coordinates. The chart is selectable alongside the Boyer–Lindquist integrator. Camera launches keep the future-directed momentum from `m3.camera`; backward tracing reverses the Hamiltonian field. Capture is classified from `(E, L, Q)` before integration, and escaped rays are continued to infinity with the M1 tail after the chart twist `Δφ(r)`.
+
+```python
+from m2.observer import Event
+from m3.camera import CartesianObserver
+from m3.render import trace
+
+camera = CartesianObserver.from_bl(Event(1, 0.9, 10, charge=0.4), "static")
+ray, g = trace(camera, camera.pointing(outward=True), chart="kerr-schild")
+```
+
 ## Reference solver
 
 `reference` computes sky directions with mpmath at 40 decimal digits, independently of the renderer. For charged holes pass a decimal string such as `charge="0.4"` to `sky_pinhole`.
