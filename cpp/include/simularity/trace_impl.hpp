@@ -8,6 +8,8 @@
 #include <cmath>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace simularity {
@@ -198,6 +200,56 @@ inline void merge_diagnostics(CartesianDiagnostics& into, const CartesianDiagnos
     into.r_min = std::min(into.r_min, extra.r_min);
 }
 
+template <class Observer>
+inline constexpr bool observer_is_null_v =
+    std::is_same_v<std::remove_cvref_t<Observer>, NullObserver>;
+
+struct ObserverCallback {
+    bool dense = false;
+    double t = 0.0;
+    double h = 0.0;
+    int n = 0;
+    std::vector<double> y;
+};
+
+// Records one capture attempt so discarded retries never reach the user hook.
+struct BufferingObserver {
+    bool dense = false;
+    std::vector<ObserverCallback> callbacks;
+
+    explicit BufferingObserver(bool record_dense) : dense(record_dense) {}
+
+    void accepted_step(double t, const double* y, int n, double h) {
+        ObserverCallback callback;
+        callback.dense = false;
+        callback.t = t;
+        callback.h = h;
+        callback.n = n;
+        callback.y.assign(y, y + n);
+        callbacks.push_back(std::move(callback));
+    }
+    bool record_dense() const { return dense; }
+    void dense_sample(double t, const double* y, int n) {
+        ObserverCallback callback;
+        callback.dense = true;
+        callback.t = t;
+        callback.n = n;
+        callback.y.assign(y, y + n);
+        callbacks.push_back(std::move(callback));
+    }
+};
+
+template <class Observer>
+inline void replay_observer_callbacks(Observer& observer, const std::vector<ObserverCallback>& callbacks) {
+    for (const ObserverCallback& callback : callbacks) {
+        if (callback.dense) {
+            observer.dense_sample(callback.t, callback.y.data(), callback.n);
+        } else {
+            observer.accepted_step(callback.t, callback.y.data(), callback.n, callback.h);
+        }
+    }
+}
+
 }  // namespace trace_detail
 
 inline double default_handoff(double r_o) { return std::max(4.0 * r_o, 200.0); }
@@ -262,12 +314,23 @@ CartesianTraceResult trace_launch(
             std::numeric_limits<double>::infinity(), 0.01, 0.002, 0.001
         };
         std::optional<IntegrationResult> integrated;
+        std::vector<ObserverCallback> retained_callbacks;
         for (double max_step : max_steps) {
             iopt.max_step = max_step;
-            IntegrationResult candidate =
-                integrate_hamiltonian(geometry, state0, iopt, {event}, step_observer);
+            IntegrationResult candidate;
+            std::vector<ObserverCallback> attempt_callbacks;
+            if constexpr (observer_is_null_v<Observer>) {
+                candidate = integrate_hamiltonian(geometry, state0, iopt, {event}, step_observer);
+            } else {
+                BufferingObserver buffer(step_observer.record_dense());
+                candidate = integrate_hamiltonian(geometry, state0, iopt, {event}, buffer);
+                attempt_callbacks = std::move(buffer.callbacks);
+            }
             if (!integrated.has_value() || candidate.success || !integrated->success) {
                 integrated = candidate;
+                if constexpr (!observer_is_null_v<Observer>) {
+                    retained_callbacks = std::move(attempt_callbacks);
+                }
             }
             if (candidate.failure.has_value() && *candidate.failure == kBudgetExhausted) {
                 break;
@@ -276,6 +339,9 @@ CartesianTraceResult trace_launch(
                 integrated = candidate;
                 break;
             }
+        }
+        if constexpr (!observer_is_null_v<Observer>) {
+            replay_observer_callbacks(step_observer, retained_callbacks);
         }
         result.diagnostics = integrated->diagnostics;
         result.r_min = integrated->diagnostics.r_min;

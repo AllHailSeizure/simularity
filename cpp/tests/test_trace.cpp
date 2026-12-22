@@ -261,6 +261,86 @@ int main() {
         check_near(last_r, 40.0, 1e-8, "turning-point final observer radius matches handoff_r");
     }
 
+    {
+        const CartesianObserver capture_camera = CartesianObserver::from_bl(1.0, 0.9, 10.0);
+        TraceOptions capture_opt;
+        capture_opt.sample_captured = true;
+        RecordingObserver capture_recorder;
+        const CartesianTraceResult sampled_obs = trace_observer(
+            capture_camera, capture_camera.pointing(false), capture_opt, capture_recorder
+        );
+        check(sampled_obs.ray_class == "captured", "sampled capture ray stays captured");
+        check(sampled_obs.sample_r.has_value(), "sampled capture ray reports a sample radius");
+        check(sampled_obs.sample_state.has_value(), "sampled capture ray reports a sample state");
+        check(sampled_obs.diagnostics.has_value(), "sampled capture ray reports diagnostics");
+        check(!capture_recorder.times.empty(), "capture observer recorded the retained trajectory");
+        check(capture_recorder.times.front() == 0.0, "capture observer starts at affine time zero");
+        check(
+            capture_recorder.accepted == sampled_obs.diagnostics->n_steps + 1,
+            "capture observer records only the retained attempt's accepted steps"
+        );
+        for (size_t i = 1; i < capture_recorder.times.size(); ++i) {
+            check(
+                capture_recorder.times[i] > capture_recorder.times[i - 1],
+                "capture observer timestamps stay strictly monotonic"
+            );
+        }
+        for (size_t i = 1; i < capture_recorder.dense_times.size(); ++i) {
+            check(
+                capture_recorder.dense_times[i] > capture_recorder.dense_times[i - 1],
+                "capture dense timestamps stay strictly monotonic"
+            );
+        }
+        if (sampled_obs.sample_state.has_value() && !capture_recorder.states.empty()) {
+            const auto expected = sampled_obs.sample_state->as_array();
+            const auto& last = capture_recorder.states.back();
+            for (int i = 0; i < 8; ++i) {
+                check_near(
+                    last[static_cast<size_t>(i)],
+                    expected[static_cast<size_t>(i)],
+                    1e-12,
+                    "final capture observer state matches the retained sample"
+                );
+            }
+        }
+
+        // Same camera and inward pointing, with looser step control so the
+        // conservation retry path is exercised even when default tolerances
+        // retain the first attempt.
+        TraceOptions retry_opt;
+        retry_opt.rtol = 1e-10;
+        retry_opt.atol = 1e-12;
+        retry_opt.sample_captured = true;
+        RecordingObserver retry_recorder;
+        const CartesianTraceResult retried = trace_observer(
+            capture_camera, capture_camera.pointing(false), retry_opt, retry_recorder
+        );
+        check(retried.ray_class == "captured", "retried capture ray stays captured");
+        check(retried.diagnostics.has_value(), "retried capture ray reports diagnostics");
+        check(!retry_recorder.times.empty(), "retried capture observer recorded the retained trajectory");
+        check(retry_recorder.times.front() == 0.0, "retried capture observer starts at affine time zero");
+        check(
+            retry_recorder.accepted == retried.diagnostics->n_steps + 1,
+            "retried capture observer records only the retained attempt's accepted steps"
+        );
+        for (size_t i = 1; i < retry_recorder.times.size(); ++i) {
+            check(
+                retry_recorder.times[i] > retry_recorder.times[i - 1],
+                "retried capture observer timestamps stay strictly monotonic"
+            );
+        }
+        for (size_t i = 1; i < retry_recorder.dense_times.size(); ++i) {
+            check(
+                retry_recorder.dense_times[i] > retry_recorder.dense_times[i - 1],
+                "retried capture dense timestamps stay strictly monotonic"
+            );
+        }
+        check(
+            retried.diagnostics->n_steps > sampled_obs.diagnostics->n_steps,
+            "looser capture tolerances take the conservation retry path"
+        );
+    }
+
     TraceOptions bad = topt;
     Vec4 nan_p = outward.p_cov;
     nan_p[1] = std::numeric_limits<double>::quiet_NaN();
