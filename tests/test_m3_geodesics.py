@@ -343,6 +343,23 @@ def test_captured_ray_is_classified_without_crossing_horizon():
     assert sampled.diagnostics is not None and sampled.diagnostics.n_eval > 0
 
 
+def test_captured_sample_honors_caller_nfev_max():
+    event = Event(1.0, 0.9, 10.0, pi / 2, 0.0)
+    camera = CartesianObserver.from_bl(event, "static")
+    sampled = trace_launch(
+        camera,
+        camera.launch(camera.pointing(outward=False)).p_cov,
+        sample_captured=True,
+        rtol=RTOL,
+        atol=ATOL,
+        nfev_max=1,
+    )
+    assert sampled.ray_class == "unresolved"
+    assert sampled.failure == "field-evaluation budget exhausted"
+    assert sampled.diagnostics is not None
+    assert sampled.diagnostics.n_eval <= 2
+
+
 def test_nonpositive_energy_is_captured():
     camera = CartesianObserver.from_bl(Event(1.0, 0.9, 1.8, pi / 2, 0.0), "zamo")
     launch = camera.launch([0.0, 0.0, 1.0])

@@ -60,6 +60,7 @@ def trace(
     chart: str = CHART_KERR_SCHILD,
     handoff_r: float | None = None,
     sample_captured: bool = False,
+    nfev_max: int = 250_000,
 ):
     """Trace one camera ray. Returns ``(result, g)`` with ``g`` masked unless escaped."""
     if chart not in CHARTS:
@@ -73,6 +74,7 @@ def trace(
             atol=atol,
             handoff_r=handoff_r,
             sample_captured=sample_captured,
+            nfev_max=nfev_max,
         )
     except (ArithmeticError, RuntimeError, ValueError, np.linalg.LinAlgError) as err:
         result = CartesianTraceResult("unresolved", failure=str(err), chart=chart)

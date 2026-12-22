@@ -25,7 +25,7 @@ import numpy as np
 
 from m1.camera import carter_from_state
 from m1.potentials import RayClass, classify_radial
-from m1.settings import VALIDATION_ATOL, VALIDATION_RTOL
+from m1.settings import H_TOL, K_ABS_TOL, K_REL_TOL, K_SWITCH, VALIDATION_ATOL, VALIDATION_RTOL
 from m1.tail import extend_to_infinity
 from m1.trace import default_handoff
 from m2.observer import Observer
@@ -197,6 +197,32 @@ def capture_stop_radius(geometry: Geometry, r_o: float) -> float:
     return r_plus + min(0.2, 0.5 * (r_o - r_plus))
 
 
+# Backward Kerr–Schild captured rays approach the past-horizon singularity.
+# Default DOP853 steps can then leave |g p p|/E² above the advertised limit.
+_CAPTURED_MAX_STEPS = (np.inf, 0.01, 0.002, 0.001)
+_CAPTURED_CONSERVED_ABS = 1e-10
+_BUDGET_EXHAUSTED = "field-evaluation budget exhausted"
+
+
+def _captured_conservation_ok(geometry: Geometry, constants, diagnostics: CartesianDiagnostics | None) -> bool:
+    """True when a captured constraint sample meets the M3 conservation limits."""
+    if diagnostics is None or diagnostics.n_eval <= 0 or diagnostics.n_steps <= 0:
+        return False
+    energy = constants.E if constants.E else 1.0
+    if diagnostics.null_max / (energy * energy) > H_TOL:
+        return False
+    if max(diagnostics.e_max_abs, diagnostics.l_max_abs) > _CAPTURED_CONSERVED_ABS * max(
+        1.0, abs(constants.E), abs(constants.L)
+    ):
+        return False
+    scale = max(geometry.M, 1.0) ** 2 * (constants.E or 1.0) ** 2
+    kappa = abs(constants.K) / max(scale, 1e-30)
+    q_abs = diagnostics.q_max_abs / max(scale, 1e-30)
+    q_rel = diagnostics.q_max_abs / max(abs(constants.Q), 1e-30)
+    small = kappa < K_SWITCH or abs(constants.Q) / max(scale, 1e-30) < K_SWITCH
+    return q_abs <= K_ABS_TOL if small else q_rel <= K_REL_TOL
+
+
 def _axis_preserving(state: np.ndarray) -> bool:
     """True when the ray stays on the spin axis as ``r → ∞``.
 
@@ -324,6 +350,14 @@ def _sky_from_handoff(
         }
     if constants.phi is None or constants.theta <= 0.0 or constants.theta >= math.pi:
         raise ValueError("angular tail handoff requires a ray that has left the spin axis")
+    # Cartesian integration can leave |p_θ| a few 10⁻¹⁴ off an equatorial
+    # launch. The M1 tail freezes only at 10⁻¹⁴, so snap a roundoff-level
+    # equatorial handoff before the tail divides L by sin²θ.
+    theta = constants.theta
+    p_theta = constants.p_theta
+    if abs(theta - 0.5 * math.pi) <= 1e-12 and abs(p_theta) <= 1e-12:
+        theta = 0.5 * math.pi
+        p_theta = 0.0
     # The tail divides L by sin²θ. Launch invariants stay exact; a drifted
     # Cartesian L of 10⁻¹⁴ becomes an O(1) azimuth error near a pole.
     if invariants is None:
@@ -343,9 +377,9 @@ def _sky_from_handoff(
         carter_q,
         carter_k,
         constants.r,
-        constants.theta,
+        theta,
         constants.phi,
-        constants.p_theta,
+        p_theta,
         rtol,
         atol,
         geometry.charge,
@@ -409,17 +443,28 @@ def trace_launch(
     if kind is RayClass.CAPTURED:
         stop_r = capture_stop_radius(geometry, constants.r)
         event = radius_event(geometry, stop_r, direction=-1.0, name="capture_sample")
-        integrated = integrate_hamiltonian(
-            geometry,
-            state0,
-            orientation="backward",
-            rtol=rtol,
-            atol=atol,
-            lam_max=lam_max,
-            nfev_max=nfev_max,
-            events=[event],
-            q_of_state=q_of_state,
-        )
+        integrated = None
+        for max_step in _CAPTURED_MAX_STEPS:
+            candidate = integrate_hamiltonian(
+                geometry,
+                state0,
+                orientation="backward",
+                rtol=rtol,
+                atol=atol,
+                lam_max=lam_max,
+                nfev_max=nfev_max,
+                events=[event],
+                q_of_state=q_of_state,
+                max_step=max_step,
+            )
+            if integrated is None or candidate.success or not integrated.success:
+                integrated = candidate
+            if candidate.failure == _BUDGET_EXHAUSTED:
+                # The caller set this cap. Do not start another integration.
+                break
+            if candidate.success and _captured_conservation_ok(geometry, constants, candidate.diagnostics):
+                integrated = candidate
+                break
         result.diagnostics = integrated.diagnostics
         if not integrated.success:
             result.ray_class = "unresolved"

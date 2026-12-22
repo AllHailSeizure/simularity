@@ -32,7 +32,8 @@ Error controls
 --------------
 DOP853 with requested ``rtol`` / ``atol``. SciPy clamps ``rtol`` below
 ``100 ε``; both values are recorded. ``lam_max`` and ``nfev_max`` bound
-the affine interval and the right-hand-side budget.
+the affine interval and the right-hand-side budget. ``max_step`` caps
+the DOP853 step; the default leaves the step unrestricted.
 
 Stop conditions
 ---------------
@@ -239,6 +240,7 @@ def integrate_hamiltonian(
     events: list | None = None,
     q_of_state=None,
     stop_on_ring: bool = True,
+    max_step: float = np.inf,
 ) -> IntegrationResult:
     """Integrate the Cartesian Hamiltonian from ``state0``.
 
@@ -310,6 +312,7 @@ def integrate_hamiltonian(
             atol=atol_vector,
             events=user_events or None,
             dense_output=False,
+            max_step=float(max_step),
         )
     except (RuntimeError, ValueError) as err:
         diag.n_eval = nfev_box[0]
