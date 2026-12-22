@@ -15,9 +15,12 @@ from m3.charts import (
     bl_to_ks,
     chart_is_ill_conditioned,
     jacobian_bl_to_ks,
+    jacobian_ks_to_bl,
     ks_to_bl,
     transform_covector_bl_to_ks,
+    transform_covector_ks_to_bl,
     transform_vector_bl_to_ks,
+    transform_vector_ks_to_bl,
 )
 from m3.geometry import (
     Geometry,
@@ -317,6 +320,29 @@ def test_boyer_lindquist_transform_ill_conditioning():
         local = metric(geometry, event.x, event.y, event.z)
         local_inv = inverse_metric(geometry, event.x, event.y, event.z)
         assert np.max(np.abs(local @ local_inv - np.eye(4))) < 1e-10
+
+
+@pytest.mark.parametrize("theta", [0.0, pi])
+def test_exact_poles_reject_boyer_lindquist_jacobian(theta):
+    geometry = Geometry(0.0)
+    with pytest.raises(ValueError, match="spin axis"):
+        jacobian_bl_to_ks(geometry, 10.0, theta, 0.0)
+    ks = bl_to_ks(geometry, BLEvent(0.0, 10.0, theta, 0.0))
+    assert ks.x == 0.0 and ks.y == 0.0
+    assert ks.z == (10.0 if theta == 0.0 else -10.0)
+    with pytest.raises(ValueError, match="spin axis"):
+        ks_to_bl(geometry, ks)
+    with pytest.raises(ValueError, match="spin axis"):
+        jacobian_ks_to_bl(geometry, ks)
+    # The inverse and covector maps need a regular Jacobian; the pole never
+    # produces one, so they cannot amplify a Cartesian component by ~1e15.
+    with pytest.raises(ValueError, match="spin axis"):
+        jac = jacobian_bl_to_ks(geometry, 10.0, theta, 0.0)
+        transform_vector_ks_to_bl(jac, [1.0, 0.0, 0.0, 0.0])
+        transform_covector_bl_to_ks(jac, [-1.0, 0.0, 0.0, 0.0])
+        transform_vector_bl_to_ks(jac, [1.0, 0.0, 0.0, 0.0])
+        transform_covector_ks_to_bl(jac, [-1.0, 0.0, 0.0, 0.0])
+    assert chart_is_ill_conditioned(geometry, 10.0, theta)
 
 
 def test_charge_sign_does_not_change_the_metric():

@@ -71,9 +71,19 @@ def _as_geometry(geometry: Geometry | tuple[float, float, float]) -> Geometry:
     return Geometry(M, a, charge)
 
 
+def _exact_pole(theta: float) -> bool:
+    """True at the exact north or south pole.
+
+    ``sin(π)`` is about ``1.22e-16``, so a sine test alone misses the south pole.
+    """
+    return theta <= 0.0 or theta >= math.pi
+
+
 def bl_embedding(geometry: Geometry, r: float, theta: float, phi: float) -> tuple[float, float, float, float]:
     """Return ``(x, y, z, ψ)`` for a Boyer–Lindquist spatial event."""
     psi = phi if geometry.flat else phi - delta_phi(geometry, r)
+    if _exact_pole(theta):
+        return 0.0, 0.0, r if theta <= 0.0 else -r, psi
     sin_th = math.sin(theta)
     cos_th = math.cos(theta)
     cos_psi = math.cos(psi)
@@ -134,10 +144,10 @@ def jacobian_bl_to_ks(geometry: Geometry, r: float, theta: float, phi: float) ->
         psi = phi - delta_phi(geometry, r)
         dpsi_dr = geometry.a / geometry.delta(r)
         dT_dr = time_shift_derivative(geometry, r)
+    if _exact_pole(theta):
+        raise ValueError("Boyer-Lindquist Jacobian is singular on the spin axis")
     sin_th = math.sin(theta)
     cos_th = math.cos(theta)
-    if sin_th == 0.0:
-        raise ValueError("Boyer-Lindquist Jacobian is singular on the spin axis")
     cos_psi = math.cos(psi)
     sin_psi = math.sin(psi)
     x = (r * cos_psi - geometry.a * sin_psi) * sin_th
@@ -189,7 +199,7 @@ def bl_jacobian_condition(geometry: Geometry, r: float, theta: float, phi: float
 
 def chart_is_ill_conditioned(geometry: Geometry, r: float, theta: float) -> bool:
     """True near a pole or the outer horizon, where the BL Jacobian is stiff."""
-    if abs(math.sin(theta)) < POLE_SIN_LIMIT:
+    if _exact_pole(theta) or abs(math.sin(theta)) < POLE_SIN_LIMIT:
         return True
     if geometry.flat:
         return False
