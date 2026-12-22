@@ -201,7 +201,7 @@ def capture_stop_radius(geometry: Geometry, r_o: float) -> float:
 # Default DOP853 steps can then leave |g p p|/E² above the advertised limit.
 _CAPTURED_MAX_STEPS = (np.inf, 0.01, 0.002, 0.001)
 _CAPTURED_CONSERVED_ABS = 1e-10
-_CAPTURED_RETRY_NFEV = 1_000_000
+_BUDGET_EXHAUSTED = "field-evaluation budget exhausted"
 
 
 def _captured_conservation_ok(geometry: Geometry, constants, diagnostics: CartesianDiagnostics | None) -> bool:
@@ -445,7 +445,6 @@ def trace_launch(
         event = radius_event(geometry, stop_r, direction=-1.0, name="capture_sample")
         integrated = None
         for max_step in _CAPTURED_MAX_STEPS:
-            budget = nfev_max if max_step == np.inf else max(nfev_max, _CAPTURED_RETRY_NFEV)
             candidate = integrate_hamiltonian(
                 geometry,
                 state0,
@@ -453,13 +452,16 @@ def trace_launch(
                 rtol=rtol,
                 atol=atol,
                 lam_max=lam_max,
-                nfev_max=budget,
+                nfev_max=nfev_max,
                 events=[event],
                 q_of_state=q_of_state,
                 max_step=max_step,
             )
             if integrated is None or candidate.success or not integrated.success:
                 integrated = candidate
+            if candidate.failure == _BUDGET_EXHAUSTED:
+                # The caller set this cap. Do not start another integration.
+                break
             if candidate.success and _captured_conservation_ok(geometry, constants, candidate.diagnostics):
                 integrated = candidate
                 break

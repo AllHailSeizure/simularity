@@ -202,7 +202,13 @@ def _unresolved_allowed(camera: CameraSpec, ks_ray, bl_ray) -> bool:
     return _conditioning_limited(camera, turn)
 
 
-def _trace_pair(ks_observer, direction, *, rtol, atol, handoff_r, sample_captured=False):
+# Captured Kerr–Schild samples may need a smaller DOP853 step near the
+# past-horizon singularity. Validation opts into this larger budget;
+# ordinary tracing keeps the caller-facing default of 250_000.
+CAPTURED_SAMPLE_NFEV = 1_000_000
+
+
+def _trace_pair(ks_observer, direction, *, rtol, atol, handoff_r, sample_captured=False, nfev_max=250_000):
     ks_ray, ks_g = trace(
         ks_observer,
         direction,
@@ -211,6 +217,7 @@ def _trace_pair(ks_observer, direction, *, rtol, atol, handoff_r, sample_capture
         chart=CHART_KERR_SCHILD,
         handoff_r=handoff_r,
         sample_captured=sample_captured,
+        nfev_max=nfev_max,
     )
     if ks_observer.on_axis:
         return ks_ray, ks_g, None, None
@@ -571,6 +578,7 @@ def _compare_camera(
                     atol=atol,
                     handoff_r=handoffs[0],
                     sample_captured=True,
+                    nfev_max=CAPTURED_SAMPLE_NFEV,
                 )
                 stop = capture_stop_radius(ks.geometry, camera.r)
                 if sampled.sample_r is None or sampled.sample_r <= ks.geometry.outer_horizon():
