@@ -12,7 +12,8 @@ default north-pole basis is the ``θ_o → 0⁺`` limit of the ``φ_o = 0``
 Boyer–Lindquist tetrad. At infinity, and for zero spin, that limit puts
 image ``+x`` along ``+ŷ`` and image ``+y`` along ``-x̂``. Circular
 prograde and retrograde orbits do not exist on the axis. Static and ZAMO
-observers coincide there because ``ω = 0``.
+observers coincide there because ``ω = 0``. An optional camera roll rotates
+the spatial triad around the optical axis.
 """
 
 from __future__ import annotations
@@ -60,6 +61,22 @@ class LocalLaunch:
 
 def _on_axis(x: float, y: float) -> bool:
     return x == 0.0 and y == 0.0
+
+
+def _roll_frame(frame: np.ndarray, roll: float) -> np.ndarray:
+    """Rotate ``e_θ`` and ``e_φ`` around the optical axis ``e_r``.
+
+    Positive roll turns image ``+x`` toward image ``+y``. The optical axis
+    itself is unchanged, so a circular shadow stays circular.
+    """
+    cosine = math.cos(roll)
+    sine = math.sin(roll)
+    rolled = np.array(frame, dtype=float, copy=True)
+    e_theta = rolled[2].copy()
+    e_phi = rolled[3].copy()
+    rolled[2] = cosine * e_theta + sine * e_phi
+    rolled[3] = -sine * e_theta + cosine * e_phi
+    return rolled
 
 
 def _project_orthogonal(metric_cov: np.ndarray, vector: np.ndarray, axis: np.ndarray) -> np.ndarray:
@@ -145,9 +162,13 @@ class CartesianObserver:
         beta=None,
         T: float = 0.0,
         bl_event: Event | None = None,
+        roll: float = 0.0,
     ):
         self.geometry = geometry
         self.model = model
+        self.roll = float(roll)
+        if not math.isfinite(self.roll):
+            raise ValueError("camera roll must be finite")
         self.event = KSEvent(T, float(x), float(y), float(z))
         r = kerr_radius(x, y, z, geometry.a)
         if geometry.flat:
@@ -166,6 +187,8 @@ class CartesianObserver:
             self._init_axis(model, beta)
         else:
             self._init_from_bl(model, beta, bl_event)
+        if self.roll != 0.0:
+            self.frame = _roll_frame(self.frame, self.roll)
         gram = self.frame @ self.metric @ self.frame.T
         if np.max(np.abs(gram - np.diag([-1.0, 1.0, 1.0, 1.0]))) > 1e-10:
             raise RuntimeError("Cartesian camera frame is not orthonormal")
@@ -178,6 +201,7 @@ class CartesianObserver:
         model: str = "zamo",
         beta=None,
         t: float = 0.0,
+        roll: float = 0.0,
     ) -> CartesianObserver:
         """Build the Cartesian camera that matches an ``m2`` Boyer–Lindquist event."""
         geometry = Geometry(event.M, event.a, event.charge)
@@ -185,11 +209,11 @@ class CartesianObserver:
             # sin(π) is not exactly zero, so pin the axis before the embedding.
             z = event.r if event.theta == 0.0 else -event.r
             T = t + time_shift(geometry, event.r)
-            observer = cls(geometry, 0.0, 0.0, z, model, beta, T=T)
+            observer = cls(geometry, 0.0, 0.0, z, model, beta, T=T, roll=roll)
             observer.bl_event = event
             return observer
         ks = bl_to_ks(geometry, BLEvent(t, event.r, event.theta, event.phi))
-        observer = cls(geometry, ks.x, ks.y, ks.z, model, beta, T=ks.T, bl_event=event)
+        observer = cls(geometry, ks.x, ks.y, ks.z, model, beta, T=ks.T, bl_event=event, roll=roll)
         observer.bl_event = event
         return observer
 
@@ -214,7 +238,9 @@ class CartesianObserver:
 
     def _init_axis(self, model: str, beta) -> None:
         if model in ("prograde", "retrograde"):
-            raise ValueError("circular orbit requires equatorial black hole event")
+            raise ValueError(
+                "prograde and retrograde circular orbits do not exist on the spin axis"
+            )
         theta = 0.0 if self.event.z >= 0.0 else math.pi
         zamo_bl, lapse, omega = _static_zamo_velocity(self.geometry, self.r, theta)
         if omega != 0.0:

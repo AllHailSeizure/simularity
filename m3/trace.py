@@ -51,6 +51,7 @@ CHART_BOYER_LINDQUIST = "boyer-lindquist"
 CHARTS = (CHART_KERR_SCHILD, CHART_BOYER_LINDQUIST)
 POLE_SIN_HANDOFF = 1e-4
 AXIS_LEAVE = 1e-8
+HANDOFF_RADIUS_ATOL = 1e-9
 
 
 @dataclass
@@ -211,16 +212,21 @@ def _axis_preserving(state: np.ndarray) -> bool:
     )
 
 
+def _radius_reached(r: float, target: float) -> bool:
+    """True when a radius event has arrived, including a roundoff undershoot."""
+    return r >= target or math.isclose(r, target, rel_tol=1e-12, abs_tol=HANDOFF_RADIUS_ATOL)
+
+
 def _handoff_ready(geometry: Geometry, state: np.ndarray, handoff_r: float) -> bool:
     r, _theta, sin_th = bl_colatitude(
         geometry, float(state[1]), float(state[2]), float(state[3])
     )
-    if r < handoff_r:
+    if not _radius_reached(r, handoff_r):
         return False
     if _exact_axis(float(state[1]), float(state[2])) and not _axis_preserving(state):
         # On-axis position is not enough: transverse momentum leaves the axis.
         return False
-    if sin_th < POLE_SIN_HANDOFF and r < 2.0 * handoff_r:
+    if sin_th < POLE_SIN_HANDOFF and not _radius_reached(r, 2.0 * handoff_r):
         return False
     return True
 
@@ -235,7 +241,9 @@ def _next_handoff_radius(geometry: Geometry, state: np.ndarray, handoff_r: float
     r, _theta, sin_th = bl_colatitude(
         geometry, float(state[1]), float(state[2]), float(state[3])
     )
-    if sin_th < POLE_SIN_HANDOFF and handoff_r <= r < 2.0 * handoff_r:
+    if sin_th < POLE_SIN_HANDOFF and _radius_reached(r, handoff_r) and not _radius_reached(
+        r, 2.0 * handoff_r
+    ):
         return 2.0 * float(handoff_r)
     return float(handoff_r)
 
@@ -300,27 +308,40 @@ def _sky_from_handoff(
     constants: CartesianConstants,
     rtol: float,
     atol: float,
+    invariants: tuple[float, float, float, float] | None = None,
 ) -> dict:
     if _axis_preserving(state):
+        energy = constants.E if invariants is None else invariants[0]
         theta = 0.0 if constants.theta <= math.pi / 2.0 else math.pi
         return {
             "theta": theta,
             "phi": 0.0,
-            "w": -constants.E,
-            "w_target": -constants.E,
+            "w": -energy,
+            "w_target": -energy,
             "n_steps": 0,
             "n_eval": 0,
             "pole_crossings": 0,
         }
     if constants.phi is None or constants.theta <= 0.0 or constants.theta >= math.pi:
         raise ValueError("angular tail handoff requires a ray that has left the spin axis")
+    # The tail divides L by sin²θ. Launch invariants stay exact; a drifted
+    # Cartesian L of 10⁻¹⁴ becomes an O(1) azimuth error near a pole.
+    if invariants is None:
+        energy, angular, carter_q, carter_k = (
+            constants.E,
+            constants.L,
+            constants.Q,
+            constants.K,
+        )
+    else:
+        energy, angular, carter_q, carter_k = invariants
     return extend_to_infinity(
         geometry.M,
         geometry.a,
-        constants.E,
-        constants.L,
-        constants.Q,
-        constants.K,
+        energy,
+        angular,
+        carter_q,
+        carter_k,
         constants.r,
         constants.theta,
         constants.phi,
@@ -419,7 +440,14 @@ def trace_launch(
         result.handoff_phi = 0.0 if constants.phi is None else constants.phi
         result.handoff_p_theta = constants.p_theta
         try:
-            tail = _sky_from_handoff(geometry, state0, constants, rtol, atol)
+            tail = _sky_from_handoff(
+                geometry,
+                state0,
+                constants,
+                rtol,
+                atol,
+                (result.E, result.L, result.Q, result.K),
+            )
         except (RuntimeError, ValueError) as err:
             result.ray_class = "unresolved"
             result.failure = str(err)
@@ -462,7 +490,11 @@ def trace_launch(
     if not integrated.success or integrated.event != "handoff":
         # The handoff event can miss if the ray is still inside the polar cap
         # at handoff_r. Continue until an angular handoff is valid.
-        if integrated.success and integrated.r is not None and integrated.r >= handoff_r:
+        if (
+            integrated.success
+            and integrated.r is not None
+            and _radius_reached(integrated.r, handoff_r)
+        ):
             pass
         else:
             result.ray_class = "unresolved"
@@ -512,7 +544,14 @@ def trace_launch(
         handoff = constants_from_ks(
             geometry, float(state[1]), float(state[2]), float(state[3]), state[4:]
         )
-        tail = _sky_from_handoff(geometry, state, handoff, rtol, atol)
+        tail = _sky_from_handoff(
+            geometry,
+            state,
+            handoff,
+            rtol,
+            atol,
+            (result.E, result.L, result.Q, result.K),
+        )
     except (RuntimeError, ValueError) as err:
         result.ray_class = "unresolved"
         result.failure = str(err)

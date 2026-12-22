@@ -109,6 +109,7 @@ def _camera_identity(observer) -> dict:
             "event": event,
             "model": observer.model,
             "beta": np.asarray(observer.beta, dtype=float).tolist(),
+            "roll": float(getattr(observer, "roll", 0.0)),
         }
     if isinstance(observer, Observer):
         return {
