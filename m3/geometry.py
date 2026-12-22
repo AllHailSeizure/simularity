@@ -165,7 +165,12 @@ def _ks_scalar_fields(
     r = kerr_radius(x, y, z, geometry.a)
     _require_radius(r, geometry)
     if geometry.flat:
-        ell_cov = np.array([1.0, 0.0, 0.0, 0.0])
+        # Minkowski space still has a radial principal congruence away from
+        # the origin. At r = 0 the metric is regular, but the direction is not.
+        if r == 0.0:
+            ell_cov = np.array([1.0, 0.0, 0.0, 0.0])
+        else:
+            ell_cov = np.array([1.0, x / r, y / r, z / r])
         return r, 0.0, ell_cov, ETA @ ell_cov
     a = geometry.a
     denom = r * r + a * a
@@ -190,13 +195,24 @@ def inverse_metric(geometry: Geometry, x: float, y: float, z: float) -> np.ndarr
     return ETA - (2.0 * H) * np.outer(ell_up, ell_up)
 
 
+def _require_null_direction(geometry: Geometry, x: float, y: float, z: float) -> None:
+    if geometry.flat and kerr_radius(x, y, z, geometry.a) == 0.0:
+        raise ValueError("principal null direction is undefined at the origin")
+
+
 def principal_null_covector(geometry: Geometry, x: float, y: float, z: float) -> np.ndarray:
-    """Ingoing principal null covector ``ℓ_μ`` with ``ℓ_T = +1``."""
+    """Ingoing principal null covector ``ℓ_μ`` with ``ℓ_T = +1``.
+
+    In flat space this is ``(1, x/r, y/r, z/r)`` at nonzero radius, so the
+    field stays null. The radial direction is undefined at the origin.
+    """
+    _require_null_direction(geometry, x, y, z)
     return _ks_scalar_fields(geometry, x, y, z)[2]
 
 
 def principal_null_vector(geometry: Geometry, x: float, y: float, z: float) -> np.ndarray:
-    """``ℓ^μ = η^μν ℓ_ν``."""
+    """``ℓ^μ = η^μν ℓ_ν``. Raises at the origin, where the direction is undefined."""
+    _require_null_direction(geometry, x, y, z)
     return _ks_scalar_fields(geometry, x, y, z)[3]
 
 
@@ -294,11 +310,13 @@ def _spatial_derivatives(
     geometry: Geometry, x: float, y: float, z: float
 ) -> tuple[float, float, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """``r``, ``H``, ``ℓ_μ``, ``ℓ^μ``, ``∂_i H``, ``∂_i ℓ_μ`` (i = x, y, z)."""
+    if geometry.flat:
+        # The Minkowski metric is constant, including at the origin. Skip the
+        # radial gradient, which is undefined there.
+        r, H, ell, ell_up = _ks_scalar_fields(geometry, x, y, z)
+        return r, H, ell, ell_up, np.zeros(3), np.zeros((3, 4))
     r, dr = _radius_and_gradient(x, y, z, geometry.a)
     _require_radius(r, geometry)
-    if geometry.flat:
-        ell = np.array([1.0, 0.0, 0.0, 0.0])
-        return r, 0.0, ell, ETA @ ell, np.zeros(3), np.zeros((3, 4))
     a = geometry.a
     q2 = geometry.charge * geometry.charge
     polar = r ** 4 + a * a * z * z

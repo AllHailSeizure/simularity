@@ -27,9 +27,12 @@ from m3.geometry import (
     inverse_metric,
     inverse_metric_and_derivatives,
     kerr_radius,
+    kerr_schild_h,
     killing_energy,
     metric,
     metric_and_derivatives,
+    principal_null_covector,
+    principal_null_vector,
     time_shift,
     time_shift_derivative,
 )
@@ -321,3 +324,47 @@ def test_charge_sign_does_not_change_the_metric():
     minus = Geometry(1.0, 0.5, -0.4)
     np.testing.assert_allclose(metric(plus, 2.0, 3.0, 4.0), metric(minus, 2.0, 3.0, 4.0))
     assert plus.charge == -minus.charge
+
+
+@pytest.mark.parametrize("point", [(3.0, 0.0, 0.0), (1.0, -2.0, 2.0), (0.0, 0.0, -5.0)])
+def test_flat_principal_null_field_is_null(point):
+    geometry = Geometry(0.0)
+    x, y, z = point
+    r = cartesian_distance(x, y, z)
+    ell = principal_null_covector(geometry, x, y, z)
+    ell_up = principal_null_vector(geometry, x, y, z)
+    np.testing.assert_allclose(ell, [1.0, x / r, y / r, z / r])
+    np.testing.assert_allclose(ell_up, [-1.0, x / r, y / r, z / r])
+    eta = np.diag([-1.0, 1.0, 1.0, 1.0])
+    assert ell @ eta @ ell == pytest.approx(0.0, abs=1e-15)
+    assert ell_up @ eta @ ell_up == pytest.approx(0.0, abs=1e-15)
+    assert kerr_schild_h(geometry, x, y, z) == 0.0
+
+
+def test_flat_principal_null_undefined_at_origin():
+    geometry = Geometry(0.0)
+    with pytest.raises(ValueError, match="origin"):
+        principal_null_covector(geometry, 0.0, 0.0, 0.0)
+    with pytest.raises(ValueError, match="origin"):
+        principal_null_vector(geometry, 0.0, 0.0, 0.0)
+    # The Minkowski metric itself remains defined at the origin.
+    np.testing.assert_array_equal(metric(geometry, 0.0, 0.0, 0.0), np.diag([-1.0, 1.0, 1.0, 1.0]))
+    np.testing.assert_array_equal(
+        inverse_metric(geometry, 0.0, 0.0, 0.0), np.diag([-1.0, 1.0, 1.0, 1.0])
+    )
+
+
+def test_flat_metric_derivatives_at_origin():
+    geometry = Geometry(0.0)
+    g, dg = metric_and_derivatives(geometry, 0.0, 0.0, 0.0)
+    ginv, dginv = inverse_metric_and_derivatives(geometry, 0.0, 0.0, 0.0)
+    minkowski = np.diag([-1.0, 1.0, 1.0, 1.0])
+    np.testing.assert_array_equal(g, minkowski)
+    np.testing.assert_array_equal(ginv, minkowski)
+    np.testing.assert_array_equal(dg, 0.0)
+    np.testing.assert_array_equal(dginv, 0.0)
+    # Away from the origin the same flat derivatives stay identically zero.
+    _, dg_off = metric_and_derivatives(geometry, 1.5, -0.5, 2.0)
+    _, dginv_off = inverse_metric_and_derivatives(geometry, 1.5, -0.5, 2.0)
+    np.testing.assert_array_equal(dg_off, 0.0)
+    np.testing.assert_array_equal(dginv_off, 0.0)
