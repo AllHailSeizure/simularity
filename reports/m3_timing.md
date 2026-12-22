@@ -18,7 +18,7 @@ Short matched measurements of the Boyer–Lindquist M1 path and the validated Ca
 ## Cartesian cheap calibration
 
 Reference: Cartesian tight `rtol=1e-13`, `atol=1e-14`.
-Rule: zero off-edge colour differences and at most 1% of shadow-edge pixels; class masks compared separately and required to match; escaped-ray sky error versus the Cartesian tight reference ≤ 1e-08 rad.
+Rule: zero off-edge colour differences and at most 1% of shadow-edge pixels; class masks compared separately and required to match; at most 0 unresolved rays in each cheap and tight frame; a non-empty escaped comparison population; escaped-ray sky error versus the Cartesian tight reference ≤ 1e-08 rad.
 Calibration resolution: 64² on C3, C4, C7.
 
 Chosen Cartesian cheap tolerance: `mid` `rtol=1e-10`, `atol=1e-12`.
@@ -105,54 +105,61 @@ Assumptions:
 
 ## Inner-loop profile
 
-Camera setup 8.7053e-04 s, launch 6.8789e-05 s, constants 1.5342e-04 s, scalar RHS 2.4983e-05 s, kerr_radius 6.0898e-06 s, dense metric derivatives 3.5956e-04 s, integrate 1.0010e-02 s, full trace 3.2767e-02 s.
-Standalone M1 tail on one escaped C3 ray: 4.6367e-04 s.
+Camera setup 8.1533e-04 s, launch 6.7844e-05 s, constants 1.3845e-04 s, scalar RHS kernel 2.4821e-05 s, kerr_radius 6.0126e-06 s, dense metric derivatives 3.3975e-04 s, Cartesian integrate 2.7983e-02 s, full trace 3.2098e-02 s.
+Same-workload Cartesian RHS 5.5889e-03 s (1728 evals), Cartesian integrate 2.7983e-02 s, RHS share 0.1997, solver overhead 0.02239 s, M1 tail 2.6945e-03 s (198 evals).
+Mean M1 tail on escaped profiled rays, from the same renderer traces: 4.4909e-04 s.
+- hamiltonian_rhs micro-timings are isolated scalar-kernel calls
+- inverse_metric_and_derivatives is the dense algebra path; the integrator uses the scalar kernel
+- polar-cap / near-axis behaviour is sampled on C7 near-pole
+- Cartesian RHS time, Cartesian RHS evals, Cartesian integrate time, and tail evals/time are measured on the same renderer trace_launch, including handoff events and the Carter-conservation callback
+- solver overhead is Cartesian integrate time minus Cartesian RHS time on that same renderer integration
+- Profile remeasured at `aa10f412aa71d2d3480e3ee0c7e771f5ae3ce6d2` after the same-workload RHS/tail instrumentation fix. Other sections keep the original short-run measurements.
 
-| Config | Ray | Class | Steps | nfev | Trace (s) | Integrate (s) | RHS (s) |
-|---|---|---|---:|---:|---:|---:|---:|
-| C0 | axis | escaped | 13 | 171 | 3.0434e-03 | 0.0005754 | 5.2608e-07 |
-| C0 | corner | escaped | 12 | 183 | 2.8592e-03 | 0.0005554 | 4.1931e-07 |
-| C3 | axis | captured | 0 | 0 | 6.1418e-05 | n/a | 3.3834e-06 |
-| C3 | corner | escaped | 27 | 375 | 6.1853e-03 | 0.001833 | 3.4557e-06 |
-| C4 | axis | captured | 0 | 0 | 5.9801e-05 | n/a | 3.4447e-06 |
-| C4 | corner | escaped | 30 | 375 | 6.3667e-03 | 0.002944 | 3.4054e-06 |
-| C7 | axis | captured | 0 | 0 | 6.1218e-05 | n/a | 3.6192e-06 |
-| C7 | corner | escaped | 28 | 375 | 6.3579e-03 | 0.001814 | 3.3789e-06 |
-| C7 | near-pole | escaped | 31 | 447 | 7.7724e-03 | 0.002289 | 3.3502e-06 |
+| Config | Ray | Class | Steps | nfev | Cartesian RHS evals | Tail evals | Trace (s) | Integrate (s) | Cartesian RHS (s) | Tail (s) | RHS share |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| C0 | axis | escaped | 13 | 171 | 154 | 17 | 2.9229e-03 | 0.002441 | 4.481e-05 | 0.000333 | 0.01835 |
+| C0 | corner | escaped | 12 | 183 | 142 | 41 | 2.8059e-03 | 0.002169 | 4.086e-05 | 0.0004959 | 0.01884 |
+| C3 | axis | captured | 0 | 0 | 0 | 0 | 6.3623e-05 | n/a | 0 | n/a | n/a |
+| C3 | corner | escaped | 27 | 375 | 334 | 41 | 6.2804e-03 | 0.005537 | 0.001279 | 0.0004967 | 0.231 |
+| C4 | axis | captured | 0 | 0 | 0 | 0 | 5.9854e-05 | n/a | 0 | n/a | n/a |
+| C4 | corner | escaped | 30 | 375 | 358 | 17 | 6.3777e-03 | 0.005803 | 0.001393 | 0.0003442 | 0.24 |
+| C7 | axis | captured | 0 | 0 | 0 | 0 | 5.7086e-05 | n/a | 0 | n/a | n/a |
+| C7 | corner | escaped | 28 | 375 | 334 | 41 | 6.3247e-03 | 0.005571 | 0.001279 | 0.0005154 | 0.2297 |
+| C7 | near-pole | escaped | 31 | 447 | 406 | 41 | 7.2060e-03 | 0.006462 | 0.001552 | 0.0005094 | 0.2402 |
 
 cProfile cumulative top entries:
 
 ```
-         90133 function calls in 0.066 seconds
+         90133 function calls in 0.063 seconds
 
    Ordered by: cumulative time
    List reduced from 166 to 25 due to restriction <25>
 
    ncalls  tottime  percall  cumtime  percall filename:lineno(function)
-        9    0.000    0.000    0.066    0.007 /agent/repos/simularity/m3/trace.py:389(trace_launch)
-       12    0.001    0.000    0.057    0.005 /agent/repos/simularity/m3/integrator.py:231(integrate_hamiltonian)
-       18    0.001    0.000    0.050    0.003 /home/ubuntu/.local/lib/python3.12/site-packages/scipy/integrate/_ivp/ivp.py:160(solve_ivp)
+        9    0.000    0.000    0.063    0.007 /agent/repos/simularity/m3/trace.py:389(trace_launch)
+       12    0.001    0.000    0.056    0.005 /agent/repos/simularity/m3/integrator.py:231(integrate_hamiltonian)
+       18    0.001    0.000    0.048    0.003 /home/ubuntu/.local/lib/python3.12/site-packages/scipy/integrate/_ivp/ivp.py:160(solve_ivp)
       141    0.000    0.000    0.032    0.000 /home/ubuntu/.local/lib/python3.12/site-packages/scipy/integrate/_ivp/base.py:179(step)
       141    0.001    0.000    0.032    0.000 /home/ubuntu/.local/lib/python3.12/site-packages/scipy/integrate/_ivp/rk.py:111(_step_impl)
-      153    0.007    0.000    0.028    0.000 /home/ubuntu/.local/lib/python3.12/site-packages/scipy/integrate/_ivp/rk.py:14(rk_step)
-     1926    0.001    0.000    0.022    0.000 /home/ubuntu/.local/lib/python3.12/site-packages/scipy/integrate/_ivp/base.py:156(fun)
+      153    0.006    0.000    0.027    0.000 /home/ubuntu/.local/lib/python3.12/site-packages/scipy/integrate/_ivp/rk.py:14(rk_step)
+     1926    0.001    0.000    0.021    0.000 /home/ubuntu/.local/lib/python3.12/site-packages/scipy/integrate/_ivp/base.py:156(fun)
      1926    0.001    0.000    0.021    0.000 /home/ubuntu/.local/lib/python3.12/site-packages/scipy/integrate/_ivp/base.py:23(fun_wrapped)
      1728    0.004    0.000    0.018    0.000 /agent/repos/simularity/m3/integrator.py:275(rhs)
       330    0.003    0.000    0.013    0.000 /agent/repos/simularity/m3/trace.py:126(constants_from_ks)
      1728    0.006    0.000    0.013    0.000 /agent/repos/simularity/m3/integrator.py:123(hamiltonian_rhs)
      2582    0.003    0.000    0.011    0.000 /agent/repos/simularity/m3/geometry.py:138(kerr_radius)
-      169    0.001    0.000    0.011    0.000 /agent/repos/simularity/m3/integrator.py:207(_sample_conservation)
+      169    0.001    0.000    0.010    0.000 /agent/repos/simularity/m3/integrator.py:207(_sample_conservation)
       181    0.000    0.000    0.007    0.000 /agent/repos/simularity/m3/trace.py:177(q_now)
-      499    0.001    0.000    0.007    0.000 /agent/repos/simularity/m3/geometry.py:192(inverse_metric)
      2822    0.001    0.000    0.007    0.000 /agent/repos/simularity/m3/geometry.py:69(_finite)
+      499    0.001    0.000    0.007    0.000 /agent/repos/simularity/m3/geometry.py:192(inverse_metric)
       134    0.000    0.000    0.006    0.000 /agent/repos/simularity/m3/trace.py:277(_radial_momentum)
-     2822    0.002    0.000    0.006    0.000 {built-in method builtins.all}
+     2822    0.002    0.000    0.005    0.000 {built-in method builtins.all}
        18    0.000    0.000    0.005    0.000 /home/ubuntu/.local/lib/python3.12/site-packages/scipy/integrate/_ivp/ivp.py:80(handle_events)
        33    0.000    0.000    0.005    0.000 /home/ubuntu/.local/lib/python3.12/site-packages/scipy/optimize/_zeros_py.py:724(brentq)
        33    0.000    0.000    0.005    0.000 {built-in method scipy.optimize._zeros._brentq}
-       18    0.000    0.000    0.005    0.000 /home/ubuntu/.local/lib/python3.12/site-packages/scipy/integrate/_ivp/ivp.py:52(solve_event_equation)
       270    0.000    0.000    0.005    0.000 /home/ubuntu/.local/lib/python3.12/site-packages/scipy/optimize/_zeros_py.py:106(f_raise)
-      104    0.000    0.000    0.005    0.000 /agent/repos/simularity/m3/trace.py:300(after_turn)
+      104    0.000    0.000    0.004    0.000 /agent/repos/simularity/m3/trace.py:300(after_turn)
+       18    0.000    0.000    0.004    0.000 /home/ubuntu/.local/lib/python3.12/site-packages/scipy/integrate/_ivp/ivp.py:52(solve_event_equation)
         6    0.000    0.000    0.004    0.001 /agent/repos/simularity/m3/trace.py:331(_sky_from_handoff)
 ```
 

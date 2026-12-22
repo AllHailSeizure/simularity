@@ -35,14 +35,15 @@ from m1.configs import CONFIG_ORDER, CONFIGS, Configuration
 from m1.render import colour_difference, shadow_edge
 from m1.render_identity import source_commit
 from m1.settings import V3_ANGLE, VALIDATION_ATOL, VALIDATION_RTOL
-from m1.tail import extend_to_infinity
 from m1.trace import trace_pinhole
 from m2.observer import Event
 from m3.camera import CartesianObserver
 from m3.geometry import inverse_metric_and_derivatives, kerr_radius
-from m3.integrator import hamiltonian_rhs, integrate_hamiltonian, pack_state
+from m3.integrator import hamiltonian_rhs
 from m3.render import trace as ks_trace
 from m3.trace import constants_from_ks, trace_launch
+import m3.integrator as ks_integrator
+import m3.trace as ks_trace_mod
 
 ROOT = Path.cwd()
 
@@ -61,9 +62,14 @@ HISTORICAL_M1 = {
 
 # Pixel rule carried forward from M1 calibration, plus the ordinary-sky
 # angular bound. A checkerboard match alone can hide a 1e-5 rad error.
+# Calibration rejects unresolved rays: matching red pixels would otherwise
+# pass while those rays are excluded from the angular comparison.
+UNRESOLVED_ALLOWANCE = 0
 PIXEL_RULE = (
     "zero off-edge colour differences and at most 1% of shadow-edge pixels; "
     "class masks compared separately and required to match; "
+    f"at most {UNRESOLVED_ALLOWANCE} unresolved rays in each cheap and tight frame; "
+    "a non-empty escaped comparison population; "
     f"escaped-ray sky error versus the Cartesian tight reference ≤ {V3_ANGLE:.0e} rad"
 )
 ANGULAR_LIMIT = V3_ANGLE
@@ -471,11 +477,20 @@ def public_metrics(frame: dict) -> dict:
     return {key: frame[key] for key in keys if key in frame}
 
 
-def candidate_meets_rule(comparison: dict) -> bool:
-    """Pixel rule plus the ordinary-sky angular bound against the tight frame."""
-    angular = comparison["angular"]["max_rad"]
-    angular_ok = angular is None or angular <= ANGULAR_LIMIT
-    return bool(comparison["pixel_rule_ok"] and angular_ok)
+def candidate_meets_rule(
+    comparison: dict,
+    *,
+    unresolved_allowance: int = UNRESOLVED_ALLOWANCE,
+) -> bool:
+    """Pixel rule, unresolved allowance, and a non-empty escaped sky comparison."""
+    if comparison["unresolved_a"] > unresolved_allowance:
+        return False
+    if comparison["unresolved_b"] > unresolved_allowance:
+        return False
+    angular = comparison["angular"]
+    if angular["n"] <= 0 or angular["max_rad"] is None:
+        return False
+    return bool(comparison["pixel_rule_ok"] and angular["max_rad"] <= ANGULAR_LIMIT)
 
 
 def choose_cheap(candidate_rows: list[dict]) -> dict | None:
@@ -679,6 +694,128 @@ def _time_call(fn, repeats: int = 1) -> float:
     return (time.perf_counter() - started) / repeats
 
 
+def measure_renderer_trace(camera, p_cov, *, rtol: float, atol: float) -> dict:
+    """Trace one renderer ray and split Cartesian RHS time from the M1 tail.
+
+    Cartesian RHS calls, Cartesian integration, and the M1 tail are counted
+    on the same ``trace_launch`` workload, including handoff events and the
+    Carter-conservation callback.
+    """
+    rhs_seconds = 0.0
+    rhs_evals = 0
+    integrate_seconds = 0.0
+    cartesian_evals = 0
+    tail_seconds = 0.0
+    tail_evals = 0
+    original_rhs = ks_integrator.hamiltonian_rhs
+    original_integrate = ks_trace_mod.integrate_hamiltonian
+    original_tail = ks_trace_mod.extend_to_infinity
+
+    def counted_rhs(*args, **kwargs):
+        nonlocal rhs_seconds, rhs_evals
+        started = time.perf_counter()
+        try:
+            return original_rhs(*args, **kwargs)
+        finally:
+            rhs_seconds += time.perf_counter() - started
+            rhs_evals += 1
+
+    def counted_integrate(*args, **kwargs):
+        nonlocal integrate_seconds, cartesian_evals
+        started = time.perf_counter()
+        result = None
+        try:
+            result = original_integrate(*args, **kwargs)
+            return result
+        finally:
+            integrate_seconds += time.perf_counter() - started
+            if result is not None:
+                cartesian_evals += int(result.diagnostics.n_eval)
+
+    def counted_tail(*args, **kwargs):
+        nonlocal tail_seconds, tail_evals
+        started = time.perf_counter()
+        result = None
+        try:
+            result = original_tail(*args, **kwargs)
+            return result
+        finally:
+            tail_seconds += time.perf_counter() - started
+            if result is not None:
+                tail_evals += int(result.get("n_eval", 0))
+
+    ks_integrator.hamiltonian_rhs = counted_rhs
+    ks_trace_mod.integrate_hamiltonian = counted_integrate
+    ks_trace_mod.extend_to_infinity = counted_tail
+    started = time.perf_counter()
+    try:
+        result = trace_launch(camera, p_cov, rtol=rtol, atol=atol)
+    finally:
+        ks_integrator.hamiltonian_rhs = original_rhs
+        ks_trace_mod.integrate_hamiltonian = original_integrate
+        ks_trace_mod.extend_to_infinity = original_tail
+    trace_seconds = time.perf_counter() - started
+    n_eval = 0 if result.diagnostics is None else int(result.diagnostics.n_eval)
+    n_steps = 0 if result.diagnostics is None else int(result.diagnostics.n_steps)
+    integrate_s = integrate_seconds if cartesian_evals or integrate_seconds else None
+    rhs_share = None
+    if integrate_s:
+        rhs_share = rhs_seconds / integrate_s
+    solver_overhead = None if integrate_s is None else integrate_s - rhs_seconds
+    return {
+        "result": result,
+        "class": result.ray_class,
+        "n_steps": n_steps,
+        "n_eval": n_eval,
+        "trace_launch_seconds": trace_seconds,
+        "cartesian_integrate_seconds": integrate_s,
+        "cartesian_rhs_seconds": rhs_seconds,
+        "cartesian_rhs_evals": rhs_evals,
+        "cartesian_n_eval": cartesian_evals,
+        "tail_seconds": tail_seconds if tail_evals or tail_seconds else None,
+        "tail_n_eval": tail_evals,
+        "rhs_share_of_integrate": rhs_share,
+        "solver_overhead_seconds": solver_overhead,
+    }
+
+
+def _mean_renderer_trace(camera, p_cov, *, rtol: float, atol: float, repeats: int) -> dict:
+    records = [
+        measure_renderer_trace(camera, p_cov, rtol=rtol, atol=atol)
+        for _ in range(max(repeats, 1))
+    ]
+    last = records[-1]
+    timed_keys = (
+        "trace_launch_seconds",
+        "cartesian_rhs_seconds",
+        "tail_seconds",
+        "solver_overhead_seconds",
+    )
+    averaged = dict(last)
+    for key in timed_keys:
+        values = [row[key] for row in records if row[key] is not None]
+        averaged[key] = None if not values else sum(values) / len(values)
+    integrate_values = [
+        row["cartesian_integrate_seconds"]
+        for row in records
+        if row["cartesian_integrate_seconds"] is not None
+    ]
+    averaged["cartesian_integrate_seconds"] = (
+        None if not integrate_values else sum(integrate_values) / len(integrate_values)
+    )
+    if averaged["cartesian_integrate_seconds"]:
+        averaged["rhs_share_of_integrate"] = (
+            averaged["cartesian_rhs_seconds"] / averaged["cartesian_integrate_seconds"]
+        )
+        averaged["solver_overhead_seconds"] = (
+            averaged["cartesian_integrate_seconds"] - averaged["cartesian_rhs_seconds"]
+        )
+    else:
+        averaged["rhs_share_of_integrate"] = None
+        averaged["solver_overhead_seconds"] = None
+    return averaged
+
+
 def profile_inner_loop(*, rtol: float, atol: float, repeats: int = 8) -> dict:
     """Break down Cartesian cost on representative C0–C9 rays."""
     samples = []
@@ -699,7 +836,6 @@ def profile_inner_loop(*, rtol: float, atol: float, repeats: int = 8) -> dict:
             geometry = camera.geometry
             x, y, z = camera.event.x, camera.event.y, camera.event.z
             p_cov = np.asarray(launch.p_cov, dtype=float)
-            state0 = pack_state(camera.event.T, x, y, z, p_cov)
 
             def camera_setup():
                 configuration_camera(cfg)
@@ -721,14 +857,6 @@ def profile_inner_loop(*, rtol: float, atol: float, repeats: int = 8) -> dict:
             def metric_deriv_setup():
                 inverse_metric_and_derivatives(geometry, x, y, z)
 
-            def integrate_setup():
-                integrate_hamiltonian(
-                    geometry, state0, orientation="backward", rtol=rtol, atol=atol, lam_max=50.0,
-                )
-
-            def trace_setup():
-                trace_launch(camera, p_cov, rtol=rtol, atol=atol)
-
             camera_s = _time_call(camera_setup, repeats)
             launch_s = _time_call(launch_setup, repeats)
             constants_s = _time_call(constants_setup, repeats)
@@ -738,16 +866,11 @@ def profile_inner_loop(*, rtol: float, atol: float, repeats: int = 8) -> dict:
             profiler.enable()
             result = trace_launch(camera, p_cov, rtol=rtol, atol=atol)
             profiler.disable()
-            trace_s = _time_call(trace_setup, max(1, repeats // 2))
-            # Captured camera rays are classified and not integrated. Timing an
-            # unconstrained Hamiltonian step to lam_max would not measure the
-            # renderer path.
-            if result.ray_class == "escaped":
-                integrate_s = _time_call(integrate_setup, max(1, repeats // 2))
-            else:
-                integrate_s = None
-            n_eval = 0 if result.diagnostics is None else int(result.diagnostics.n_eval)
-            n_steps = 0 if result.diagnostics is None else int(result.diagnostics.n_steps)
+            measured = _mean_renderer_trace(
+                camera, p_cov, rtol=rtol, atol=atol, repeats=max(1, repeats // 2),
+            )
+            n_eval = measured["n_eval"]
+            n_steps = measured["n_steps"]
             samples.append({
                 "config": name,
                 "ray": label,
@@ -760,29 +883,21 @@ def profile_inner_loop(*, rtol: float, atol: float, repeats: int = 8) -> dict:
                 "hamiltonian_rhs_seconds": rhs_s,
                 "kerr_radius_seconds": radius_s,
                 "inverse_metric_and_derivatives_seconds": metric_s,
-                "integrate_hamiltonian_seconds": integrate_s,
-                "trace_launch_seconds": trace_s,
-                "rhs_share_of_integrate": (
-                    None if not integrate_s else (rhs_s * max(n_eval, 1)) / integrate_s
-                ),
+                "integrate_hamiltonian_seconds": measured["cartesian_integrate_seconds"],
+                "trace_launch_seconds": measured["trace_launch_seconds"],
+                "cartesian_rhs_seconds": measured["cartesian_rhs_seconds"],
+                "cartesian_rhs_evals": measured["cartesian_rhs_evals"],
+                "cartesian_n_eval": measured["cartesian_n_eval"],
+                "tail_seconds": measured["tail_seconds"],
+                "tail_n_eval": measured["tail_n_eval"],
+                "rhs_share_of_integrate": measured["rhs_share_of_integrate"],
+                "solver_overhead_seconds": measured["solver_overhead_seconds"],
             })
     stats = pstats.Stats(profiler, stream=profile_blob).sort_stats("cumulative")
     stats.print_stats(25)
-    # Tail cost on one escaped C3 axis ray after a dummy handoff state is
-    # already included in trace_launch. Record a standalone tail timing too.
-    cfg = CONFIGS["C3"]
-    camera = configuration_camera(cfg)
-    direction = local_direction(0, 0, 32, cfg.fov)
-    traced = trace_launch(camera, camera.launch(direction).p_cov, rtol=rtol, atol=atol)
-    tail_seconds = None
-    if traced.ray_class == "escaped" and traced.handoff_r is not None:
-        def tail_setup():
-            extend_to_infinity(
-                cfg.M, cfg.a, traced.E, traced.L, traced.Q, traced.K,
-                traced.handoff_r, traced.handoff_theta, traced.handoff_phi,
-                traced.handoff_p_theta, rtol, atol, cfg.charge,
-            )
-        tail_seconds = _time_call(tail_setup, repeats)
+    escaped = [item for item in samples if item["class"] == "escaped"]
+    tail_values = [item["tail_seconds"] for item in escaped if item["tail_seconds"] is not None]
+    tail_seconds = None if not tail_values else sum(tail_values) / len(tail_values)
     totals = {
         "hamiltonian_rhs_seconds": sum(item["hamiltonian_rhs_seconds"] for item in samples),
         "kerr_radius_seconds": sum(item["kerr_radius_seconds"] for item in samples),
@@ -790,11 +905,20 @@ def profile_inner_loop(*, rtol: float, atol: float, repeats: int = 8) -> dict:
         "integrate_hamiltonian_seconds": sum(
             item["integrate_hamiltonian_seconds"] or 0.0 for item in samples
         ),
+        "cartesian_rhs_seconds": sum(item["cartesian_rhs_seconds"] for item in samples),
+        "cartesian_rhs_evals": sum(item["cartesian_rhs_evals"] for item in samples),
+        "tail_seconds": sum(item["tail_seconds"] or 0.0 for item in samples),
+        "tail_n_eval": sum(item["tail_n_eval"] for item in samples),
         "trace_launch_seconds": sum(item["trace_launch_seconds"] for item in samples),
         "camera_setup_seconds": sum(item["camera_setup_seconds"] for item in samples),
         "launch_seconds": sum(item["launch_seconds"] for item in samples),
         "constants_seconds": sum(item["constants_seconds"] for item in samples),
+        "solver_overhead_seconds": sum(item["solver_overhead_seconds"] or 0.0 for item in samples),
     }
+    integrate_total = totals["integrate_hamiltonian_seconds"]
+    totals["rhs_share_of_integrate"] = (
+        None if integrate_total == 0.0 else totals["cartesian_rhs_seconds"] / integrate_total
+    )
     return {
         "rtol": rtol,
         "atol": atol,
@@ -803,10 +927,11 @@ def profile_inner_loop(*, rtol: float, atol: float, repeats: int = 8) -> dict:
         "tail_seconds": tail_seconds,
         "cprofile": profile_blob.getvalue(),
         "notes": [
-            "hamiltonian_rhs is the scalar Cartesian field used by the integrator",
+            "hamiltonian_rhs micro-timings are isolated scalar-kernel calls",
             "inverse_metric_and_derivatives is the dense algebra path; the integrator uses the scalar kernel",
             "polar-cap / near-axis behaviour is sampled on C7 near-pole",
-            "solve_ivp overhead is integrate_hamiltonian minus the implied RHS time",
+            "Cartesian RHS time, Cartesian RHS evals, Cartesian integrate time, and tail evals/time are measured on the same renderer trace_launch, including handoff events and the Carter-conservation callback",
+            "solver overhead is Cartesian integrate time minus Cartesian RHS time on that same renderer integration",
         ],
     }
 
@@ -1030,19 +1155,47 @@ def write_markdown(payload: dict) -> str:
     totals = profile["component_totals"]
     lines.append(
         f"Camera setup {totals['camera_setup_seconds']:.4e} s, launch {totals['launch_seconds']:.4e} s, "
-        f"constants {totals['constants_seconds']:.4e} s, scalar RHS {totals['hamiltonian_rhs_seconds']:.4e} s, "
+        f"constants {totals['constants_seconds']:.4e} s, scalar RHS kernel {totals['hamiltonian_rhs_seconds']:.4e} s, "
         f"kerr_radius {totals['kerr_radius_seconds']:.4e} s, dense metric derivatives "
-        f"{totals['inverse_metric_and_derivatives_seconds']:.4e} s, integrate "
+        f"{totals['inverse_metric_and_derivatives_seconds']:.4e} s, Cartesian integrate "
         f"{totals['integrate_hamiltonian_seconds']:.4e} s, full trace {totals['trace_launch_seconds']:.4e} s."
     )
+    if totals.get("cartesian_rhs_seconds") is not None:
+        lines.append(
+            f"Same-workload Cartesian RHS {totals['cartesian_rhs_seconds']:.4e} s "
+            f"({totals.get('cartesian_rhs_evals', 0)} evals), "
+            f"Cartesian integrate {totals['integrate_hamiltonian_seconds']:.4e} s, "
+            f"RHS share {_fmt(totals.get('rhs_share_of_integrate'), 4)}, "
+            f"solver overhead {_fmt(totals.get('solver_overhead_seconds'), 4)} s, "
+            f"M1 tail {totals.get('tail_seconds', 0.0):.4e} s "
+            f"({totals.get('tail_n_eval', 0)} evals)."
+        )
     if profile.get("tail_seconds") is not None:
-        lines.append(f"Standalone M1 tail on one escaped C3 ray: {profile['tail_seconds']:.4e} s.")
-    lines.extend(["", "| Config | Ray | Class | Steps | nfev | Trace (s) | Integrate (s) | RHS (s) |", "|---|---|---|---:|---:|---:|---:|---:|"])
+        lines.append(
+            f"Mean M1 tail on escaped profiled rays, from the same renderer traces: "
+            f"{profile['tail_seconds']:.4e} s."
+        )
+    for note in profile.get("notes", []):
+        lines.append(f"- {note}")
+    if profile.get("remeasured_git_revision"):
+        lines.append(
+            f"- Profile remeasured at `{profile['remeasured_git_revision']}` after the "
+            "same-workload RHS/tail instrumentation fix. Other sections keep the original short-run measurements."
+        )
+    lines.extend([
+        "",
+        "| Config | Ray | Class | Steps | nfev | Cartesian RHS evals | Tail evals | Trace (s) | Integrate (s) | Cartesian RHS (s) | Tail (s) | RHS share |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ])
     for sample in profile["samples"]:
         lines.append(
             f"| {sample['config']} | {sample['ray']} | {sample['class']} | {sample['n_steps']} | "
-            f"{sample['n_eval']} | {sample['trace_launch_seconds']:.4e} | "
-            f"{_fmt(sample['integrate_hamiltonian_seconds'], 4)} | {sample['hamiltonian_rhs_seconds']:.4e} |"
+            f"{sample['n_eval']} | {sample.get('cartesian_rhs_evals', 0)} | {sample.get('tail_n_eval', 0)} | "
+            f"{sample['trace_launch_seconds']:.4e} | "
+            f"{_fmt(sample['integrate_hamiltonian_seconds'], 4)} | "
+            f"{_fmt(sample.get('cartesian_rhs_seconds'), 4)} | "
+            f"{_fmt(sample.get('tail_seconds'), 4)} | "
+            f"{_fmt(sample.get('rhs_share_of_integrate'), 4)} |"
         )
     lines.extend(["", "cProfile cumulative top entries:", "", "```", profile["cprofile"].rstrip(), "```"])
     m2 = payload["m2"]

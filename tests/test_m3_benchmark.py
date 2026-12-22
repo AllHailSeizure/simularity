@@ -16,15 +16,20 @@ from m3.benchmark import (
     M2_VIEWS,
     PIXEL_RULE,
     TIGHT,
+    UNRESOLVED_ALLOWANCE,
     angular_error,
     calibrate_cheap,
+    candidate_meets_rule,
     choose_cheap,
     compare_frames,
+    configuration_camera,
     core_hours,
     default_workers,
     estimate_m2_production,
     hardware_record,
+    local_direction,
     matched_runs,
+    measure_renderer_trace,
     per_escaped,
     per_pixel,
     profile_inner_loop,
@@ -119,6 +124,31 @@ def test_compare_frames_and_unresolved_accounting():
     assert empty["max_rad"] is None
 
 
+def test_calibration_rejects_matching_unresolved_frames():
+    unresolved = _solid_frame("unresolved")
+    comparison = compare_frames(unresolved, unresolved)
+    assert comparison["class_mask_diffs"] == 0
+    assert comparison["off_edge"] == 0
+    assert comparison["unresolved_a"] == 16
+    assert comparison["unresolved_b"] == 16
+    assert comparison["angular"]["max_rad"] is None
+    assert UNRESOLVED_ALLOWANCE == 0
+    assert candidate_meets_rule(comparison) is False
+
+
+def test_calibration_rejects_empty_escaped_population():
+    captured = _solid_frame("captured")
+    comparison = compare_frames(captured, captured)
+    assert comparison["pixel_rule_ok"] is True
+    assert comparison["unresolved_a"] == 0
+    assert comparison["angular"]["n"] == 0
+    assert comparison["angular"]["max_rad"] is None
+    assert candidate_meets_rule(comparison) is False
+    escaped = compare_frames(_solid_frame("escaped"), _solid_frame("escaped"))
+    assert escaped["angular"]["n"] == 16
+    assert candidate_meets_rule(escaped) is True
+
+
 def test_tiny_matched_c0_frames_are_comparable():
     ks = render_configuration_frame(CONFIGS["C0"], 4, 1e-8, 1e-10, 1, "kerr-schild")
     bl = render_configuration_frame(CONFIGS["C0"], 4, 1e-8, 1e-10, 1, "boyer-lindquist")
@@ -177,6 +207,47 @@ def test_profile_and_m2_estimate_on_tiny_inputs():
     assert profile["samples"]
     assert "hamiltonian_rhs_seconds" in profile["component_totals"]
     assert "cProfile" in profile["cprofile"] or "function calls" in profile["cprofile"]
+    escaped = [sample for sample in profile["samples"] if sample["class"] == "escaped"]
+    assert escaped
+    for sample in escaped:
+        assert sample["cartesian_rhs_evals"] > 0
+        assert sample["cartesian_n_eval"] == sample["cartesian_rhs_evals"]
+        assert sample["n_eval"] == sample["cartesian_n_eval"] + sample["tail_n_eval"]
+        assert sample["cartesian_rhs_seconds"] > 0.0
+        assert sample["integrate_hamiltonian_seconds"] > 0.0
+        assert sample["rhs_share_of_integrate"] == pytest.approx(
+            sample["cartesian_rhs_seconds"] / sample["integrate_hamiltonian_seconds"]
+        )
+        assert sample["solver_overhead_seconds"] == pytest.approx(
+            sample["integrate_hamiltonian_seconds"] - sample["cartesian_rhs_seconds"]
+        )
+        if sample["tail_n_eval"]:
+            assert sample["tail_seconds"] is not None
+            assert sample["tail_seconds"] > 0.0
+    captured = [sample for sample in profile["samples"] if sample["class"] == "captured"]
+    for sample in captured:
+        assert sample["cartesian_rhs_evals"] == 0
+        assert sample["integrate_hamiltonian_seconds"] is None
+        assert sample["rhs_share_of_integrate"] is None
+
+
+def test_renderer_trace_splits_cartesian_rhs_from_tail():
+    camera = configuration_camera(CONFIGS["C0"])
+    direction = local_direction(0, 0, 8, CONFIGS["C0"].fov)
+    measured = measure_renderer_trace(
+        camera, camera.launch(direction).p_cov, rtol=1e-8, atol=1e-10,
+    )
+    assert measured["class"] == "escaped"
+    assert measured["cartesian_rhs_evals"] > 0
+    assert measured["cartesian_n_eval"] == measured["cartesian_rhs_evals"]
+    assert measured["tail_n_eval"] > 0
+    assert measured["n_eval"] == measured["cartesian_n_eval"] + measured["tail_n_eval"]
+    assert measured["rhs_share_of_integrate"] == pytest.approx(
+        measured["cartesian_rhs_seconds"] / measured["cartesian_integrate_seconds"]
+    )
+    # The old profiler divided a standalone lam_max=50 integrate by the full
+    # renderer n_eval. The share here uses only the Cartesian integration.
+    assert measured["n_eval"] > measured["cartesian_rhs_evals"]
     estimate = estimate_m2_production(
         size=4,
         workers=1,
