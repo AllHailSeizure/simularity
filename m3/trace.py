@@ -206,6 +206,21 @@ def _handoff_ready(geometry: Geometry, state: np.ndarray, handoff_r: float) -> b
     return True
 
 
+def _next_handoff_radius(geometry: Geometry, state: np.ndarray, handoff_r: float) -> float:
+    """Return a radius the current ray can still reach before the tail.
+
+    A polar-cap ray already past ``handoff_r`` must continue to
+    ``2 * handoff_r``; otherwise the event ``r - handoff_r`` stays positive
+    and never fires.
+    """
+    r, _theta, sin_th = bl_colatitude(
+        geometry, float(state[1]), float(state[2]), float(state[3])
+    )
+    if sin_th < POLE_SIN_HANDOFF and handoff_r <= r < 2.0 * handoff_r:
+        return 2.0 * float(handoff_r)
+    return float(handoff_r)
+
+
 def _sky_from_handoff(
     geometry: Geometry,
     state: np.ndarray,
@@ -339,12 +354,10 @@ def trace_launch(
         return result
 
     r_plus = 0.0 if geometry.flat else geometry.outer_horizon()
+    handoff_target = _next_handoff_radius(geometry, state0, handoff_r)
 
     def outward_handoff(_lam, state):
-        r = kerr_radius_of(geometry, state)
-        if not _handoff_ready(geometry, state, handoff_r):
-            return r - handoff_r
-        return r - handoff_r
+        return kerr_radius_of(geometry, state) - handoff_target
 
     outward_handoff.direction = 1.0
     outward_handoff.terminal = True
@@ -395,7 +408,9 @@ def trace_launch(
     guard = 0
     while not _handoff_ready(geometry, state, handoff_r) and guard < 8:
         guard += 1
-        target = max(handoff_r, 2.0 * kerr_radius_of(geometry, state))
+        target = _next_handoff_radius(geometry, state, handoff_r)
+        if target <= kerr_radius_of(geometry, state):
+            target = max(2.0 * float(handoff_r), 2.0 * kerr_radius_of(geometry, state))
         event = radius_event(geometry, target, direction=1.0, name="handoff")
         continued = integrate_hamiltonian(
             geometry,

@@ -170,6 +170,40 @@ def test_escaped_sky_matches_boyer_lindquist(event, direction):
     assert great_circle(selectable.theta, selectable.phi, ray_bl.theta, ray_bl.phi) < 1e-12
 
 
+@pytest.mark.parametrize("z_sign", [1.0, -1.0])
+def test_outward_polar_cap_ray_beyond_handoff_reaches_the_tail(z_sign):
+    # Codex regression: r_o = 10, handoff_r = 8, polar cap, looking outward.
+    # The old event r - handoff_r stayed positive and exhausted the budget.
+    geometry = Geometry(1.0, 0.9, 0.0)
+    camera = CartesianObserver(geometry, 0.0, 0.0, 10.0 * z_sign, "static")
+    launch = camera.launch(camera.pointing(outward=True))
+    ray = trace_launch(
+        camera, launch.p_cov, rtol=RTOL, atol=ATOL, handoff_r=8.0, lam_max=80.0, nfev_max=20_000
+    )
+    assert ray.ray_class == "escaped" and ray.failure is None
+    assert ray.handoff_r is not None and ray.handoff_r >= 16.0 - 1e-8
+    expected_theta = 0.0 if z_sign > 0.0 else pi
+    assert ray.theta == pytest.approx(expected_theta, abs=1e-12)
+    near = CartesianObserver.from_bl(
+        Event(1.0, 0.9, 10.0, 1e-5 if z_sign > 0.0 else pi - 1e-5, 0.0), "static"
+    )
+    near_launch = near.launch(near.pointing(outward=True))
+    near_ray = trace_launch(
+        near, near_launch.p_cov, rtol=RTOL, atol=ATOL, handoff_r=8.0, lam_max=80.0, nfev_max=20_000
+    )
+    far_ray = trace_launch(
+        near, near_launch.p_cov, rtol=RTOL, atol=ATOL, handoff_r=40.0, lam_max=80.0, nfev_max=20_000
+    )
+    assert near_ray.ray_class == far_ray.ray_class == "escaped"
+    assert near_ray.failure is None and far_ray.failure is None
+    assert great_circle(near_ray.theta, near_ray.phi, far_ray.theta, far_ray.phi) < 1e-8
+    bl, _g = bl_trace(
+        Observer(near.bl_event, "static"), near.pointing(outward=True), RTOL, ATOL
+    )
+    assert bl.ray_class == "escaped"
+    assert great_circle(near_ray.theta, near_ray.phi, bl.theta, bl.phi) < 1e-7
+
+
 def test_handoff_radius_leaves_asymptotic_direction_converged():
     event = Event(1.0, 0.9, 10.0, 1.1, 0.2, 0.3)
     camera = CartesianObserver.from_bl(event, "zamo")
