@@ -1,0 +1,253 @@
+"""Cartesian camera traces, masked frequency fields and chart-aware caches.
+
+The frequency convention matches M2: escaped rays record
+``g = ν_obs / ν_∞ = 1 / E`` when the launch is normalised to
+``-p · u_obs = 1``. Captured, critical and unresolved rays are masked
+with NaN. Cached archives record the chart, charge, camera and
+integration settings; changing chart or charge invalidates reuse.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+from math import pi
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from m1.board import sky_colour
+from m1.camera import pinhole_xy
+from m1.potentials import RayClass
+from m1.render_identity import repository_root, source_commit
+from m1.settings import VALIDATION_ATOL, VALIDATION_RTOL
+from m2.observer import Observer
+from m3.camera import CartesianObserver
+from m3.integrator import SCIPY_VERSION
+from m3.trace import (
+    CHART_BOYER_LINDQUIST,
+    CHART_KERR_SCHILD,
+    CHARTS,
+    CartesianTraceResult,
+    _as_cartesian_observer,
+    trace_observer,
+)
+
+FIELDS = ("theta", "phi", "g", "g4", "temperature_ratio")
+
+
+def _m3_code_identity() -> str:
+    """Hash M1–M3 sources so a Cartesian edit invalidates cached frames."""
+    import hashlib
+
+    root = repository_root()
+    digest = hashlib.sha256()
+    for path in sorted(root.glob("m[123]/**/*.py")):
+        digest.update(path.relative_to(root).as_posix().encode())
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def trace(
+    observer,
+    direction,
+    rtol=VALIDATION_RTOL,
+    atol=VALIDATION_ATOL,
+    *,
+    chart: str = CHART_KERR_SCHILD,
+    handoff_r: float | None = None,
+    sample_captured: bool = False,
+):
+    """Trace one camera ray. Returns ``(result, g)`` with ``g`` masked unless escaped."""
+    if chart not in CHARTS:
+        raise ValueError("chart must be 'kerr-schild' or 'boyer-lindquist'")
+    try:
+        result = trace_observer(
+            observer,
+            direction,
+            chart=chart,
+            rtol=rtol,
+            atol=atol,
+            handoff_r=handoff_r,
+            sample_captured=sample_captured,
+        )
+    except (ArithmeticError, RuntimeError, ValueError, np.linalg.LinAlgError) as err:
+        result = CartesianTraceResult("unresolved", failure=str(err), chart=chart)
+    energy = result.E
+    if result.failure or (
+        result.ray_class == "escaped"
+        and (
+            result.theta is None
+            or result.phi is None
+            or energy <= 0.0
+            or not np.isfinite([result.theta, result.phi, energy]).all()
+        )
+    ):
+        result.ray_class = "unresolved"
+    g = 1.0 / energy if result.ray_class == "escaped" else np.nan
+    return result, g
+
+
+def _camera_identity(observer) -> dict:
+    if isinstance(observer, CartesianObserver):
+        event = {
+            "M": observer.geometry.M,
+            "a": observer.geometry.a,
+            "charge": observer.geometry.charge,
+            "T": observer.event.T,
+            "x": observer.event.x,
+            "y": observer.event.y,
+            "z": observer.event.z,
+            "r": observer.r,
+        }
+        if observer.bl_event is not None:
+            event["bl"] = asdict(observer.bl_event)
+        return {
+            "event": event,
+            "model": observer.model,
+            "beta": np.asarray(observer.beta, dtype=float).tolist(),
+        }
+    if isinstance(observer, Observer):
+        return {
+            "event": asdict(observer.event),
+            "model": observer.model,
+            "beta": observer.beta.tolist(),
+        }
+    raise TypeError("observer must be a CartesianObserver or m2.observer.Observer")
+
+
+def render_identity(
+    observer,
+    size: int,
+    fov: float,
+    *,
+    chart: str,
+    outward: bool,
+    rtol: float,
+    atol: float,
+    handoff_r: float | None,
+) -> dict:
+    return {
+        "schema": 1,
+        "commit": source_commit(),
+        "code": _m3_code_identity(),
+        "scipy": SCIPY_VERSION,
+        "chart": chart,
+        "camera": _camera_identity(observer),
+        "size": size,
+        "fov": fov,
+        "outward": outward,
+        "rtol": rtol,
+        "atol": atol,
+        "handoff_r": handoff_r,
+        "emission": "uniform static infinity",
+        "intensity_inf": 1.0,
+        "temperature_inf": 1.0,
+    }
+
+
+def render(
+    observer,
+    size,
+    fov,
+    *,
+    chart: str = CHART_KERR_SCHILD,
+    outward=False,
+    rtol=VALIDATION_RTOL,
+    atol=VALIDATION_ATOL,
+    handoff_r: float | None = None,
+):
+    if not 0 < fov < pi or size < 1:
+        raise ValueError("expected a positive size and 0 < fov < pi")
+    if chart not in CHARTS:
+        raise ValueError("chart must be 'kerr-schild' or 'boyer-lindquist'")
+    camera = observer if chart == CHART_BOYER_LINDQUIST else _as_cartesian_observer(observer)
+    shape = (size, size)
+    arrays = {k: np.full(shape, np.nan) for k in FIELDS}
+    arrays["ray_class"] = np.empty(shape, dtype="U10")
+    arrays["rgb"] = np.empty((*shape, 3), dtype=np.uint8)
+    sign = 1 if outward else -1
+    for j, i in np.ndindex(shape):
+        x, y = pinhole_xy(i, j, size, size, fov)
+        n = np.array([sign, -y, -sign * x])
+        ray, g = trace(
+            camera,
+            n / np.linalg.norm(n),
+            rtol,
+            atol,
+            chart=chart,
+            handoff_r=handoff_r,
+        )
+        arrays["ray_class"][j, i] = ray.ray_class
+        arrays["rgb"][j, i] = sky_colour(ray.theta, ray.phi, ray.ray_class)
+        if ray.ray_class == "escaped":
+            for key, value in zip(FIELDS, (ray.theta, ray.phi, g, g**4, g)):
+                arrays[key][j, i] = value
+    return arrays
+
+
+def export(
+    directory,
+    observer,
+    size,
+    fov,
+    *,
+    chart: str = CHART_KERR_SCHILD,
+    outward=False,
+    rtol=VALIDATION_RTOL,
+    atol=VALIDATION_ATOL,
+    handoff_r: float | None = None,
+    resume=True,
+):
+    """Write a masked float64 archive whose identity includes chart and charge."""
+    folder = Path(directory)
+    folder.mkdir(parents=True, exist_ok=True)
+    archive = folder / "fields.npz"
+    identity = render_identity(
+        observer,
+        size,
+        fov,
+        chart=chart,
+        outward=outward,
+        rtol=rtol,
+        atol=atol,
+        handoff_r=handoff_r,
+    )
+    key = json.dumps(identity, sort_keys=True)
+    data = None
+    if resume and archive.exists() and identity["commit"]:
+        with np.load(archive, allow_pickle=False) as cached:
+            if cached["identity"].item() == key and not np.any(cached["ray_class"] == "unresolved"):
+                data = {k: cached[k] for k in (*FIELDS, "rgb", "ray_class")}
+    if data is None:
+        data = render(
+            observer,
+            size,
+            fov,
+            chart=chart,
+            outward=outward,
+            rtol=rtol,
+            atol=atol,
+            handoff_r=handoff_r,
+        )
+        temp = folder / "pending.npz"
+        np.savez_compressed(temp, identity=key, **data)
+        temp.replace(archive)
+    Image.fromarray(data["rgb"]).save(folder / "checkerboard.png")
+    counts = {c.value: int(np.sum(data["ray_class"] == c.value)) for c in RayClass}
+    metadata = {"identity": identity, "counts": counts, "ranges": {}}
+    for field in FIELDS[2:]:
+        values = data[field]
+        mask = np.isfinite(values)
+        rgb = np.zeros((*values.shape, 3), dtype=np.uint8)
+        if mask.any():
+            lo, hi = values[mask].min(), values[mask].max()
+            metadata["ranges"][field] = [lo, hi]
+            x = (values[mask] - lo) / (hi - lo) if hi > lo else np.full(mask.sum(), 0.5)
+            rgb[mask] = 255 * np.column_stack((x, 1 - abs(2 * x - 1), 1 - x))
+        Image.fromarray(rgb).save(folder / (field + ".png"))
+    (folder / "metadata.json").write_text(json.dumps(metadata, indent=2))
+    return data

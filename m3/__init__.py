@@ -1,12 +1,20 @@
-"""Cartesian Kerr–Schild geometry and camera-frame transforms.
+"""Cartesian Kerr–Schild geometry, camera frames and null-geodesic tracing.
 
 The Boyer–Lindquist renderer in ``m1`` and ``m2`` is unchanged. This package
 describes the same exterior camera and photon in the ingoing Cartesian
-Kerr–Schild chart so later milestones can trace on the spin axis and across
+Kerr–Schild chart, traces those rays, and checks regular propagation across
 the future horizon.
 """
 
 from m3.camera import CartesianObserver, LocalLaunch
+from m3.integrator import hamiltonian_rhs, hamiltonian_rhs_metric, integrate_hamiltonian
+from m3.trace import (
+    CHART_BOYER_LINDQUIST,
+    CHART_KERR_SCHILD,
+    constants_from_ks,
+    trace_launch,
+    trace_observer,
+)
 from m3.charts import (
     BLEvent,
     KSEvent,
@@ -32,10 +40,18 @@ from m3.geometry import (
 
 __all__ = [
     "BLEvent",
+    "CHART_BOYER_LINDQUIST",
+    "CHART_KERR_SCHILD",
     "CartesianObserver",
     "Geometry",
     "KSEvent",
     "LocalLaunch",
+    "constants_from_ks",
+    "hamiltonian_rhs",
+    "hamiltonian_rhs_metric",
+    "integrate_hamiltonian",
+    "trace_launch",
+    "trace_observer",
     "bl_to_ks",
     "cartesian_distance",
     "delta_phi",
