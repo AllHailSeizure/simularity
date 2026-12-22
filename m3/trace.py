@@ -240,22 +240,58 @@ def _next_handoff_radius(geometry: Geometry, state: np.ndarray, handoff_r: float
     return float(handoff_r)
 
 
+def _radial_momentum(geometry: Geometry, state: np.ndarray) -> float:
+    return constants_from_ks(
+        geometry, float(state[1]), float(state[2]), float(state[3]), state[4:]
+    ).p_r
+
+
+def _future_outward(geometry: Geometry, state: np.ndarray) -> bool:
+    """True when the future-directed photon is safely past its turning point."""
+    try:
+        return _radial_momentum(geometry, state) < -1e-8
+    except (ValueError, RuntimeError):
+        return False
+
+
 def _handoff_event(geometry: Geometry, state: np.ndarray, handoff_r: float):
     """Terminal event that fires when an outward ray is ready for the tail."""
+    try:
+        p_r = _radial_momentum(geometry, state)
+    except (ValueError, RuntimeError):
+        p_r = 1.0
+    if p_r >= 0.0:
+        # Inward rays, including those that start outside ``handoff_r``, must
+        # reach the turning point before an outward handoff is meaningful.
+        def after_turn(_lam, current):
+            try:
+                return _radial_momentum(geometry, current) + 1e-12
+            except (ValueError, RuntimeError):
+                return 1.0
+
+        after_turn.direction = -1.0
+        after_turn.terminal = True
+        after_turn.name = "handoff"
+        return after_turn
+
     r = kerr_radius_of(geometry, state)
     target = _next_handoff_radius(geometry, state, handoff_r)
+    if p_r >= -1e-8:
+        # The tail needs a strictly outward radial momentum. Step off the
+        # turning point before handing off.
+        target = max(target, r + 1e-6 * max(1.0, abs(r)))
+        return radius_event(geometry, target, direction=1.0, name="handoff")
     if r < target:
         return radius_event(geometry, target, direction=1.0, name="handoff")
-    if not (_exact_axis(float(state[1]), float(state[2])) and not _axis_preserving(state)):
-        raise RuntimeError("handoff event requested for a ray that is already ready")
+    if _exact_axis(float(state[1]), float(state[2])) and not _axis_preserving(state):
+        def leave_axis(_lam, current):
+            return math.hypot(float(current[1]), float(current[2])) - AXIS_LEAVE
 
-    def leave_axis(_lam, current):
-        return math.hypot(float(current[1]), float(current[2])) - AXIS_LEAVE
-
-    leave_axis.direction = 1.0
-    leave_axis.terminal = True
-    leave_axis.name = "handoff"
-    return leave_axis
+        leave_axis.direction = 1.0
+        leave_axis.terminal = True
+        leave_axis.name = "handoff"
+        return leave_axis
+    raise RuntimeError("handoff event requested for a ray that is already ready")
 
 
 def _sky_from_handoff(
@@ -434,9 +470,13 @@ def trace_launch(
             return result
 
     state = integrated.state
-    # If the first handoff fired while still near a pole, keep going.
+    # If the first handoff fired while still near a pole, or still on the
+    # inward leg, keep going until the final outward handoff is valid.
     guard = 0
-    while not _handoff_ready(geometry, state, handoff_r) and guard < 8:
+    while (
+        not (_future_outward(geometry, state) and _handoff_ready(geometry, state, handoff_r))
+        and guard < 8
+    ):
         guard += 1
         event = _handoff_event(geometry, state, handoff_r)
         continued = integrate_hamiltonian(
@@ -463,7 +503,7 @@ def trace_launch(
             return result
         state = continued.state
 
-    if not _handoff_ready(geometry, state, handoff_r):
+    if not (_future_outward(geometry, state) and _handoff_ready(geometry, state, handoff_r)):
         result.ray_class = "unresolved"
         result.failure = "escaped ray did not reach an angular handoff"
         return result

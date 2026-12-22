@@ -230,6 +230,45 @@ def test_axial_ray_returns_the_pole(z, expected_theta):
     assert ray.phi == pytest.approx(0.0, abs=1e-12)
 
 
+@pytest.mark.parametrize(
+    "direction,turn_r,handoff_at_radius",
+    [
+        ((-0.8, 0.6, 0.0), 6.0, True),
+        ((-0.4, sqrt(0.84), 0.0), 10.0 * sqrt(0.84), False),
+    ],
+)
+def test_inward_ray_outside_handoff_turns_before_the_tail(direction, turn_r, handoff_at_radius):
+    # Codex regression: r_o = 10, handoff_r = 8. Subcase A turns at r = 6 and
+    # crosses 8 outward. Subcase B turns near r = 9.165 and never dips below 8.
+    camera = CartesianObserver(Geometry(0), 10, 0, 0, "static")
+    direction = np.asarray(direction, dtype=float)
+    direction /= np.linalg.norm(direction)
+    launch = camera.launch(direction)
+    ray = trace_launch(camera, launch.p_cov, rtol=RTOL, atol=ATOL, handoff_r=8.0)
+    reference = trace_launch(camera, launch.p_cov, rtol=RTOL, atol=ATOL)
+    assert ray.ray_class == reference.ray_class == "escaped"
+    assert ray.failure is None and reference.failure is None
+    assert ray.handoff_r is not None and ray.handoff_r >= 8.0 - 1e-8
+    if handoff_at_radius:
+        assert turn_r < 8.0
+        assert ray.handoff_r == pytest.approx(8.0, abs=1e-6)
+    else:
+        assert turn_r > 8.0
+        assert turn_r <= ray.handoff_r <= turn_r + 1e-4
+    sky = (
+        direction[0] * camera.frame[1]
+        + direction[1] * camera.frame[2]
+        + direction[2] * camera.frame[3]
+    )
+    assert ray.theta == pytest.approx(acos(float(sky[3])), abs=1e-10)
+    assert ray.phi == pytest.approx(pi, abs=1e-10)
+    assert great_circle(ray.theta, ray.phi, reference.theta, reference.phi) < 1e-10
+    traced, g = trace(camera, direction, RTOL, ATOL, handoff_r=8.0)
+    assert traced.ray_class == "escaped" and traced.failure is None
+    assert g == pytest.approx(1.0, abs=1e-12)
+    assert great_circle(traced.theta, traced.phi, ray.theta, ray.phi) < 1e-12
+
+
 def test_handoff_radius_leaves_asymptotic_direction_converged():
     event = Event(1.0, 0.9, 10.0, 1.1, 0.2, 0.3)
     camera = CartesianObserver.from_bl(event, "zamo")
