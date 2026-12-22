@@ -68,7 +68,8 @@ def trace_pinhole(
 
 
 def trace_launch(M, a, r_o, theta_o, phi_o, launch, rtol=VALIDATION_RTOL,
-                 atol=VALIDATION_ATOL, handoff_r=None, sample_captured=False, charge=0.0):
+                 atol=VALIDATION_ATOL, handoff_r=None, sample_captured=False, charge=0.0,
+                 *, lam_max=1.0e6):
     """Trace an already normalized covariant launch from any observer."""
     kind, turn = classify_radial(M, a, r_o, launch.p_r, launch.E, launch.L, launch.Q, charge)
     if kind is RayClass.CRITICAL:
@@ -107,6 +108,7 @@ def trace_launch(M, a, r_o, theta_o, phi_o, launch, rtol=VALIDATION_RTOL,
             launch.E, launch.L, launch.Q, launch.K,
             kind.value, turn,
             rtol, atol, handoff_r,
+            lam_max=lam_max,
             sample_captured=sample_captured,
             charge=charge,
         )

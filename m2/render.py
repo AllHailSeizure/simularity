@@ -20,7 +20,16 @@ from m1.trace import trace_launch
 FIELDS = ("theta", "phi", "g", "g4", "temperature_ratio")
 
 
-def trace(observer, direction, rtol=VALIDATION_RTOL, atol=VALIDATION_ATOL):
+def trace(
+    observer,
+    direction,
+    rtol=VALIDATION_RTOL,
+    atol=VALIDATION_ATOL,
+    *,
+    handoff_r=None,
+    sample_captured=False,
+    lam_max=1.0e6,
+):
     e = observer.event
     p = observer.launch(direction)
     if e.M == 0:
@@ -34,8 +43,15 @@ def trace(observer, direction, rtol=VALIDATION_RTOL, atol=VALIDATION_ATOL):
         result = TraceResult("escaped", t, f, E=p.E, L=p.L, Q=p.Q, K=p.K)
     else:
         try:
+            extra = {}
+            if handoff_r is not None:
+                extra["handoff_r"] = handoff_r
+            if sample_captured:
+                extra["sample_captured"] = sample_captured
+            if lam_max != 1.0e6:
+                extra["lam_max"] = lam_max
             result = trace_launch(
-                e.M, e.a, e.r, e.theta, e.phi, p, rtol, atol, charge=e.charge
+                e.M, e.a, e.r, e.theta, e.phi, p, rtol, atol, charge=e.charge, **extra
             )
         except (
             ArithmeticError,

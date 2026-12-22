@@ -30,6 +30,7 @@ from m3.trace import (
     bl_colatitude,
     constants_from_ks,
     trace_launch,
+    trace_observer,
 )
 
 
@@ -168,6 +169,49 @@ def test_escaped_sky_matches_boyer_lindquist(event, direction):
     selectable, _ = trace(bl, direction, RTOL, ATOL, chart=CHART_BOYER_LINDQUIST)
     assert selectable.ray_class == "escaped"
     assert great_circle(selectable.theta, selectable.phi, ray_bl.theta, ray_bl.phi) < 1e-12
+
+
+def test_boyer_lindquist_chart_honors_requested_handoff_radius():
+    # Codex regression: r_o = 10, handoff_r = 40. The BL path used to drop
+    # the requested radius and report the default handoff at 200.
+    event = Event(1.0, 0.0, 10.0)
+    bl = Observer(event, "static")
+    direction = (1.0, 0.0, 0.0)
+    requested, _ = trace(
+        bl, direction, RTOL, ATOL, chart=CHART_BOYER_LINDQUIST, handoff_r=40.0
+    )
+    assert requested.ray_class == "escaped" and requested.failure is None
+    assert requested.handoff_r == pytest.approx(40.0)
+    default, _ = trace(bl, direction, RTOL, ATOL, chart=CHART_BOYER_LINDQUIST)
+    assert default.ray_class == "escaped"
+    assert default.handoff_r == pytest.approx(200.0)
+    sampled, g = trace(
+        bl,
+        (-1.0, 0.0, 0.0),
+        RTOL,
+        ATOL,
+        chart=CHART_BOYER_LINDQUIST,
+        sample_captured=True,
+    )
+    assert sampled.ray_class == "captured" and np.isnan(g)
+    assert sampled.diagnostics is not None and sampled.diagnostics.n_eval > 0
+    budgeted = trace_observer(
+        bl,
+        (0.3, 0.4, sqrt(1.0 - 0.09 - 0.16)),
+        chart=CHART_BOYER_LINDQUIST,
+        rtol=RTOL,
+        atol=ATOL,
+        handoff_r=40.0,
+        lam_max=1e-6,
+    )
+    assert budgeted.ray_class == "unresolved" and budgeted.failure
+    with pytest.raises(ValueError, match="nfev_max"):
+        trace_observer(
+            bl,
+            direction,
+            chart=CHART_BOYER_LINDQUIST,
+            nfev_max=20_000,
+        )
 
 
 @pytest.mark.parametrize("z_sign", [1.0, -1.0])

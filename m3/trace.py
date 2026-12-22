@@ -560,7 +560,17 @@ def trace_observer(
             source = Observer(observer.bl_event, observer.model, observer.beta if observer.model == "boost" else None)
         else:
             source = observer
-        ray, _g = bl_trace(source, direction, rtol, atol)
+        if nfev_max != 250_000:
+            raise ValueError("nfev_max is a Cartesian integrator setting")
+        ray, _g = bl_trace(
+            source,
+            direction,
+            rtol,
+            atol,
+            handoff_r=handoff_r,
+            sample_captured=sample_captured,
+            lam_max=lam_max,
+        )
         return CartesianTraceResult(
             ray_class=ray.ray_class,
             theta=ray.theta,
@@ -571,6 +581,7 @@ def trace_observer(
             handoff_phi=ray.handoff_phi,
             handoff_p_theta=ray.handoff_p_theta,
             failure=ray.failure,
+            diagnostics=ray.diagnostics,
             E=ray.E,
             L=ray.L,
             Q=ray.Q,
