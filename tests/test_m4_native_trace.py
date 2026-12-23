@@ -282,6 +282,38 @@ def test_native_trace_rejects_bad_shapes_and_nonfinite_inputs():
     np.testing.assert_allclose(packed["state"], dense["state"])
 
 
+def test_native_polar_axis_rays_escape_and_match_python():
+    pi = math.pi
+    cases = (
+        (0.0, 0.0, (0.0, 1.0, 0.0), pi),
+        (0.0, 0.0, (0.0, -1.0, 0.0), 0.0),
+        (1.0, 0.9, (0.0, 1.0, 0.0), None),
+        (1.0, 0.9, (0.0, -1.0, 0.0), None),
+        (1.0, 0.0, (0.0, 1.0, 0.0), None),
+        (1.0, 0.0, (0.0, -1.0, 0.0), None),
+    )
+    for M, a, direction, expected_theta in cases:
+        py_camera = PyObserver.from_bl(Event(M, a, 10.0), "zamo")
+        native_camera = native.CartesianObserver.from_bl(M, a, 10.0)
+        direction = np.asarray(direction, dtype=float)
+        py_ray = py_trace_launch(
+            py_camera,
+            py_camera.launch(direction).p_cov,
+            rtol=VALIDATION_RTOL,
+            atol=VALIDATION_ATOL,
+        )
+        native_ray = native.trace_observer(
+            native_camera, direction, rtol=VALIDATION_RTOL, atol=VALIDATION_ATOL
+        )
+        assert py_ray.ray_class == "escaped" and py_ray.failure is None
+        assert native_ray["ray_class"] == "escaped" and native_ray["failure"] is None
+        assert native_ray["theta"] is not None and native_ray["phi"] is not None
+        assert great_circle(native_ray["theta"], native_ray["phi"], py_ray.theta, py_ray.phi) < V3_ANGLE
+        if expected_theta is not None:
+            assert py_ray.theta == pytest.approx(expected_theta, abs=1e-12)
+            assert native_ray["theta"] == pytest.approx(expected_theta, abs=1e-12)
+
+
 def test_native_horizon_crossing_and_nfev_budget():
     geometry = native.Geometry(1.0, 0.9, 0.0)
     state = np.array([0.0, 3.0, 0.9, 0.0, -1.0, -1.0, 0.0, 0.0])

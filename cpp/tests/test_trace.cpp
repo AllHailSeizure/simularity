@@ -3,6 +3,7 @@
 #include "simularity/constants.hpp"
 #include "simularity/geometry.hpp"
 #include "simularity/hamiltonian.hpp"
+#include "simularity/tail.hpp"
 #include "simularity/trace.hpp"
 
 #include <array>
@@ -339,6 +340,66 @@ int main() {
             retried.diagnostics->n_steps > sampled_obs.diagnostics->n_steps,
             "looser capture tolerances take the conservation retry path"
         );
+    }
+
+    {
+        const double pi = 3.14159265358979323846;
+        TraceOptions polar_opt;
+        const CartesianObserver flat_camera = CartesianObserver::from_bl(0.0, 0.0, 10.0);
+        const CartesianTraceResult south =
+            trace_observer(flat_camera, Vec3{0.0, 1.0, 0.0}, polar_opt);
+        check(south.ray_class == "escaped" && !south.failure.has_value(),
+              "flat south-pole ray escapes");
+        check(south.theta.has_value() && south.phi.has_value(), "flat south-pole sky is finite");
+        check_near(*south.theta, pi, 1e-12, "flat +y ray returns the south pole");
+
+        const CartesianTraceResult north =
+            trace_observer(flat_camera, Vec3{0.0, -1.0, 0.0}, polar_opt);
+        check(north.ray_class == "escaped" && !north.failure.has_value(),
+              "flat north-pole ray escapes");
+        check(north.theta.has_value() && north.phi.has_value(), "flat north-pole sky is finite");
+        check_near(*north.theta, 0.0, 1e-12, "flat -y ray returns the north pole");
+
+        const CartesianObserver kerr_camera = CartesianObserver::from_bl(1.0, 0.9, 10.0);
+        const CartesianTraceResult kerr_south =
+            trace_observer(kerr_camera, Vec3{0.0, 1.0, 0.0}, polar_opt);
+        check(kerr_south.ray_class == "escaped" && !kerr_south.failure.has_value(),
+              "Kerr polar-axis +y ray escapes");
+        check(kerr_south.theta.has_value() && std::isfinite(*kerr_south.theta),
+              "Kerr polar-axis +y sky is finite");
+        const CartesianTraceResult kerr_north =
+            trace_observer(kerr_camera, Vec3{0.0, -1.0, 0.0}, polar_opt);
+        check(kerr_north.ray_class == "escaped" && !kerr_north.failure.has_value(),
+              "Kerr polar-axis -y ray escapes");
+        check(kerr_north.theta.has_value() && std::isfinite(*kerr_north.theta),
+              "Kerr polar-axis -y sky is finite");
+
+        const TailResult flat_south_tail = extend_to_infinity(
+            0.0, 0.0, 1.0, 0.0, 100.0, 100.0, 200.0, 3.0915717967840233, 0.0, -10.0, 1e-13, 1e-14
+        );
+        check(flat_south_tail.reached_u0, "flat south tail reaches u = 0");
+        check_near(flat_south_tail.theta, pi, 1e-12, "flat south tail returns the south pole");
+        const TailResult flat_north_tail = extend_to_infinity(
+            0.0, 0.0, 1.0, 0.0, 100.0, 100.0, 200.0, 0.050020856805769953, 0.0, 10.0, 1e-13, 1e-14
+        );
+        check(flat_north_tail.reached_u0, "flat north tail reaches u = 0");
+        check_near(flat_north_tail.theta, 0.0, 1e-12, "flat north tail returns the north pole");
+
+        const TailResult kerr_south_tail = extend_to_infinity(
+            1.0, 0.9, 1.0, 0.0, 100.0, 100.0, 200.0, 3.0915717967840233, 0.0, -10.0, 1e-13, 1e-14
+        );
+        check(kerr_south_tail.reached_u0, "Kerr south-aimed tail reaches u = 0");
+        check(std::isfinite(kerr_south_tail.theta), "Kerr south-aimed tail sky is finite");
+        const TailResult kerr_north_tail = extend_to_infinity(
+            1.0, 0.9, 1.0, 0.0, 100.0, 100.0, 200.0, 0.050020856805769953, 0.0, 10.0, 1e-13, 1e-14
+        );
+        check(kerr_north_tail.reached_u0, "Kerr north-aimed tail reaches u = 0");
+        check(std::isfinite(kerr_north_tail.theta), "Kerr north-aimed tail sky is finite");
+        const TailResult schw_south_tail = extend_to_infinity(
+            1.0, 0.0, 1.0, 0.0, 100.0, 100.0, 200.0, 3.0915717967840233, 0.0, -10.0, 1e-13, 1e-14
+        );
+        check(schw_south_tail.reached_u0, "Schwarzschild south-aimed tail reaches u = 0");
+        check(std::isfinite(schw_south_tail.theta), "Schwarzschild south-aimed tail sky is finite");
     }
 
     TraceOptions bad = topt;

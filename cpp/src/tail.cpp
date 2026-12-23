@@ -154,6 +154,23 @@ TailResult extend_to_infinity(
             const double ds = 2.0 * kPoleEpsilon / speed;
             std::vector<double> rates;
             field(y, hemisphere, rates);
+            const double u = y[0];
+            const double du = rates[0];
+            // The analytic nudge is not an ODE event. If u = 0 falls inside
+            // that step, keep the infinity endpoint and the polar sky.
+            if (u <= 0.0 || (du < 0.0 && u + ds * du <= 0.0)) {
+                const double ds_inf = (u > 0.0 && du < 0.0) ? -u / du : 0.0;
+                for (int i = 0; i < 5; ++i) {
+                    y[static_cast<size_t>(i)] += ds_inf * rates[static_cast<size_t>(i)];
+                }
+                y[0] = 0.0;
+                y[2] = 0.0;
+                lam += ds_inf;
+                reached = true;
+                w_final = y[1];
+                result.pole_crossings += 1;
+                break;
+            }
             for (int i = 0; i < 5; ++i) {
                 y[static_cast<size_t>(i)] += ds * rates[static_cast<size_t>(i)];
             }
