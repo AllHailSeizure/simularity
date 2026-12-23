@@ -46,6 +46,15 @@ HISTORICAL_M3_MD = ROOT / "reports" / "m3_timing.md"
 FIXED_CHEAP = {"name": "mid", "rtol": 1e-10, "atol": 1e-12}
 
 
+def fixed_cheap_passed(calibration: dict, cheap: dict | None = None) -> bool:
+    """Return whether the fixed head-to-head cheap rung passed calibration."""
+    target = FIXED_CHEAP if cheap is None else cheap
+    for row in calibration.get("candidates") or []:
+        if row.get("name") == target["name"]:
+            return bool(row.get("passed"))
+    return False
+
+
 def load_historical_m3(path: Path | None = None) -> dict | None:
     """Load the committed #35 timing JSON when it is present."""
     target = HISTORICAL_M3_JSON if path is None else path
@@ -756,8 +765,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     write_reports(payload, args.output, args.json)
     print(write_markdown(payload), end="")
-    python_ok = payload["calibration"]["python"]["chosen"] is not None
-    cpp_ok = payload["calibration"]["cpp"]["chosen"] is not None
+    python_ok = fixed_cheap_passed(payload["calibration"]["python"], payload["cheap"])
+    cpp_ok = fixed_cheap_passed(payload["calibration"]["cpp"], payload["cheap"])
     return 0 if python_ok and cpp_ok else 1
 
 

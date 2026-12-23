@@ -8,6 +8,7 @@ from pathlib import Path
 from m3.benchmark import hardware_record, speedup_factor
 from m3.native_benchmark import (
     FIXED_CHEAP,
+    fixed_cheap_passed,
     historical_m3_summary,
     load_historical_m3,
     run_native_benchmark,
@@ -32,6 +33,20 @@ def test_hardware_record_includes_core_counts_and_compiler():
     assert record["workers"] == 2
 
 
+def test_fixed_cheap_passed_requires_the_measured_rung():
+    calibration = {
+        "chosen": {"name": "strict", "rtol": 1e-11, "atol": 1e-13},
+        "candidates": [
+            {"name": "mid", "passed": False},
+            {"name": "strict", "passed": True},
+        ],
+    }
+    assert fixed_cheap_passed(calibration) is False
+    calibration["candidates"][0]["passed"] = True
+    assert fixed_cheap_passed(calibration) is True
+    assert fixed_cheap_passed({"candidates": []}) is False
+
+
 def test_historical_m3_summary_reads_committed_baseline():
     payload = load_historical_m3(Path("reports/m3_timing.json"))
     summary = historical_m3_summary(payload)
@@ -54,6 +69,8 @@ def test_fast_head_to_head_writes_measured_reports(tmp_path):
     assert data["hardware"]["logical_cores"] >= 1
     assert data["calibration"]["python"]["chosen"] is not None
     assert data["calibration"]["cpp"]["chosen"] is not None
+    assert fixed_cheap_passed(data["calibration"]["python"], data["cheap"])
+    assert fixed_cheap_passed(data["calibration"]["cpp"], data["cheap"])
     assert data["matched"]["configs"]
     totals = data["matched"]["totals"]
     assert totals["speedup_wall"] == totals["python_wall_seconds"] / totals["cpp_wall_seconds"]
