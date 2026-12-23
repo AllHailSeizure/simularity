@@ -352,6 +352,7 @@ def render_frame(
     phi = np.full((size, size), np.nan)
     totals = _empty_totals()
     wall_started = time.perf_counter()
+    cpu_started = time.process_time()
     if backend == "cpp" and chart == "kerr-schild":
         event = Event(M, a, r_o, theta_o, phi_o, charge)
         camera = CartesianObserver.from_bl(event, model, beta)
@@ -367,6 +368,9 @@ def render_frame(
             workers=workers,
         )
         wall = time.perf_counter() - wall_started
+        # process_time sums CPU across threads, so serial work and idle
+        # workers are not charged as wall * requested workers.
+        core = time.process_time() - cpu_started
         pixels = size * size
         classes = data["ray_class"]
         n_escaped = int(np.sum(classes == "escaped"))
@@ -386,8 +390,8 @@ def render_frame(
             "theta": data["theta"],
             "phi": data["phi"],
             "wall_seconds": wall,
-            "core_seconds": wall * workers,
-            "core_hours": core_hours(wall * workers),
+            "core_seconds": core,
+            "core_hours": core_hours(core),
             "n_pixels": pixels,
             "n_captured": n_captured,
             "n_critical": n_critical,
@@ -396,9 +400,9 @@ def render_frame(
             "n_steps": 0,
             "n_eval": 0,
             "seconds_per_pixel_wall": per_pixel(wall, pixels),
-            "seconds_per_pixel_core": per_pixel(wall * workers, pixels),
+            "seconds_per_pixel_core": per_pixel(core, pixels),
             "seconds_per_escaped_wall": per_escaped(wall, n_escaped),
-            "seconds_per_escaped_core": per_escaped(wall * workers, n_escaped),
+            "seconds_per_escaped_core": per_escaped(core, n_escaped),
             "unresolved": unresolved,
             "ray_mix": {
                 "escaped": n_escaped,

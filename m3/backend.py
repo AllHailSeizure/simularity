@@ -130,37 +130,47 @@ def result_from_native(payload: dict, *, chart: str = CHART_KERR_SCHILD) -> Cart
     )
 
 
+def _batch_value(batch: dict, key: str, index: int, default):
+    values = batch.get(key)
+    if values is None:
+        return default
+    return values[index]
+
+
 def _result_from_batch_row(batch: dict, index: int) -> CartesianTraceResult:
-    diagnostics = CartesianDiagnostics(
-        rtol_requested=0.0,
-        rtol_effective=0.0,
-        atol=[0.0],
-        scipy_version="C++20",
-        orientation="backward",
-        n_steps=int(batch["n_steps"][index]),
-        n_eval=int(batch["n_eval"][index]),
-        null_max=float(batch["null_max"][index]),
-        e_max_abs=float(batch["e_max_abs"][index]),
-        l_max_abs=float(batch["l_max_abs"][index]),
-        q_max_abs=float(batch["q_max_abs"][index]),
-    )
-    if diagnostics.n_eval <= 0:
-        diagnostics = None
-    failure = batch["failure"][index]
+    diagnostics = None
+    if "n_eval" in batch or "n_steps" in batch:
+        n_eval = int(_batch_value(batch, "n_eval", index, 0))
+        n_steps = int(_batch_value(batch, "n_steps", index, 0))
+        if n_eval > 0:
+            diagnostics = CartesianDiagnostics(
+                rtol_requested=0.0,
+                rtol_effective=0.0,
+                atol=[0.0],
+                scipy_version="SciPy" if batch.get("backend") == BACKEND_PYTHON else "C++20",
+                orientation="backward",
+                n_steps=n_steps,
+                n_eval=n_eval,
+                null_max=float(_batch_value(batch, "null_max", index, 0.0)),
+                e_max_abs=float(_batch_value(batch, "e_max_abs", index, 0.0)),
+                l_max_abs=float(_batch_value(batch, "l_max_abs", index, 0.0)),
+                q_max_abs=float(_batch_value(batch, "q_max_abs", index, 0.0)),
+            )
+    failure = _batch_value(batch, "failure", index, None)
     if failure is not None:
         failure = str(failure)
-    turn = _optional_float(batch["turn"][index])
+    turn = _optional_float(_batch_value(batch, "turn", index, None))
     return CartesianTraceResult(
         ray_class=str(batch["ray_class"][index]),
-        theta=_optional_float(batch["theta"][index]),
-        phi=_optional_float(batch["phi"][index]),
+        theta=_optional_float(_batch_value(batch, "theta", index, None)),
+        phi=_optional_float(_batch_value(batch, "phi", index, None)),
         turn=turn,
         failure=failure,
         diagnostics=diagnostics,
-        E=float(batch["E"][index]),
-        L=float(batch["L"][index]),
-        Q=float(batch["Q"][index]),
-        K=float(batch["K"][index]),
+        E=float(_batch_value(batch, "E", index, 0.0)),
+        L=float(_batch_value(batch, "L", index, 0.0)),
+        Q=float(_batch_value(batch, "Q", index, 0.0)),
+        K=float(_batch_value(batch, "K", index, 0.0)),
         chart=CHART_KERR_SCHILD,
     )
 
@@ -283,6 +293,12 @@ def trace_batch(
         ]
         n = len(rays)
         nan = float("nan")
+
+        def _diag(ray, name, default=0.0):
+            if ray.diagnostics is None:
+                return default
+            return getattr(ray.diagnostics, name, default)
+
         return {
             "ray_class": np.array([ray.ray_class for ray in rays], dtype="U10"),
             "theta": np.array([nan if ray.theta is None else ray.theta for ray in rays], dtype=float),
@@ -303,6 +319,12 @@ def trace_batch(
             "L": np.array([ray.L for ray in rays], dtype=float),
             "Q": np.array([ray.Q for ray in rays], dtype=float),
             "K": np.array([ray.K for ray in rays], dtype=float),
+            "n_steps": np.array([int(_diag(ray, "n_steps", 0)) for ray in rays], dtype=int),
+            "n_eval": np.array([int(_diag(ray, "n_eval", 0)) for ray in rays], dtype=int),
+            "null_max": np.array([float(_diag(ray, "null_max", 0.0)) for ray in rays], dtype=float),
+            "e_max_abs": np.array([float(_diag(ray, "e_max_abs", 0.0)) for ray in rays], dtype=float),
+            "l_max_abs": np.array([float(_diag(ray, "l_max_abs", 0.0)) for ray in rays], dtype=float),
+            "q_max_abs": np.array([float(_diag(ray, "q_max_abs", 0.0)) for ray in rays], dtype=float),
             "failure": [ray.failure for ray in rays],
             "workers": 1,
             "backend": backend,

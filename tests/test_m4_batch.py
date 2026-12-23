@@ -9,7 +9,7 @@ import pytest
 
 from m1.settings import V3_ANGLE, VALIDATION_ATOL, VALIDATION_RTOL
 from m2.observer import Event
-from m3.backend import require_backend, trace_batch, trace_observer
+from m3.backend import require_backend, results_from_batch, trace_batch, trace_observer
 from m3.camera import CartesianObserver
 from m3.render import render, trace
 from m3.validate import validate
@@ -150,6 +150,29 @@ def test_python_backend_batch_stays_independent():
     assert batch["backend"] == "python"
     assert batch["n"] == len(_directions())
     assert set(batch["ray_class"]) <= {"escaped", "captured", "critical", "unresolved"}
+    for key in ("n_steps", "n_eval", "null_max", "e_max_abs", "l_max_abs", "q_max_abs"):
+        assert key in batch
+        assert len(batch[key]) == batch["n"]
+
+
+def test_results_from_batch_accepts_python_and_cpp_backends():
+    camera = _camera()
+    directions = _directions()
+    for backend in ("python", "cpp"):
+        batch = trace_batch(camera, directions, backend=backend, workers=2, rtol=1e-10, atol=1e-12)
+        rays = results_from_batch(batch)
+        assert len(rays) == len(directions)
+        assert [ray.ray_class for ray in rays] == list(batch["ray_class"])
+        assert any(ray.diagnostics is not None and ray.diagnostics.n_eval > 0 for ray in rays)
+        empty = trace_batch(camera, np.zeros((0, 3)), backend=backend, workers=2)
+        assert results_from_batch(empty) == []
+    stripped = trace_batch(camera, directions[:1], backend="python", rtol=1e-10, atol=1e-12)
+    for key in ("n_steps", "n_eval", "null_max", "e_max_abs", "l_max_abs", "q_max_abs"):
+        stripped.pop(key)
+    recovered = results_from_batch(stripped)
+    assert len(recovered) == 1
+    assert recovered[0].ray_class == stripped["ray_class"][0]
+    assert recovered[0].diagnostics is None
 
 
 def test_native_observer_preserves_cartesian_event():

@@ -36,10 +36,34 @@ from m3.benchmark import (
     project_full_batch,
     public_metrics,
     render_configuration_frame,
+    render_frame,
     run_benchmark,
     write_markdown,
     write_reports,
 )
+
+
+def test_cpp_core_time_is_not_wall_times_requested_workers():
+    size = 2
+    workers = 16
+    assert workers > size * size
+    frame = render_frame(
+        chart="kerr-schild",
+        size=size,
+        fov=1.0,
+        rtol=1e-8,
+        atol=1e-10,
+        workers=workers,
+        M=1.0,
+        a=0.0,
+        r_o=10.0,
+        theta_o=1.5707963267948966,
+        backend="cpp",
+    )
+    inflated = frame["wall_seconds"] * workers
+    assert frame["core_seconds"] > 0.0
+    assert frame["core_seconds"] < inflated
+    assert frame["core_hours"] == pytest.approx(frame["core_seconds"] / 3600.0)
 
 
 def test_zero_escaped_division_guard():
