@@ -33,6 +33,8 @@ from m5.observables import (
     pinhole_grid,
     pinhole_spacing,
     pixel_solid_angle,
+    planck_energy_shape,
+    planck_specific_intensity,
     trace_disc_image,
 )
 from m5.trace import trace_disc_hit
@@ -183,6 +185,65 @@ def test_continuum_spectrum_conserves_image_flux():
     )
     assert spectrum.integrated_energy_flux == pytest.approx(image_flux, rel=2e-3)
     assert spectrum.photon_flux == pytest.approx(spectrum.energy_flux / spectrum.energy)
+
+
+def test_planck_wien_tail_decays_and_stays_within_bolometric_total():
+    energy = np.linspace(1.0, 2.0, 51)
+    intensity = planck_specific_intensity(energy, 1.0e-9, 1.0)
+    band_flux = float(np.trapezoid(intensity, energy))
+    assert np.all(np.isfinite(intensity))
+    assert np.all(intensity >= 0.0)
+    assert np.max(intensity) == pytest.approx(0.0, abs=1e-30)
+    assert band_flux == pytest.approx(0.0, abs=1e-30)
+    assert band_flux <= 1.0
+
+    # x = E/T = 100 sits in the Wien tail. The old 80-clip grew as E^3.
+    tail_energy = 2.0
+    tail_temperature = 0.02
+    x = tail_energy / tail_temperature
+    expected = tail_energy ** 3 * np.exp(-x) / (1.0 - np.exp(-x))
+    shape = float(planck_energy_shape(tail_energy, tail_temperature))
+    assert shape == pytest.approx(expected, rel=1e-12)
+    assert shape < tail_energy ** 3 / np.expm1(80.0)
+
+    peak = np.linspace(1.0e-4, 8.0, 1200)
+    peak_intensity = planck_specific_intensity(peak, 0.07, 1.0)
+    peak_flux = float(np.trapezoid(peak_intensity, peak))
+    assert peak_flux == pytest.approx(1.0, rel=2e-3)
+    assert peak_flux <= 1.0 + 1e-12
+
+
+def test_cold_continuum_band_does_not_exceed_bolometric_flux():
+    disc = ThinDisc(1.0, 0.5, 20.0)
+    hit_map = _synthetic_hit_map(size=4, fov=pi / 6)
+    intensity = continuum_bolometric_intensity(hit_map, disc, angular_law="isotropic")
+    bolo_flux = observed_flux(intensity, hit_map.delta_omega)
+    temperature_scale = 1.0e-9 / float(
+        np.max(effective_temperature(disc.M, disc.a_star, hit_map.r))
+    )
+    energy = np.linspace(1.0, 2.0, 51)
+    spectrum = continuum_spectrum(
+        hit_map,
+        disc,
+        energy,
+        temperature_scale=temperature_scale,
+        angular_law="isotropic",
+    )
+    band = energy_band_map(
+        hit_map,
+        1.0,
+        2.0,
+        disc=disc,
+        kind="continuum",
+        temperature_scale=temperature_scale,
+        angular_law="isotropic",
+    )
+    assert bolo_flux > 0.0
+    assert np.all(spectrum.energy_flux == pytest.approx(0.0, abs=1e-30))
+    assert spectrum.integrated_energy_flux == pytest.approx(0.0, abs=1e-30)
+    assert spectrum.integrated_energy_flux <= bolo_flux
+    assert np.all(band == pytest.approx(0.0, abs=1e-30))
+    assert float(np.sum(band)) <= bolo_flux
 
 
 def test_line_band_map_selects_redshift_window():

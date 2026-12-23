@@ -29,6 +29,10 @@ from m5.trace import as_cartesian_observer, trace_disc_hit
 FE_KA_REST_KEV = 6.4
 LAOR_LIMB_DARKENING = 2.06
 _PLANCK_NORM_ENERGY = 64.0
+_PLANCK_WIEN_SWITCH = 80.0
+# float64 exp(-x) underflows near x ≈ 745. Zero the occupation once the
+# Wien factor is already far below any representable spectral contribution.
+_PLANCK_WIEN_CUTOFF = 700.0
 
 
 def _finite(*values: float) -> None:
@@ -118,21 +122,38 @@ def line_emissivity(r, q: float = 3.0):
 
 
 def planck_energy_shape(energy, temperature):
-    """Un-normalised Planck shape ``E^3 / (exp(E/T) - 1)`` with ``k = 1``."""
+    """Un-normalised Planck shape ``E^3 / (exp(E/T) - 1)`` with ``k = 1``.
+
+    Moderate ``x = E/T`` uses ``1 / expm1(x)``. The Wien tail uses
+    ``exp(-x) / (1 - exp(-x))``, or zero once ``x`` is large enough that
+    the exponential underflows, so the spectrum decays instead of
+    overflowing or growing as ``E^3``.
+    """
     energy_arr = np.asarray(energy, dtype=float)
     temp = np.asarray(temperature, dtype=float)
-    out = np.zeros(np.broadcast(energy_arr, temp).shape, dtype=float)
-    valid = (temp > 0.0) & (energy_arr > 0.0)
+    energy_b, temp_b = np.broadcast_arrays(energy_arr, temp)
+    out = np.zeros(energy_b.shape, dtype=float)
+    valid = (temp_b > 0.0) & (energy_b > 0.0)
     if not np.any(valid):
         return out
     scaled = np.zeros_like(out)
-    np.divide(energy_arr, temp, out=scaled, where=valid)
-    # Wien tail: exp(E/T) overflows harmlessly into a vanishing intensity.
-    exponent = np.minimum(scaled, 80.0)
-    occupation = np.expm1(exponent)
-    shape = np.zeros_like(out)
-    np.divide(np.power(energy_arr, 3), occupation, out=shape, where=valid & (occupation > 0.0))
-    return shape
+    np.divide(energy_b, temp_b, out=scaled, where=valid)
+
+    occupation_inv = np.zeros_like(out)
+    moderate = valid & (scaled <= _PLANCK_WIEN_SWITCH)
+    occupation = np.zeros_like(out)
+    np.expm1(scaled, out=occupation, where=moderate)
+    np.divide(1.0, occupation, out=occupation_inv, where=moderate & (occupation > 0.0))
+
+    tail = valid & (scaled > _PLANCK_WIEN_SWITCH) & (scaled < _PLANCK_WIEN_CUTOFF)
+    decay = np.zeros_like(out)
+    np.exp(-scaled, out=decay, where=tail)
+    np.divide(decay, 1.0 - decay, out=occupation_inv, where=tail)
+
+    cube = np.zeros_like(out)
+    np.power(energy_b, 3.0, out=cube, where=valid & (scaled < _PLANCK_WIEN_CUTOFF))
+    np.multiply(cube, occupation_inv, out=out, where=valid)
+    return out
 
 
 def planck_specific_intensity(energy, temperature, bolometric_intensity):
