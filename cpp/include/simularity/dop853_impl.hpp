@@ -226,6 +226,38 @@ inline bool nearly_same_root(double a, double b) {
     return std::fabs(a - b) <= 1e-14 * std::max({1.0, std::fabs(a), std::fabs(b)});
 }
 
+// Classify an exact sampled zero from the neighbouring event values.
+// A missing neighbour is treated as unknown so start and end samples still
+// use the one-sided approach or departure. Tangencies that return to the
+// same side are rejected for every direction.
+inline bool exact_zero_active(
+    bool have_before,
+    double g_before,
+    bool have_after,
+    double g_after,
+    double direction
+) {
+    bool up = false;
+    bool down = false;
+    if (have_before && have_after) {
+        up = (g_before < 0.0 && g_after >= 0.0) || (g_before <= 0.0 && g_after > 0.0);
+        down = (g_before > 0.0 && g_after <= 0.0) || (g_before >= 0.0 && g_after < 0.0);
+    } else if (have_after) {
+        up = g_after > 0.0;
+        down = g_after < 0.0;
+    } else if (have_before) {
+        up = g_before < 0.0;
+        down = g_before > 0.0;
+    }
+    if (direction > 0.0) {
+        return up;
+    }
+    if (direction < 0.0) {
+        return down;
+    }
+    return up || down;
+}
+
 }  // namespace dop853_detail
 
 inline std::vector<double> dense_event_roots(
@@ -243,6 +275,13 @@ inline std::vector<double> dense_event_roots(
     const double span = segment.t - segment.t_old;
     segment.evaluate(segment.t_old, y_left.data());
     double g_left = event.fn(segment.t_old, y_left.data());
+    bool have_before = false;
+    double g_before = 0.0;
+    auto record_root = [&](double root) {
+        if (roots.empty() || !nearly_same_root(roots.back(), root)) {
+            roots.push_back(root);
+        }
+    };
     for (int i = 1; i < samples; ++i) {
         const double t_right =
             segment.t_old + span * (static_cast<double>(i) / static_cast<double>(samples - 1));
@@ -251,9 +290,12 @@ inline std::vector<double> dense_event_roots(
         const double t_left =
             segment.t_old + span * (static_cast<double>(i - 1) / static_cast<double>(samples - 1));
         if (g_left == 0.0) {
-            if (roots.empty() || !nearly_same_root(roots.back(), t_left)) {
-                roots.push_back(t_left);
+            if (exact_zero_active(have_before, g_before, true, g_right, event.direction)) {
+                record_root(t_left);
             }
+        } else if (g_right == 0.0) {
+            // Defer an exact zero on the right sample so the next neighbour,
+            // or the final-endpoint branch, can classify the local crossing.
         } else if (event_active(g_left, g_right, event.direction)) {
             try {
                 const double root = brentq(
@@ -265,19 +307,18 @@ inline std::vector<double> dense_event_roots(
                     t_left,
                     t_right
                 );
-                if (roots.empty() || !nearly_same_root(roots.back(), root)) {
-                    roots.push_back(root);
-                }
+                record_root(root);
             } catch (const std::exception&) {
             }
         }
+        have_before = true;
+        g_before = g_left;
         g_left = g_right;
         y_left.swap(y_right);
     }
-    if (g_left == 0.0) {
-        if (roots.empty() || !nearly_same_root(roots.back(), segment.t)) {
-            roots.push_back(segment.t);
-        }
+    if (g_left == 0.0
+        && exact_zero_active(have_before, g_before, false, 0.0, event.direction)) {
+        record_root(segment.t);
     }
     return roots;
 }

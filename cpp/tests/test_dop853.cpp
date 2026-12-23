@@ -174,6 +174,100 @@ int main() {
         check(!sol.success, "non-finite initial state is rejected");
     }
 
+    {
+        DenseSegment segment;
+        segment.t_old = 0.0;
+        segment.t = 2.0;
+        segment.n = 1;
+        segment.y_old = {0.0};
+        segment.F.assign(7, 0.0);
+
+        auto event_from = [](auto fn, double direction) {
+            EventSpec event;
+            event.fn = fn;
+            event.direction = direction;
+            event.name = "zero";
+            return event;
+        };
+
+        const auto downward = [](double t, const double*) { return 1.0 - t; };
+        const auto down_up = dense_event_roots(segment, event_from(downward, 1.0), 3);
+        const auto down_down = dense_event_roots(segment, event_from(downward, -1.0), 3);
+        const auto down_either = dense_event_roots(segment, event_from(downward, 0.0), 3);
+        check(down_up.empty(), "exact sampled downward zero is rejected for direction=+1");
+        check(down_down.size() == 1, "exact sampled downward zero is kept for direction=-1");
+        check(down_either.size() == 1, "exact sampled downward zero is kept for direction=0");
+        if (down_down.size() == 1) {
+            check_near(down_down[0], 1.0, 1e-14, "exact sampled downward zero is at t=1");
+        }
+
+        const auto upward = [](double t, const double*) { return t - 1.0; };
+        const auto up_up = dense_event_roots(segment, event_from(upward, 1.0), 3);
+        const auto up_down = dense_event_roots(segment, event_from(upward, -1.0), 3);
+        check(up_up.size() == 1, "exact sampled upward zero is kept for direction=+1");
+        check(up_down.empty(), "exact sampled upward zero is rejected for direction=-1");
+        if (up_up.size() == 1) {
+            check_near(up_up[0], 1.0, 1e-14, "exact sampled upward zero is at t=1");
+        }
+
+        DenseSegment endpoint = segment;
+        endpoint.t = 1.0;
+        const auto end_down = [](double t, const double*) { return 1.0 - t; };
+        const auto end_down_up = dense_event_roots(endpoint, event_from(end_down, 1.0), 3);
+        const auto end_down_down = dense_event_roots(endpoint, event_from(end_down, -1.0), 3);
+        check(end_down_up.empty(), "exact endpoint downward zero is rejected for direction=+1");
+        check(end_down_down.size() == 1, "exact endpoint downward zero is kept for direction=-1");
+        if (end_down_down.size() == 1) {
+            check_near(end_down_down[0], 1.0, 1e-14, "exact endpoint downward zero is at t=1");
+        }
+
+        const auto end_up = [](double t, const double*) { return t - 1.0; };
+        const auto end_up_up = dense_event_roots(endpoint, event_from(end_up, 1.0), 3);
+        const auto end_up_down = dense_event_roots(endpoint, event_from(end_up, -1.0), 3);
+        check(end_up_up.size() == 1, "exact endpoint upward zero is kept for direction=+1");
+        check(end_up_down.empty(), "exact endpoint upward zero is rejected for direction=-1");
+        if (end_up_up.size() == 1) {
+            check_near(end_up_up[0], 1.0, 1e-14, "exact endpoint upward zero is at t=1");
+        }
+
+        const auto tangent = [](double t, const double*) { return (t - 1.0) * (t - 1.0); };
+        const auto graze_up = dense_event_roots(segment, event_from(tangent, 1.0), 3);
+        const auto graze_down = dense_event_roots(segment, event_from(tangent, -1.0), 3);
+        check(graze_up.empty(), "tangent exact zero is rejected for direction=+1");
+        check(graze_down.empty(), "tangent exact zero is rejected for direction=-1");
+
+        // y = (t-0.5)(t-1.5) starts and ends positive, so endpoint tests miss
+        // both zeros. samples=5 lands exactly on t=0.5 and t=1.5.
+        OdeRhs double_cross = [](double, const double* y, double* f) {
+            f[0] = y[1];
+            f[1] = 2.0;
+        };
+        Dop853Options scan_options;
+        scan_options.rtol = 1e-12;
+        scan_options.atol = 1e-14;
+        scan_options.t_bound = 2.0;
+        scan_options.max_step = 2.0;
+        EventSpec scan_up = event_from([](double, const double* y) { return y[0]; }, 1.0);
+        scan_up.terminal = true;
+        scan_up.scan_dense = true;
+        scan_up.dense_samples = 5;
+        const Dop853Result upward_hit =
+            integrate_dop853(double_cross, 0.0, {0.75, -2.0}, scan_options, {scan_up});
+        check(upward_hit.success && upward_hit.event == "zero",
+              "scan_dense skips the downward exact zero when direction=+1");
+        check_near(upward_hit.t, 1.5, 1e-8, "direction=+1 stops at the upward exact zero");
+
+        EventSpec scan_down = event_from([](double, const double* y) { return y[0]; }, -1.0);
+        scan_down.terminal = true;
+        scan_down.scan_dense = true;
+        scan_down.dense_samples = 5;
+        const Dop853Result downward_hit =
+            integrate_dop853(double_cross, 0.0, {0.75, -2.0}, scan_options, {scan_down});
+        check(downward_hit.success && downward_hit.event == "zero",
+              "scan_dense terminates on the downward exact sampled zero");
+        check_near(downward_hit.t, 0.5, 1e-8, "direction=-1 stops at the downward exact zero");
+    }
+
     if (g_failures) {
         std::cerr << g_failures << " DOP853 checks failed\n";
         return 1;
