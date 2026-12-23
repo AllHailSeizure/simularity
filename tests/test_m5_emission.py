@@ -477,6 +477,57 @@ def test_isotropic_and_limb_darkened_line_profiles_differ():
     assert iso_peak > 0.0 and dark_peak > 0.0
 
 
+def _with_hit_map(hit_map, *, hit=None, delta_omega=None):
+    return DiscHitMap(
+        hit_map.hit if hit is None else hit,
+        hit_map.r,
+        hit_map.phi,
+        hit_map.g,
+        hit_map.mu_em,
+        hit_map.order,
+        hit_map.x,
+        hit_map.y,
+        hit_map.delta_omega if delta_omega is None else delta_omega,
+        hit_map.fov,
+    )
+
+
+def test_smoothing_preserves_component_flux_and_linearity():
+    energy = np.linspace(1.0, 10.0, 901)
+    assert energy[1] - energy[0] == pytest.approx(0.01)
+    size = 4
+    redshifts = np.full((size, size), 1.0 / FE_KA_REST_KEV)
+    redshifts[:, size // 2 :] = 1.0
+    combined = _synthetic_hit_map(size=size, redshifts=redshifts, fov=pi / 6)
+    left = np.isclose(combined.g * FE_KA_REST_KEV, 1.0)
+    right = ~left
+    omega = combined.delta_omega.copy()
+    left_flux = line_spectrum(
+        _with_hit_map(combined, hit=left), energy, smoothing_sigma=0.0
+    ).integrated_energy_flux
+    right_flux = line_spectrum(
+        _with_hit_map(combined, hit=right), energy, smoothing_sigma=0.0
+    ).integrated_energy_flux
+    omega[left] /= left_flux
+    omega[right] /= right_flux
+    map_ab = _with_hit_map(combined, delta_omega=omega)
+    map_a = _with_hit_map(combined, hit=left, delta_omega=omega)
+    map_b = _with_hit_map(combined, hit=right, delta_omega=omega)
+    raw_a = line_spectrum(map_a, energy, smoothing_sigma=0.0)
+    raw_b = line_spectrum(map_b, energy, smoothing_sigma=0.0)
+    smooth_a = line_spectrum(map_a, energy, smoothing_sigma=0.2)
+    smooth_b = line_spectrum(map_b, energy, smoothing_sigma=0.2)
+    smooth_ab = line_spectrum(map_ab, energy, smoothing_sigma=0.2)
+    assert raw_a.integrated_energy_flux == pytest.approx(1.0, rel=1e-12, abs=1e-14)
+    assert raw_b.integrated_energy_flux == pytest.approx(1.0, rel=1e-12, abs=1e-14)
+    assert smooth_a.integrated_energy_flux == pytest.approx(1.0, rel=1e-12, abs=1e-14)
+    assert smooth_b.integrated_energy_flux == pytest.approx(1.0, rel=1e-12, abs=1e-14)
+    assert smooth_ab.energy_flux == pytest.approx(
+        smooth_a.energy_flux + smooth_b.energy_flux, rel=1e-12, abs=1e-14
+    )
+    assert smooth_ab.integrated_energy_flux == pytest.approx(2.0, rel=1e-12, abs=1e-14)
+
+
 def test_smoothing_suppresses_blue_horn_comb_aliasing():
     size = 8
     redshifts = np.full((size, size), 0.82)

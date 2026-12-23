@@ -399,19 +399,39 @@ def _energy_grid(energy) -> np.ndarray:
     return grid
 
 
+def _trapezoid_weights(energy: np.ndarray) -> np.ndarray:
+    """Trapezoidal quadrature weights for a strictly increasing grid."""
+    weights = np.empty_like(energy, dtype=float)
+    weights[0] = 0.5 * (energy[1] - energy[0])
+    weights[-1] = 0.5 * (energy[-1] - energy[-2])
+    if energy.size > 2:
+        weights[1:-1] = 0.5 * (energy[2:] - energy[:-2])
+    return weights
+
+
 def _smooth_spectrum(energy: np.ndarray, flux: np.ndarray, sigma: float) -> np.ndarray:
+    """Redistribute each source node with a unit-integral Gaussian.
+
+    The kernel centred on ``E_src`` is normalised with the grid's
+    trapezoidal weights so ``∫ K(E_out; E_src) dE_out = 1``. Each source
+    then contributes its integrated flux ``F(E_src) ΔE_src``, which keeps
+    the smoother linear and preserves every component's integral without
+    a global rescaling of the combined spectrum.
+    """
     if sigma <= 0.0:
         return flux
+    measure = _trapezoid_weights(energy)
+    source = flux * measure
     smoothed = np.zeros_like(flux)
     for index, centre in enumerate(energy):
+        weight = source[index]
+        if weight == 0.0:
+            continue
         kernel = np.exp(-0.5 * np.square((energy - centre) / sigma))
-        kernel /= np.trapezoid(kernel, energy)
-        smoothed[index] = np.trapezoid(flux * kernel, energy)
-    # Restore the unsmoothed integral so flux conservation survives smoothing.
-    raw = np.trapezoid(flux, energy)
-    cooked = np.trapezoid(smoothed, energy)
-    if cooked > 0.0:
-        smoothed *= raw / cooked
+        norm = float(np.dot(kernel, measure))
+        if norm <= 0.0:
+            continue
+        smoothed += weight * (kernel / norm)
     return smoothed
 
 
@@ -442,10 +462,7 @@ def _deposit_line(energy: np.ndarray, centres: np.ndarray, weights: np.ndarray) 
     deposited = np.zeros_like(energy)
     np.add.at(deposited, indexes, weights * (1.0 - frac))
     np.add.at(deposited, indexes + 1, weights * frac)
-    measure = np.empty_like(energy)
-    measure[0] = 0.5 * (energy[1] - energy[0])
-    measure[-1] = 0.5 * (energy[-1] - energy[-2])
-    measure[1:-1] = 0.5 * (energy[2:] - energy[:-2])
+    measure = _trapezoid_weights(energy)
     np.divide(deposited, measure, out=density, where=measure > 0.0)
     return density
 
