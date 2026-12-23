@@ -203,6 +203,58 @@ def test_line_band_map_selects_redshift_window():
     assert np.sum(band) > 0.0
 
 
+def test_out_of_range_line_centres_are_excluded_from_spectrum():
+    hit_map = _synthetic_hit_map(size=3, redshifts=np.ones((3, 3)), fov=pi / 6)
+    energy = np.linspace(1.0, 2.0, 51)
+    raw = line_spectrum(hit_map, energy, rest_energy=FE_KA_REST_KEV, smoothing_sigma=0.0)
+    smooth = line_spectrum(hit_map, energy, rest_energy=FE_KA_REST_KEV, smoothing_sigma=0.05)
+    assert np.all(raw.energy_flux == 0.0)
+    assert np.all(raw.photon_flux == 0.0)
+    assert raw.integrated_energy_flux == 0.0
+    assert np.all(smooth.energy_flux == 0.0)
+    assert np.all(smooth.photon_flux == 0.0)
+    assert smooth.integrated_energy_flux == 0.0
+    band = energy_band_map(hit_map, 1.0, 2.0, kind="line", rest_energy=FE_KA_REST_KEV)
+    assert np.all(band == 0.0)
+
+
+def test_partial_range_spectrum_matches_energy_band_map():
+    redshifts = np.array(
+        [
+            [0.60, 0.70, 0.80],
+            [0.90, 1.00, 1.10],
+            [1.15, 1.20, 1.30],
+        ]
+    )
+    hit_map = _synthetic_hit_map(size=3, redshifts=redshifts, fov=pi / 6)
+    energy_min, energy_max = 5.5, 6.6
+    band = energy_band_map(
+        hit_map, energy_min, energy_max, kind="line", rest_energy=FE_KA_REST_KEV
+    )
+    energy = np.linspace(energy_min, energy_max, 221)
+    raw = line_spectrum(hit_map, energy, rest_energy=FE_KA_REST_KEV, smoothing_sigma=0.0)
+    smooth = line_spectrum(hit_map, energy, rest_energy=FE_KA_REST_KEV, smoothing_sigma=0.04)
+    band_flux = float(np.sum(band))
+    observed = redshifts * FE_KA_REST_KEV
+    assert band_flux > 0.0
+    assert np.any((observed < energy_min) | (observed > energy_max))
+    assert raw.integrated_energy_flux == pytest.approx(band_flux, rel=1e-12, abs=1e-14)
+    assert smooth.integrated_energy_flux == pytest.approx(band_flux, rel=1e-12, abs=1e-14)
+    # Lines below the partial grid must not pile onto the left endpoint.
+    left_only = line_spectrum(
+        _synthetic_hit_map(size=3, redshifts=np.full((3, 3), 0.60), fov=pi / 6),
+        energy,
+        rest_energy=FE_KA_REST_KEV,
+    )
+    assert np.all(left_only.energy_flux == 0.0)
+    right_only = line_spectrum(
+        _synthetic_hit_map(size=3, redshifts=np.full((3, 3), 1.30), fov=pi / 6),
+        energy,
+        rest_energy=FE_KA_REST_KEV,
+    )
+    assert np.all(right_only.energy_flux == 0.0)
+
+
 def test_isotropic_and_limb_darkened_line_profiles_differ():
     mus = np.linspace(0.15, 0.95, 36).reshape(6, 6)
     redshifts = np.linspace(0.6, 1.2, 36).reshape(6, 6)

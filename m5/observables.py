@@ -304,19 +304,27 @@ def _smooth_spectrum(energy: np.ndarray, flux: np.ndarray, sigma: float) -> np.n
 def _deposit_line(energy: np.ndarray, centres: np.ndarray, weights: np.ndarray) -> np.ndarray:
     """Deposit integrated line weights onto an energy grid as a density.
 
-    Each delta is split linearly across the neighbouring nodes. Dividing by
-    the trapezoidal measure of each node makes ``∫ F(E) dE`` recover the
-    deposited weight exactly.
+    Centres outside ``[energy[0], energy[-1]]`` are excluded. Each remaining
+    delta is split linearly across the neighbouring nodes. Dividing by the
+    trapezoidal measure of each node makes ``∫ F(E) dE`` recover the
+    deposited in-range weight exactly.
     """
     density = np.zeros_like(energy)
     if centres.size == 0:
         return density
-    indexes = np.searchsorted(energy, centres) - 1
+    # Drop lines outside the requested grid. Clipping those centres would
+    # pile their flux onto the nearest endpoint and invent a band-edge peak.
+    in_range = (centres >= energy[0]) & (centres <= energy[-1])
+    centres = centres[in_range]
+    weights = weights[in_range]
+    if centres.size == 0:
+        return density
+    indexes = np.searchsorted(energy, centres, side="right") - 1
     indexes = np.clip(indexes, 0, energy.size - 2)
     left = energy[indexes]
     right = energy[indexes + 1]
     span = right - left
-    frac = np.clip((centres - left) / span, 0.0, 1.0)
+    frac = (centres - left) / span
     deposited = np.zeros_like(energy)
     np.add.at(deposited, indexes, weights * (1.0 - frac))
     np.add.at(deposited, indexes + 1, weights * frac)
