@@ -8,7 +8,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from m1.camera import pinhole_xy
 from m1.configs import CONFIGS
+from m3.backend import trace_batch
 from m3.benchmark import (
     CHEAP_CANDIDATES,
     HISTORICAL_M1,
@@ -36,10 +38,66 @@ from m3.benchmark import (
     project_full_batch,
     public_metrics,
     render_configuration_frame,
+    render_frame,
     run_benchmark,
     write_markdown,
     write_reports,
 )
+
+
+def test_cpp_core_time_is_not_wall_times_requested_workers():
+    size = 2
+    workers = 16
+    assert workers > size * size
+    frame = render_frame(
+        chart="kerr-schild",
+        size=size,
+        fov=1.0,
+        rtol=1e-8,
+        atol=1e-10,
+        workers=workers,
+        M=1.0,
+        a=0.0,
+        r_o=10.0,
+        theta_o=1.5707963267948966,
+        backend="cpp",
+    )
+    inflated = frame["wall_seconds"] * workers
+    assert frame["core_seconds"] > 0.0
+    assert frame["core_seconds"] < inflated
+    assert frame["core_hours"] == pytest.approx(frame["core_seconds"] / 3600.0)
+
+
+def test_cpp_benchmark_preserves_native_integration_counts():
+    cfg = CONFIGS["C1"]
+    size = 4
+    rtol = 1e-8
+    atol = 1e-10
+    workers = 2
+    frame = render_configuration_frame(
+        cfg, size, rtol, atol, workers, "kerr-schild", backend="cpp"
+    )
+    assert frame["n_escaped"] > 0
+    assert frame["n_steps"] > 0
+    assert frame["n_eval"] > 0
+
+    camera = configuration_camera(cfg)
+    directions = np.empty((size * size, 3), dtype=float)
+    index = 0
+    for j, i in np.ndindex((size, size)):
+        x, y = pinhole_xy(i, j, size, size, cfg.fov)
+        direction = np.array([-1.0, -y, x], dtype=float)
+        directions[index] = direction / np.linalg.norm(direction)
+        index += 1
+    batch = trace_batch(
+        camera, directions, workers=workers, rtol=rtol, atol=atol, backend="cpp"
+    )
+    assert frame["n_steps"] == int(np.sum(batch["n_steps"]))
+    assert frame["n_eval"] == int(np.sum(batch["n_eval"]))
+
+    metrics = public_metrics(frame)
+    assert metrics["n_steps"] == frame["n_steps"]
+    assert metrics["n_eval"] == frame["n_eval"]
 
 
 def test_zero_escaped_division_guard():
@@ -202,8 +260,103 @@ def test_m2_views_include_d10_d11_and_outward_companions():
     assert d11["outward"] is True and d11["model"] == "infall"
 
 
+def test_cpp_profile_uses_native_engine(monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise AssertionError("backend='cpp' profile must not call the Python tracer")
+
+    monkeypatch.setattr("m3.benchmark.trace_launch", boom)
+    monkeypatch.setattr("m3.trace.trace_launch", boom)
+    profile = profile_inner_loop(rtol=1e-8, atol=1e-10, repeats=1, backend="cpp")
+    assert profile["backend"] == "cpp"
+    assert profile["kind"] == "native-cpp20"
+    assert profile["samples"]
+    assert profile["batches"]
+    assert "native C++20" in " ".join(profile["notes"])
+    assert "SciPy DOP853" not in " ".join(profile["notes"])
+    totals = profile["component_totals"]
+    assert totals["trace_launch_seconds"] > 0.0
+    assert totals["trace_batch_seconds"] > 0.0
+    assert totals["hamiltonian_rhs_seconds"] > 0.0
+    escaped = [sample for sample in profile["samples"] if sample["class"] == "escaped"]
+    assert escaped
+    for sample in escaped:
+        assert sample["n_eval"] > 0
+        assert sample["trace_launch_seconds"] > 0.0
+        assert "cartesian_rhs_seconds" not in sample
+    markdown = write_markdown({
+        "backend": "cpp",
+        "hardware": {
+            "cpu_model": "test",
+            "cpu_count": 1,
+            "workers": 1,
+            "git_revision": "abc",
+            "master_commit": "def",
+            "python": "3.11",
+            "numpy": "1",
+            "scipy": "1",
+            "cache_state": "cold",
+            "platform": "test",
+        },
+        "calibration": {
+            "reference": {"rtol": 1e-10, "atol": 1e-12},
+            "rule": PIXEL_RULE,
+            "size": 4,
+            "configs": ["C3"],
+            "chosen": {"name": "mid", "rtol": 1e-10, "atol": 1e-12},
+            "candidates": [],
+        },
+        "matched": {
+            "size": 4,
+            "rtol": 1e-8,
+            "atol": 1e-10,
+            "workers": 1,
+            "configs": [],
+        },
+        "projection": {
+            "projected_cheap_pass_core_seconds": 1.0,
+            "projected_tight_pass_core_seconds": 1.0,
+            "projected_two_pass_wall_seconds": 1.0,
+            "projected_two_pass_wall_hours": 0.0,
+            "workers": 1,
+            "projected_two_pass_core_hours": 0.0,
+            "wall_seconds_minus_historical_m1": 0.0,
+            "gate": {"decision": "run-full-batch", "reason": "fast"},
+            "assumptions": [],
+        },
+        "profile": profile,
+        "m2": {
+            "sample_names": ["D10"],
+            "sample_size": 4,
+            "projected_two_pass_wall_hours": 0.0,
+            "projected_two_pass_core_hours": 0.0,
+            "range_wall_hours": [0.0, 0.0],
+            "range_core_hours": [0.0, 0.0],
+            "assumptions": [],
+            "cheap_sample": [],
+            "tight_sample": [],
+        },
+        "handoff": {
+            "optimization_worthwhile": False,
+            "assessment": (
+                "The projected native C++20 batch already finishes in a few minutes; "
+                "#8 may still measure a speed-up, but it is not required to unblock a "
+                "short production run."
+            ),
+            "validation": "native C++20 engine",
+            "uncertainty": [],
+            "commands": ["python3 -m m3.benchmark --backend cpp"],
+        },
+    })
+    assert "## Inner-loop profile (native C++20)" in markdown
+    assert "Native camera setup" in markdown
+    assert "SciPy DOP853" not in markdown
+    assert "Same-workload Cartesian RHS" not in markdown
+
+
 def test_profile_and_m2_estimate_on_tiny_inputs():
     profile = profile_inner_loop(rtol=1e-8, atol=1e-10, repeats=1)
+    assert profile["backend"] == "python"
+    assert profile["kind"] == "python-reference"
     assert profile["samples"]
     assert "hamiltonian_rhs_seconds" in profile["component_totals"]
     assert "cProfile" in profile["cprofile"] or "function calls" in profile["cprofile"]
@@ -279,3 +432,29 @@ def test_fast_cli_writes_reports_from_measured_payload(tmp_path):
     # Numbers in the report come from the payload, not from placeholders.
     wall = payload["matched"]["configs"][0]["kerr_schild"]["wall_seconds"]
     assert f"{wall:.3f}" in text
+    assert payload["backend"] == "python"
+    assert payload["profile"]["backend"] == "python"
+    assert "SciPy DOP853" in payload["handoff"]["assessment"] or (
+        "few minutes" in payload["handoff"]["assessment"]
+    )
+
+
+def test_fast_cpp_benchmark_profiles_native_engine_and_labels_assessment():
+    payload = run_benchmark(fast=True, workers=1, backend="cpp")
+    assert payload["backend"] == "cpp"
+    assert payload["profile"]["backend"] == "cpp"
+    assert payload["profile"]["kind"] == "native-cpp20"
+    assert payload["matched"]["configs"]
+    assert payload["matched"]["configs"][0]["kerr_schild"]["n_eval"] > 0
+    assessment = payload["handoff"]["assessment"]
+    assert "SciPy DOP853" not in assessment
+    if payload["handoff"]["optimization_worthwhile"]:
+        assert "native C++20 Hamiltonian RHS and DOP853" in assessment
+    else:
+        assert "native C++20 batch" in assessment
+    markdown = write_markdown(payload)
+    assert "Cartesian backend: `cpp`" in markdown
+    assert "## Inner-loop profile (native C++20)" in markdown
+    assert "python3 -m m3.benchmark --backend cpp" in markdown
+    assert "SciPy DOP853" not in markdown
+    assert "Same-workload Cartesian RHS" not in markdown

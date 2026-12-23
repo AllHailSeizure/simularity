@@ -1,3 +1,4 @@
+#include "simularity/batch.hpp"
 #include "simularity/camera.hpp"
 #include "simularity/charts.hpp"
 #include "simularity/classify.hpp"
@@ -18,6 +19,8 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <vector>
 
 namespace py = pybind11;
 using namespace simularity;
@@ -150,6 +153,153 @@ std::optional<Vec3> optional_beta(const py::object& beta) {
         return std::nullopt;
     }
     return numpy_to_vec3_or_seq(beta);
+}
+
+std::vector<Vec3> numpy_to_directions(const py::array& array) {
+    const ContiguousArray converted = as_contiguous(array);
+    auto buf = converted.request();
+    const auto* ptr = static_cast<const double*>(buf.ptr);
+    if (buf.ndim == 1 && buf.shape[0] == 3) {
+        require_finite_buffer(ptr, 3, "direction");
+        return {Vec3{ptr[0], ptr[1], ptr[2]}};
+    }
+    if (buf.ndim != 2 || buf.shape[1] != 3) {
+        throw std::invalid_argument("directions must have shape (N, 3)");
+    }
+    const py::ssize_t n = buf.shape[0];
+    require_finite_buffer(ptr, n * 3, "directions");
+    std::vector<Vec3> directions(static_cast<size_t>(n));
+    for (py::ssize_t i = 0; i < n; ++i) {
+        directions[static_cast<size_t>(i)] = Vec3{ptr[i * 3], ptr[i * 3 + 1], ptr[i * 3 + 2]};
+    }
+    return directions;
+}
+
+std::vector<Vec4> numpy_to_launches(const py::array& array) {
+    const ContiguousArray converted = as_contiguous(array);
+    auto buf = converted.request();
+    const auto* ptr = static_cast<const double*>(buf.ptr);
+    if (buf.ndim == 1 && buf.shape[0] == 4) {
+        require_finite_buffer(ptr, 4, "launch");
+        return {Vec4{ptr[0], ptr[1], ptr[2], ptr[3]}};
+    }
+    if (buf.ndim != 2 || buf.shape[1] != 4) {
+        throw std::invalid_argument("launches must have shape (N, 4)");
+    }
+    const py::ssize_t n = buf.shape[0];
+    require_finite_buffer(ptr, n * 4, "launches");
+    std::vector<Vec4> launches(static_cast<size_t>(n));
+    for (py::ssize_t i = 0; i < n; ++i) {
+        launches[static_cast<size_t>(i)] = Vec4{ptr[i * 4], ptr[i * 4 + 1], ptr[i * 4 + 2], ptr[i * 4 + 3]};
+    }
+    return launches;
+}
+
+py::dict batch_to_arrays(const BatchTraceResult& batch) {
+    const auto& rays = batch.rays;
+    const py::ssize_t n = static_cast<py::ssize_t>(rays.size());
+    py::array_t<double> theta(n);
+    py::array_t<double> phi(n);
+    py::array_t<double> frequency(n);
+    py::array_t<double> r_min(n);
+    py::array_t<double> turn(n);
+    py::array_t<double> energy(n);
+    py::array_t<double> angular(n);
+    py::array_t<double> carter_q(n);
+    py::array_t<double> carter_k(n);
+    py::array_t<double> null_max(n);
+    py::array_t<double> e_max(n);
+    py::array_t<double> l_max(n);
+    py::array_t<double> q_max(n);
+    py::array_t<int> n_eval(n);
+    py::array_t<int> n_steps(n);
+    py::list ray_class;
+    py::list failure;
+    auto th = theta.mutable_unchecked<1>();
+    auto ph = phi.mutable_unchecked<1>();
+    auto g = frequency.mutable_unchecked<1>();
+    auto rm = r_min.mutable_unchecked<1>();
+    auto tn = turn.mutable_unchecked<1>();
+    auto ee = energy.mutable_unchecked<1>();
+    auto ll = angular.mutable_unchecked<1>();
+    auto qq = carter_q.mutable_unchecked<1>();
+    auto kk = carter_k.mutable_unchecked<1>();
+    auto nm = null_max.mutable_unchecked<1>();
+    auto em = e_max.mutable_unchecked<1>();
+    auto lm = l_max.mutable_unchecked<1>();
+    auto qm = q_max.mutable_unchecked<1>();
+    auto ne = n_eval.mutable_unchecked<1>();
+    auto ns = n_steps.mutable_unchecked<1>();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    for (py::ssize_t i = 0; i < n; ++i) {
+        const CartesianTraceResult& ray = rays[static_cast<size_t>(i)];
+        ray_class.append(ray.ray_class);
+        failure.append(ray.failure.has_value() ? py::cast(*ray.failure) : py::none());
+        th(i) = ray.theta.has_value() ? *ray.theta : nan;
+        ph(i) = ray.phi.has_value() ? *ray.phi : nan;
+        g(i) = ray.frequency;
+        rm(i) = ray.r_min.has_value() ? *ray.r_min : nan;
+        tn(i) = ray.turn.has_value() ? *ray.turn : nan;
+        ee(i) = ray.E;
+        ll(i) = ray.L;
+        qq(i) = ray.Q;
+        kk(i) = ray.K;
+        if (ray.diagnostics.has_value()) {
+            nm(i) = ray.diagnostics->null_max;
+            em(i) = ray.diagnostics->e_max_abs;
+            lm(i) = ray.diagnostics->l_max_abs;
+            qm(i) = ray.diagnostics->q_max_abs;
+            ne(i) = ray.diagnostics->n_eval;
+            ns(i) = ray.diagnostics->n_steps;
+        } else {
+            nm(i) = 0.0;
+            em(i) = 0.0;
+            lm(i) = 0.0;
+            qm(i) = 0.0;
+            ne(i) = 0;
+            ns(i) = 0;
+        }
+    }
+    py::dict out;
+    out["ray_class"] = py::array(ray_class);
+    out["theta"] = theta;
+    out["phi"] = phi;
+    out["frequency"] = frequency;
+    out["r_min"] = r_min;
+    out["turn"] = turn;
+    out["E"] = energy;
+    out["L"] = angular;
+    out["Q"] = carter_q;
+    out["K"] = carter_k;
+    out["null_max"] = null_max;
+    out["e_max_abs"] = e_max;
+    out["l_max_abs"] = l_max;
+    out["q_max_abs"] = q_max;
+    out["n_eval"] = n_eval;
+    out["n_steps"] = n_steps;
+    out["failure"] = failure;
+    out["workers"] = py::none();
+    return out;
+}
+
+TraceOptions batch_trace_options(
+    double rtol,
+    double atol,
+    const py::object& handoff_r,
+    bool sample_captured,
+    double lam_max,
+    int nfev_max
+) {
+    TraceOptions options;
+    options.rtol = rtol;
+    options.atol = atol;
+    if (!handoff_r.is_none()) {
+        options.handoff_r = py::cast<double>(handoff_r);
+    }
+    options.sample_captured = sample_captured;
+    options.lam_max = lam_max;
+    options.nfev_max = nfev_max;
+    return options;
 }
 
 py::dict launch_to_dict(const LocalLaunch& launch) {
@@ -575,6 +725,82 @@ PYBIND11_MODULE(_native, m) {
         },
         py::arg("observer"),
         py::arg("direction"),
+        py::arg("rtol") = 1e-13,
+        py::arg("atol") = 1e-14,
+        py::arg("handoff_r") = py::none(),
+        py::arg("sample_captured") = false,
+        py::arg("lam_max") = 1.0e6,
+        py::arg("nfev_max") = 250000
+    );
+
+    m.def(
+        "hardware_workers",
+        []() {
+            const unsigned int count = std::thread::hardware_concurrency();
+            return count == 0 ? 1 : static_cast<int>(count);
+        }
+    );
+    m.def(
+        "trace_batch",
+        [](const CartesianObserver& observer,
+           const py::array& directions,
+           int workers,
+           double rtol,
+           double atol,
+           const py::object& handoff_r,
+           bool sample_captured,
+           double lam_max,
+           int nfev_max) {
+            const std::vector<Vec3> packed = numpy_to_directions(directions);
+            BatchTraceOptions options;
+            options.workers = workers;
+            options.trace = batch_trace_options(rtol, atol, handoff_r, sample_captured, lam_max, nfev_max);
+            BatchTraceResult traced;
+            {
+                py::gil_scoped_release release;
+                traced = trace_directions_batch(observer, packed, options);
+            }
+            py::dict out = batch_to_arrays(traced);
+            out["workers"] = workers;
+            return out;
+        },
+        py::arg("observer"),
+        py::arg("directions"),
+        py::arg("workers") = 1,
+        py::arg("rtol") = 1e-13,
+        py::arg("atol") = 1e-14,
+        py::arg("handoff_r") = py::none(),
+        py::arg("sample_captured") = false,
+        py::arg("lam_max") = 1.0e6,
+        py::arg("nfev_max") = 250000
+    );
+    m.def(
+        "trace_launch_batch",
+        [](const CartesianObserver& observer,
+           const py::array& launches,
+           int workers,
+           double rtol,
+           double atol,
+           const py::object& handoff_r,
+           bool sample_captured,
+           double lam_max,
+           int nfev_max) {
+            const std::vector<Vec4> packed = numpy_to_launches(launches);
+            BatchTraceOptions options;
+            options.workers = workers;
+            options.trace = batch_trace_options(rtol, atol, handoff_r, sample_captured, lam_max, nfev_max);
+            BatchTraceResult traced;
+            {
+                py::gil_scoped_release release;
+                traced = trace_launches_batch(observer, packed, options);
+            }
+            py::dict out = batch_to_arrays(traced);
+            out["workers"] = workers;
+            return out;
+        },
+        py::arg("observer"),
+        py::arg("launches"),
+        py::arg("workers") = 1,
         py::arg("rtol") = 1e-13,
         py::arg("atol") = 1e-14,
         py::arg("handoff_r") = py::none(),

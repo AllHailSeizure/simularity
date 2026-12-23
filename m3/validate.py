@@ -24,7 +24,9 @@ from m1.tail import extend_to_infinity
 from m1.trace import trace_launch as bl_trace_launch
 from m2.critical import aberrate, clear, shell
 from m2.observer import Event, Observer
-from m3.axial import inclination_sequence, run_axial_checks
+from m3.axial import classify_direction, inclination_sequence, run_axial_checks
+from m3.backend import BACKEND_CPP, BACKEND_PYTHON, require_backend
+from m3.backend import trace_launch as backend_trace_launch
 from m3.camera import CartesianObserver
 from m3.charts import BLEvent, bl_to_ks, jacobian_bl_to_ks, transform_covector_bl_to_ks
 from m3.configs import C7_AXIAL
@@ -64,7 +66,6 @@ from m3.trace import (
     CHART_KERR_SCHILD,
     capture_stop_radius,
     constants_from_ks,
-    trace_launch,
 )
 from reference.kerr import sky, sky_axial
 
@@ -130,7 +131,9 @@ def _rel_gap(first: float, second: float) -> float:
     return abs(first - second) / scale
 
 
-def _classify_ks(observer: CartesianObserver, direction) -> str:
+def _classify_ks(observer: CartesianObserver, direction, *, backend: str = BACKEND_PYTHON) -> str:
+    if backend == BACKEND_CPP:
+        return classify_direction(observer, direction, backend=backend)
     launch = observer.launch(direction)
     constants = constants_from_ks(
         observer.geometry,
@@ -208,7 +211,17 @@ def _unresolved_allowed(camera: CameraSpec, ks_ray, bl_ray) -> bool:
 CAPTURED_SAMPLE_NFEV = 1_000_000
 
 
-def _trace_pair(ks_observer, direction, *, rtol, atol, handoff_r, sample_captured=False, nfev_max=250_000):
+def _trace_pair(
+    ks_observer,
+    direction,
+    *,
+    rtol,
+    atol,
+    handoff_r,
+    sample_captured=False,
+    nfev_max=250_000,
+    backend=BACKEND_PYTHON,
+):
     ks_ray, ks_g = trace(
         ks_observer,
         direction,
@@ -218,6 +231,7 @@ def _trace_pair(ks_observer, direction, *, rtol, atol, handoff_r, sample_capture
         handoff_r=handoff_r,
         sample_captured=sample_captured,
         nfev_max=nfev_max,
+        backend=backend,
     )
     if ks_observer.on_axis:
         return ks_ray, ks_g, None, None
@@ -229,6 +243,7 @@ def _trace_pair(ks_observer, direction, *, rtol, atol, handoff_r, sample_capture
         chart=CHART_BOYER_LINDQUIST,
         handoff_r=handoff_r,
         sample_captured=sample_captured,
+        backend=backend,
     )
     return ks_ray, ks_g, bl_ray, bl_g
 
@@ -470,6 +485,7 @@ def _compare_camera(
     check_reference: bool,
     check_radau: bool,
     dps: int,
+    backend: str = BACKEND_PYTHON,
 ) -> None:
     ks, bl = _observers(camera)
     curve = None if camera.axial or camera.flat else _observer_curve(camera, curve_samples)
@@ -483,7 +499,7 @@ def _compare_camera(
     for index, direction in enumerate(directions):
         separated = _separated(direction, curve)
         ks_a, g_ks_a, bl_a, g_bl_a = _trace_pair(
-            ks, direction, rtol=rtol, atol=atol, handoff_r=handoffs[0]
+            ks, direction, rtol=rtol, atol=atol, handoff_r=handoffs[0], backend=backend
         )
         _score_ks_drift(report, camera, direction, ks_a, handoffs[0])
         record = {
@@ -579,6 +595,7 @@ def _compare_camera(
                     handoff_r=handoffs[0],
                     sample_captured=True,
                     nfev_max=CAPTURED_SAMPLE_NFEV,
+                    backend=backend,
                 )
                 stop = capture_stop_radius(ks.geometry, camera.r)
                 if sampled.sample_r is None or sampled.sample_r <= ks.geometry.outer_horizon():
@@ -612,7 +629,7 @@ def _compare_camera(
 
         ordinary += 1
         ks_b, g_ks_b, bl_b, g_bl_b = _trace_pair(
-            ks, direction, rtol=rtol, atol=atol, handoff_r=handoffs[1]
+            ks, direction, rtol=rtol, atol=atol, handoff_r=handoffs[1], backend=backend
         )
         _score_ks_drift(report, camera, direction, ks_b, handoffs[1])
         if bl_a is None:
@@ -908,7 +925,7 @@ def _compare_camera(
         step = max(1, len(curve) // (16 if curve_samples <= 128 else 32))
         for point in curve[::step]:
             shadow_checked += 1
-            ks_class = _classify_ks(ks, point)
+            ks_class = _classify_ks(ks, point, backend=backend)
             bl_class = None if bl is None else _classify_bl(bl, point)
             if bl_class is not None and ks_class != bl_class:
                 shadow_mismatch += 1
@@ -959,7 +976,9 @@ def _compare_camera(
     pop["unresolved"] += unresolved
 
 
-def _compare_aberration(report: Report, cameras: tuple[CameraSpec, ...], *, rtol, atol, samples: int) -> None:
+def _compare_aberration(
+    report: Report, cameras: tuple[CameraSpec, ...], *, rtol, atol, samples: int, backend: str = BACKEND_PYTHON
+) -> None:
     seeds = tuple(_unit(seed) for seed in ABERRATION_SEEDS)
     compared = 0
     excluded = 0
@@ -986,8 +1005,8 @@ def _compare_aberration(report: Report, cameras: tuple[CameraSpec, ...], *, rtol
                 )
                 continue
             for chart in (CHART_KERR_SCHILD, CHART_BOYER_LINDQUIST):
-                first, g = trace(zamo_ks, seed, rtol, atol, chart=chart, handoff_r=handoff)
-                second, h = trace(moving_ks, other, rtol, atol, chart=chart, handoff_r=handoff)
+                first, g = trace(zamo_ks, seed, rtol, atol, chart=chart, handoff_r=handoff, backend=backend)
+                second, h = trace(moving_ks, other, rtol, atol, chart=chart, handoff_r=handoff, backend=backend)
                 if first.ray_class != second.ray_class:
                     report.class_disagreements.append(
                         {
@@ -1064,7 +1083,7 @@ def _compare_aberration(report: Report, cameras: tuple[CameraSpec, ...], *, rtol
     report.population["aberration"] = {"compared": compared, "excluded": excluded}
 
 
-def _charge_symmetry(report: Report, *, rtol, atol, fast: bool) -> None:
+def _charge_symmetry(report: Report, *, rtol, atol, fast: bool, backend: str = BACKEND_PYTHON) -> None:
     pairs = (("RN_plus", "RN_minus"), ("KN_plus", "KN_minus"))
     cameras = {camera.name: camera for camera in (FAST_CAMERAS if fast else FULL_CAMERAS)}
     direction = _unit(FROZEN_DIRECTIONS[2])
@@ -1082,6 +1101,7 @@ def _charge_symmetry(report: Report, *, rtol, atol, fast: bool) -> None:
                 atol,
                 chart=CHART_KERR_SCHILD,
                 handoff_r=handoff_pair(cameras[name].r)[0],
+                backend=backend,
             )
             skies.append(ray)
         if skies[0].ray_class != skies[1].ray_class:
@@ -1107,7 +1127,7 @@ def _charge_symmetry(report: Report, *, rtol, atol, fast: bool) -> None:
     report.worst["charge_sign"] = worst
 
 
-def _series_changes(report: Report, *, rtol, atol, fast: bool) -> None:
+def _series_changes(report: Report, *, rtol, atol, fast: bool, backend: str = BACKEND_PYTHON) -> None:
     cameras = {camera.name: camera for camera in (FAST_CAMERAS if fast else FULL_CAMERAS)}
     direction = _unit((0.4, 0.2, 0.8944271909999159))
     groups = (
@@ -1122,7 +1142,7 @@ def _series_changes(report: Report, *, rtol, atol, fast: bool) -> None:
                 continue
             ks, _ = _observers(camera)
             ray, _g = trace(
-                ks, direction, rtol, atol, handoff_r=handoff_pair(camera.r)[0]
+                ks, direction, rtol, atol, handoff_r=handoff_pair(camera.r)[0], backend=backend
             )
             if _integration_failed(ray):
                 report.fail(
@@ -1152,7 +1172,9 @@ def _series_changes(report: Report, *, rtol, atol, fast: bool) -> None:
                 report.fail(Failure("charge-series", family, f"charge change left sky unmoved {gap:.3e}"))
 
 
-def _near_extremal_regressions(report: Report, *, rtol: float, atol: float, fast: bool) -> None:
+def _near_extremal_regressions(
+    report: Report, *, rtol: float, atol: float, fast: bool, backend: str = BACKEND_PYTHON
+) -> None:
     """Score the #31 two-turn rays, with the documented Cartesian winding limit."""
     a, charge = 0.8, 0.599999999999999
     values = (2.2,) if fast else (2.2, 2.06, 2.0500002, 2.0500001)
@@ -1165,7 +1187,7 @@ def _near_extremal_regressions(report: Report, *, rtol: float, atol: float, fast
             1.0, a, 10.0, 0.0, charge
         )[1]
         p_ks = transform_covector_bl_to_ks(jac, np.array([-1.0, pr, 0.0, angular]))
-        ks_ray = trace_launch(camera, p_ks, rtol=rtol, atol=atol)
+        ks_ray = backend_trace_launch(camera, p_ks, rtol=rtol, atol=atol, backend=backend)
         launch = PhotonLaunch(-1.0, pr, 0.0, angular, 1.0, angular, 0.0, (angular - a) ** 2, angular, 0.0)
         bl_ray = bl_trace_launch(1.0, a, 10.0, math.pi / 2, 0.0, launch, rtol=rtol, atol=atol, charge=charge)
         limited = _conditioning_limited(
@@ -1206,10 +1228,19 @@ def _near_extremal_regressions(report: Report, *, rtol: float, atol: float, fast
         )
 
 
-def validate(*, fast: bool = False, rtol: float = VALIDATION_RTOL, atol: float = VALIDATION_ATOL) -> Report:
+def validate(
+    *,
+    fast: bool = False,
+    rtol: float = VALIDATION_RTOL,
+    atol: float = VALIDATION_ATOL,
+    backend: str = BACKEND_PYTHON,
+) -> Report:
     """Run the frozen cross-chart comparison."""
+    backend = require_backend(backend)
+    sample = sample_manifest(fast=fast)
+    sample["backend"] = backend
     report = Report(
-        sample=sample_manifest(fast=fast),
+        sample=sample,
         limits={
             "ordinary_sky_rad": ORDINARY_SKY,
             "shadow_edge_rad": SHADOW_EDGE,
@@ -1246,6 +1277,7 @@ def validate(*, fast: bool = False, rtol: float = VALIDATION_RTOL, atol: float =
             check_reference=True,
             check_radau=not fast and camera.family in ("preset", "charge", "inner-shell"),
             dps=dps,
+            backend=backend,
         )
     _compare_aberration(
         report,
@@ -1253,24 +1285,25 @@ def validate(*, fast: bool = False, rtol: float = VALIDATION_RTOL, atol: float =
         rtol=rtol,
         atol=atol,
         samples=curve_samples,
+        backend=backend,
     )
-    _charge_symmetry(report, rtol=rtol, atol=atol, fast=fast)
-    _series_changes(report, rtol=rtol, atol=atol, fast=fast)
-    _near_extremal_regressions(report, rtol=rtol, atol=atol, fast=fast)
+    _charge_symmetry(report, rtol=rtol, atol=atol, fast=fast, backend=backend)
+    _series_changes(report, rtol=rtol, atol=atol, fast=fast, backend=backend)
+    _near_extremal_regressions(report, rtol=rtol, atol=atol, fast=fast, backend=backend)
 
     if fast:
         from m3.axial import axial_observer, check_circular_shadow, check_v3, check_v5
 
         observer = axial_observer(C7_AXIAL)
         axial_results = [
-            check_circular_shadow(observer, n_psi=8),
-            check_v3(observer, south=False, dps=20),
-            check_v5(observer),
+            check_circular_shadow(observer, n_psi=8, backend=backend),
+            check_v3(observer, south=False, dps=20, backend=backend),
+            check_v5(observer, backend=backend),
         ]
-        sequence = inclination_sequence(n_psi=4)
+        sequence = inclination_sequence(n_psi=4, backend=backend)
     else:
-        axial_results = run_axial_checks(C7_AXIAL)
-        sequence = inclination_sequence()
+        axial_results = run_axial_checks(C7_AXIAL, backend=backend)
+        sequence = inclination_sequence(backend=backend)
     report.axial = {
         "checks": [
             {"name": item.name, "passed": item.passed, "detail": item.detail}
@@ -1292,6 +1325,7 @@ def _human(report: Report) -> str:
         "# M3 cross-chart validation",
         "",
         f"Sample: `{report.sample.get('name')}`",
+        f"Backend: `{report.sample.get('backend', 'python')}`",
         f"Result: {'PASS' if report.passed else 'FAIL'}",
         "",
         "## Limits",
@@ -1356,8 +1390,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", type=Path, default=ROOT / "reports" / "m3.json")
     parser.add_argument("--rtol", type=float, default=VALIDATION_RTOL)
     parser.add_argument("--atol", type=float, default=VALIDATION_ATOL)
+    parser.add_argument("--backend", choices=("python", "cpp"), default="python")
     args = parser.parse_args(argv)
-    report = validate(fast=args.fast, rtol=args.rtol, atol=args.atol)
+    report = validate(fast=args.fast, rtol=args.rtol, atol=args.atol, backend=args.backend)
     write_report(report, args.output, args.json)
     print(_human(report), end="")
     return 0 if report.passed else 1

@@ -118,13 +118,15 @@ Close to the hole, part of the shadow boundary can lie behind the camera. The an
 
 `m3` traces the same physical camera in ingoing Cartesian Kerr–Schild coordinates. The chart is selectable alongside the Boyer–Lindquist integrator. Camera launches keep the future-directed momentum from `m3.camera`; backward tracing reverses the Hamiltonian field. Capture is classified from `(E, L, Q)` before integration, and escaped rays are continued to infinity with the M1 tail after the chart twist `Δφ(r)`.
 
+The Cartesian tracer has two backends. `backend="python"` is the NumPy/SciPy reference. `backend="cpp"` runs the C++20 engine, including batched multi-threaded traces. Both backends stay independently runnable.
+
 ```python
 from m2.observer import Event
 from m3.camera import CartesianObserver
 from m3.render import trace
 
 camera = CartesianObserver.from_bl(Event(1, 0.9, 10, charge=0.4), "static")
-ray, g = trace(camera, camera.pointing(outward=True), chart="kerr-schild")
+ray, g = trace(camera, camera.pointing(outward=True), chart="kerr-schild", backend="cpp")
 ```
 
 ## Reference solver
@@ -156,10 +158,12 @@ python -m pytest          # unit tests
 python -m m1              # reference and renderer checks, writes reports/validation_report.md
 python -m m2.validate     # moving-observer checks, writes reports/m2.md
 python -m m3.validate     # Boyer–Lindquist / Kerr–Schild comparison, writes reports/m3.md
+python -m m3.validate --backend cpp  # same comparison on the native C++20 tracer
 python -m m3.benchmark    # short matched M3 timing, writes reports/m3_timing.md
+python -m m3.native_validate  # native R1–R5, V1–V13, #18 and #34
 ```
 
-Each command prints pass or fail per check and exits with status 1 on failure. `python -m m1` also renders the 512² calibration images, which can take hours. `python -m m3.validate --fast` runs the CI-sized cross-chart sample. `python -m m3.benchmark --fast` runs the CI-sized timing smoke path. Results are in [`reports/`](https://github.com/AllHailSeizure/simularity/tree/master/reports).
+Each command prints pass or fail per check and exits with status 1 on failure. `python -m m1` also renders the 512² calibration images, which can take hours. `python -m m3.validate --fast` runs the CI-sized cross-chart sample. `python -m m3.benchmark --fast` runs the CI-sized timing smoke path. `--backend python` and `--backend cpp` select the Cartesian integrator. Results are in [`reports/`](https://github.com/AllHailSeizure/simularity/tree/master/reports).
 
 ## License
 

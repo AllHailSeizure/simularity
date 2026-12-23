@@ -91,6 +91,7 @@ class CartesianTraceResult:
     chart: str = CHART_KERR_SCHILD
     sample_r: float | None = None
     sample_state: np.ndarray | None = None
+    r_min: float | None = None
 
 
 def _exact_axis(x: float, y: float) -> bool:
@@ -466,6 +467,7 @@ def trace_launch(
                 integrated = candidate
                 break
         result.diagnostics = integrated.diagnostics
+        result.r_min = integrated.diagnostics.r_min
         if not integrated.success:
             result.ray_class = "unresolved"
             result.failure = integrated.failure
@@ -484,6 +486,7 @@ def trace_launch(
         result.handoff_theta = constants.theta
         result.handoff_phi = 0.0 if constants.phi is None else constants.phi
         result.handoff_p_theta = constants.p_theta
+        result.r_min = constants.r
         try:
             tail = _sky_from_handoff(
                 geometry,
@@ -526,6 +529,7 @@ def trace_launch(
         q_of_state=q_of_state,
     )
     result.diagnostics = integrated.diagnostics
+    result.r_min = integrated.diagnostics.r_min
     if integrated.event == "plunge" or (
         integrated.r is not None and not geometry.flat and integrated.r <= r_plus
     ):
@@ -574,6 +578,8 @@ def trace_launch(
             result.diagnostics.e_max_abs = max(result.diagnostics.e_max_abs, continued.diagnostics.e_max_abs)
             result.diagnostics.l_max_abs = max(result.diagnostics.l_max_abs, continued.diagnostics.l_max_abs)
             result.diagnostics.q_max_abs = max(result.diagnostics.q_max_abs, continued.diagnostics.q_max_abs)
+            result.diagnostics.r_min = min(result.diagnostics.r_min, continued.diagnostics.r_min)
+            result.r_min = result.diagnostics.r_min
         if not continued.success:
             result.ray_class = "unresolved"
             result.failure = continued.failure

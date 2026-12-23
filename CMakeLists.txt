@@ -13,6 +13,8 @@ else()
     add_compile_options(-fno-fast-math -ffp-contract=off)
 endif()
 
+find_package(Threads REQUIRED)
+
 add_library(simularity_core STATIC
     cpp/src/exact.cpp
     cpp/src/linalg.cpp
@@ -26,11 +28,13 @@ add_library(simularity_core STATIC
     cpp/src/classify.cpp
     cpp/src/tail.cpp
     cpp/src/trace.cpp
+    cpp/src/batch.cpp
 )
 target_include_directories(simularity_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cpp/include>
 )
 target_compile_features(simularity_core PUBLIC cxx_std_20)
+target_link_libraries(simularity_core PUBLIC Threads::Threads)
 
 option(SIMULARITY_BUILD_TESTS "Build the C++ unit tests" ON)
 if(SIMULARITY_BUILD_TESTS)
@@ -46,6 +50,10 @@ if(SIMULARITY_BUILD_TESTS)
     add_executable(simularity_trace_tests cpp/tests/test_trace.cpp)
     target_link_libraries(simularity_trace_tests PRIVATE simularity_core)
     add_test(NAME simularity_trace_tests COMMAND simularity_trace_tests)
+
+    add_executable(simularity_batch_tests cpp/tests/test_batch.cpp)
+    target_link_libraries(simularity_batch_tests PRIVATE simularity_core)
+    add_test(NAME simularity_batch_tests COMMAND simularity_batch_tests)
 endif()
 
 option(SIMULARITY_BUILD_PYTHON "Build the pybind11 module m3._native" OFF)

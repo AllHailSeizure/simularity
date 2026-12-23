@@ -37,9 +37,16 @@ from m1.render_identity import source_commit
 from m1.settings import V3_ANGLE, VALIDATION_ATOL, VALIDATION_RTOL
 from m1.trace import trace_pinhole
 from m2.observer import Event
+from m3.backend import (
+    BACKEND_CPP,
+    BACKEND_PYTHON,
+    native_module,
+    require_backend,
+)
 from m3.camera import CartesianObserver
 from m3.geometry import inverse_metric_and_derivatives, kerr_radius
 from m3.integrator import hamiltonian_rhs
+from m3.render import render as ks_render
 from m3.render import trace as ks_trace
 from m3.trace import constants_from_ks, trace_launch
 import m3.integrator as ks_integrator
@@ -197,6 +204,20 @@ def configuration_camera(cfg: Configuration) -> CartesianObserver:
     return CartesianObserver.from_bl(event, _camera_model(cfg))
 
 
+def native_configuration_camera(cfg: Configuration):
+    """Native C++ camera for a milestone configuration."""
+    native = native_module()
+    return native.CartesianObserver.from_bl(
+        cfg.M,
+        cfg.a,
+        cfg.r_o,
+        cfg.theta_o,
+        cfg.phi_o,
+        cfg.charge,
+        _camera_model(cfg),
+    )
+
+
 def local_direction(i: int, j: int, size: int, fov: float, *, outward: bool = False) -> np.ndarray:
     x, y = pinhole_xy(i, j, size, size, fov)
     sign = 1.0 if outward else -1.0
@@ -256,7 +277,12 @@ def render_band(payload: dict) -> dict:
             else:
                 direction = local_direction(i, j, size, payload["fov"], outward=payload.get("outward", False))
                 result, _g = ks_trace(
-                    camera, direction, payload["rtol"], payload["atol"], chart="kerr-schild",
+                    camera,
+                    direction,
+                    payload["rtol"],
+                    payload["atol"],
+                    chart="kerr-schild",
+                    backend=payload.get("backend", BACKEND_PYTHON),
                 )
                 failure = result.failure
             if result is None or failure or result.ray_class == "unresolved":
@@ -310,10 +336,12 @@ def render_frame(
     beta=None,
     outward: bool = False,
     band_rows: int = 8,
+    backend: str = BACKEND_PYTHON,
 ) -> dict:
     """Render one square frame and return arrays plus timing metrics."""
     if chart not in ("kerr-schild", "boyer-lindquist"):
         raise ValueError("chart must be 'kerr-schild' or 'boyer-lindquist'")
+    backend = require_backend(backend)
     if size < 1:
         raise ValueError("size must be positive")
     bands = []
@@ -333,6 +361,7 @@ def render_frame(
             "model": model,
             "beta": beta,
             "outward": outward,
+            "backend": backend,
             "j0": j0,
             "j1": min(size, j0 + band_rows),
         })
@@ -342,6 +371,69 @@ def render_frame(
     phi = np.full((size, size), np.nan)
     totals = _empty_totals()
     wall_started = time.perf_counter()
+    cpu_started = time.process_time()
+    if backend == "cpp" and chart == "kerr-schild":
+        event = Event(M, a, r_o, theta_o, phi_o, charge)
+        camera = CartesianObserver.from_bl(event, model, beta)
+        data = ks_render(
+            camera,
+            size,
+            fov,
+            chart="kerr-schild",
+            outward=outward,
+            rtol=rtol,
+            atol=atol,
+            backend="cpp",
+            workers=workers,
+        )
+        wall = time.perf_counter() - wall_started
+        # process_time sums CPU across threads, so serial work and idle
+        # workers are not charged as wall * requested workers.
+        core = time.process_time() - cpu_started
+        pixels = size * size
+        classes = data["ray_class"]
+        n_escaped = int(np.sum(classes == "escaped"))
+        n_captured = int(np.sum(classes == "captured"))
+        n_critical = int(np.sum(classes == "critical"))
+        n_unresolved = int(np.sum(classes == "unresolved"))
+        unresolved = [(int(i), int(j)) for j, i in np.argwhere(classes == "unresolved")]
+        # Match the Python band path: sum every ray's measured steps and RHS
+        # evaluations. Missing diagnostics contribute 0 in the batch arrays.
+        n_steps = int(np.sum(np.asarray(data["n_steps"], dtype=np.int64)))
+        n_eval = int(np.sum(np.asarray(data["n_eval"], dtype=np.int64)))
+        return {
+            "chart": chart,
+            "backend": backend,
+            "size": size,
+            "rtol": rtol,
+            "atol": atol,
+            "workers": workers,
+            "rgb": data["rgb"],
+            "mask": np.array([[class_value(kind) for kind in row] for row in classes], dtype=np.uint8),
+            "theta": data["theta"],
+            "phi": data["phi"],
+            "wall_seconds": wall,
+            "core_seconds": core,
+            "core_hours": core_hours(core),
+            "n_pixels": pixels,
+            "n_captured": n_captured,
+            "n_critical": n_critical,
+            "n_escaped": n_escaped,
+            "n_unresolved": n_unresolved,
+            "n_steps": n_steps,
+            "n_eval": n_eval,
+            "seconds_per_pixel_wall": per_pixel(wall, pixels),
+            "seconds_per_pixel_core": per_pixel(core, pixels),
+            "seconds_per_escaped_wall": per_escaped(wall, n_escaped),
+            "seconds_per_escaped_core": per_escaped(core, n_escaped),
+            "unresolved": unresolved,
+            "ray_mix": {
+                "escaped": n_escaped,
+                "captured": n_captured,
+                "critical": n_critical,
+                "unresolved": n_unresolved,
+            },
+        }
     if workers == 1:
         iterator = (render_band(band) for band in bands)
         pool = None
@@ -368,6 +460,7 @@ def render_frame(
     n_escaped = totals["n_escaped"]
     return {
         "chart": chart,
+        "backend": backend,
         "size": size,
         "rtol": rtol,
         "atol": atol,
@@ -400,7 +493,15 @@ def render_frame(
     }
 
 
-def render_configuration_frame(cfg: Configuration, size: int, rtol: float, atol: float, workers: int, chart: str) -> dict:
+def render_configuration_frame(
+    cfg: Configuration,
+    size: int,
+    rtol: float,
+    atol: float,
+    workers: int,
+    chart: str,
+    backend: str = BACKEND_PYTHON,
+) -> dict:
     frame = render_frame(
         chart=chart,
         size=size,
@@ -415,6 +516,7 @@ def render_configuration_frame(cfg: Configuration, size: int, rtol: float, atol:
         phi_o=cfg.phi_o,
         charge=cfg.charge,
         model=_camera_model(cfg),
+        backend=backend,
     )
     frame["name"] = cfg.name
     return frame
@@ -507,12 +609,15 @@ def calibrate_cheap(
     workers: int,
     configs: tuple[str, ...] = CALIBRATION_CONFIGS,
     candidates: tuple[dict, ...] = CHEAP_CANDIDATES,
+    backend: str = BACKEND_PYTHON,
 ) -> dict:
     """Sweep Cartesian cheap candidates against the Cartesian tight reference."""
     tight_frames = {}
     tight_metrics = {}
     for name in configs:
-        frame = render_configuration_frame(CONFIGS[name], size, TIGHT["rtol"], TIGHT["atol"], workers, "kerr-schild")
+        frame = render_configuration_frame(
+            CONFIGS[name], size, TIGHT["rtol"], TIGHT["atol"], workers, "kerr-schild", backend
+        )
         tight_frames[name] = frame
         tight_metrics[name] = public_metrics(frame)
     rows = []
@@ -523,7 +628,7 @@ def calibrate_cheap(
         core = 0.0
         for name in configs:
             cheap = render_configuration_frame(
-                CONFIGS[name], size, candidate["rtol"], candidate["atol"], workers, "kerr-schild",
+                CONFIGS[name], size, candidate["rtol"], candidate["atol"], workers, "kerr-schild", backend
             )
             comparison = compare_frames(cheap, tight_frames[name])
             comparisons[name] = {
@@ -569,11 +674,12 @@ def matched_runs(
     rtol: float,
     atol: float,
     configs: tuple[str, ...] = CONFIG_ORDER,
+    backend: str = BACKEND_PYTHON,
 ) -> dict:
     rows = []
     for name in configs:
         cfg = CONFIGS[name]
-        ks = render_configuration_frame(cfg, size, rtol, atol, workers, "kerr-schild")
+        ks = render_configuration_frame(cfg, size, rtol, atol, workers, "kerr-schild", backend)
         bl = render_configuration_frame(cfg, size, rtol, atol, workers, "boyer-lindquist")
         comparison = compare_frames(ks, bl)
         rows.append({
@@ -816,8 +922,8 @@ def _mean_renderer_trace(camera, p_cov, *, rtol: float, atol: float, repeats: in
     return averaged
 
 
-def profile_inner_loop(*, rtol: float, atol: float, repeats: int = 8) -> dict:
-    """Break down Cartesian cost on representative C0–C9 rays."""
+def _profile_python_inner_loop(*, rtol: float, atol: float, repeats: int = 8) -> dict:
+    """Break down Python/SciPy Cartesian cost on representative C0–C9 rays."""
     samples = []
     profile_blob = io.StringIO()
     profiler = cProfile.Profile()
@@ -825,12 +931,7 @@ def profile_inner_loop(*, rtol: float, atol: float, repeats: int = 8) -> dict:
         cfg = CONFIGS[name]
         camera = configuration_camera(cfg)
         # Optical-axis pixel and a corner pixel.
-        directions = [
-            ("axis", local_direction(16, 16, 32, cfg.fov)),
-            ("corner", local_direction(0, 0, 32, cfg.fov)),
-        ]
-        if name == "C7":
-            directions.append(("near-pole", local_direction(16, 0, 32, cfg.fov)))
+        directions = _profile_rays(cfg)
         for label, direction in directions:
             launch = camera.launch(direction)
             geometry = camera.geometry
@@ -920,6 +1021,8 @@ def profile_inner_loop(*, rtol: float, atol: float, repeats: int = 8) -> dict:
         None if integrate_total == 0.0 else totals["cartesian_rhs_seconds"] / integrate_total
     )
     return {
+        "backend": BACKEND_PYTHON,
+        "kind": "python-reference",
         "rtol": rtol,
         "atol": atol,
         "samples": samples,
@@ -936,6 +1039,167 @@ def profile_inner_loop(*, rtol: float, atol: float, repeats: int = 8) -> dict:
     }
 
 
+def _profile_rays(cfg: Configuration) -> list[tuple[str, np.ndarray]]:
+    directions = [
+        ("axis", local_direction(16, 16, 32, cfg.fov)),
+        ("corner", local_direction(0, 0, 32, cfg.fov)),
+    ]
+    if cfg.name == "C7":
+        directions.append(("near-pole", local_direction(16, 0, 32, cfg.fov)))
+    return directions
+
+
+def _mean_native_trace(native, camera, p_cov, *, rtol: float, atol: float, repeats: int) -> dict:
+    records = []
+    for _ in range(max(repeats, 1)):
+        started = time.perf_counter()
+        result = native.trace_launch(camera, p_cov, rtol=rtol, atol=atol)
+        elapsed = time.perf_counter() - started
+        diagnostics = result.get("diagnostics") or {}
+        records.append({
+            "result": result,
+            "class": result["ray_class"],
+            "n_steps": int(diagnostics.get("n_steps") or 0),
+            "n_eval": int(diagnostics.get("n_eval") or 0),
+            "trace_launch_seconds": elapsed,
+        })
+    last = dict(records[-1])
+    last["trace_launch_seconds"] = sum(row["trace_launch_seconds"] for row in records) / len(records)
+    return last
+
+
+def _profile_native_inner_loop(*, rtol: float, atol: float, repeats: int = 8) -> dict:
+    """Break down native C++20 cost on the same representative C0–C9 rays."""
+    native = native_module()
+    samples = []
+    profile_blob = io.StringIO()
+    profiler = cProfile.Profile()
+    batch_seconds = []
+    for name in ("C0", "C3", "C4", "C7"):
+        cfg = CONFIGS[name]
+        camera = native_configuration_camera(cfg)
+        directions = _profile_rays(cfg)
+        packed_directions = np.stack([direction for _label, direction in directions])
+        packed_launches = np.stack([
+            np.asarray(camera.launch(direction)["p_cov"], dtype=float)
+            for _label, direction in directions
+        ])
+
+        def batch_setup():
+            native.trace_batch(
+                camera, packed_directions, workers=1, rtol=rtol, atol=atol,
+            )
+
+        def launch_batch_setup():
+            native.trace_launch_batch(
+                camera, packed_launches, workers=1, rtol=rtol, atol=atol,
+            )
+
+        batch_s = _time_call(batch_setup, max(1, repeats // 2))
+        launch_batch_s = _time_call(launch_batch_setup, max(1, repeats // 2))
+        batch_seconds.append({
+            "config": name,
+            "n_rays": len(directions),
+            "trace_batch_seconds": batch_s,
+            "trace_launch_batch_seconds": launch_batch_s,
+        })
+        for label, direction in directions:
+            launch = camera.launch(direction)
+            geometry = camera.geometry
+            x, y, z = camera.event.x, camera.event.y, camera.event.z
+            p_cov = np.asarray(launch["p_cov"], dtype=float)
+
+            def camera_setup():
+                native_configuration_camera(cfg)
+
+            def launch_setup():
+                camera.launch(direction)
+
+            def constants_setup():
+                native.constants_from_ks(geometry, x, y, z, p_cov)
+
+            def rhs_setup():
+                native.hamiltonian_rhs(geometry, x, y, z, p_cov)
+
+            def radius_setup():
+                native.kerr_radius(x, y, z, geometry.a)
+
+            def metric_deriv_setup():
+                native.inverse_metric_and_derivatives(geometry, x, y, z)
+
+            camera_s = _time_call(camera_setup, repeats)
+            launch_s = _time_call(launch_setup, repeats)
+            constants_s = _time_call(constants_setup, repeats)
+            rhs_s = _time_call(rhs_setup, max(repeats * 20, 20))
+            radius_s = _time_call(radius_setup, max(repeats * 20, 20))
+            metric_s = _time_call(metric_deriv_setup, repeats)
+            profiler.enable()
+            result = native.trace_launch(camera, p_cov, rtol=rtol, atol=atol)
+            profiler.disable()
+            measured = _mean_native_trace(
+                native, camera, p_cov, rtol=rtol, atol=atol, repeats=max(1, repeats // 2),
+            )
+            samples.append({
+                "config": name,
+                "ray": label,
+                "class": result["ray_class"],
+                "n_steps": measured["n_steps"],
+                "n_eval": measured["n_eval"],
+                "camera_setup_seconds": camera_s,
+                "launch_seconds": launch_s,
+                "constants_seconds": constants_s,
+                "hamiltonian_rhs_seconds": rhs_s,
+                "kerr_radius_seconds": radius_s,
+                "inverse_metric_and_derivatives_seconds": metric_s,
+                "trace_launch_seconds": measured["trace_launch_seconds"],
+            })
+    stats = pstats.Stats(profiler, stream=profile_blob).sort_stats("cumulative")
+    stats.print_stats(25)
+    totals = {
+        "hamiltonian_rhs_seconds": sum(item["hamiltonian_rhs_seconds"] for item in samples),
+        "kerr_radius_seconds": sum(item["kerr_radius_seconds"] for item in samples),
+        "inverse_metric_and_derivatives_seconds": sum(
+            item["inverse_metric_and_derivatives_seconds"] for item in samples
+        ),
+        "trace_launch_seconds": sum(item["trace_launch_seconds"] for item in samples),
+        "camera_setup_seconds": sum(item["camera_setup_seconds"] for item in samples),
+        "launch_seconds": sum(item["launch_seconds"] for item in samples),
+        "constants_seconds": sum(item["constants_seconds"] for item in samples),
+        "trace_batch_seconds": sum(item["trace_batch_seconds"] for item in batch_seconds),
+        "trace_launch_batch_seconds": sum(
+            item["trace_launch_batch_seconds"] for item in batch_seconds
+        ),
+    }
+    return {
+        "backend": BACKEND_CPP,
+        "kind": "native-cpp20",
+        "rtol": rtol,
+        "atol": atol,
+        "samples": samples,
+        "batches": batch_seconds,
+        "component_totals": totals,
+        "cprofile": profile_blob.getvalue(),
+        "notes": [
+            "native C++20 camera, launch, constants, Hamiltonian RHS, and DOP853 traces",
+            "hamiltonian_rhs micro-timings are isolated native scalar-kernel calls",
+            "inverse_metric_and_derivatives is the native dense algebra path",
+            "polar-cap / near-axis behaviour is sampled on C7 near-pole",
+            "full-trace timings call native trace_launch; batch timings call native trace_batch and trace_launch_batch",
+            "this profile instruments the C++20 engine used by backend='cpp'",
+        ],
+    }
+
+
+def profile_inner_loop(
+    *, rtol: float, atol: float, repeats: int = 8, backend: str = BACKEND_PYTHON
+) -> dict:
+    """Break down Cartesian cost on representative C0–C9 rays."""
+    backend = require_backend(backend)
+    if backend == BACKEND_CPP:
+        return _profile_native_inner_loop(rtol=rtol, atol=atol, repeats=repeats)
+    return _profile_python_inner_loop(rtol=rtol, atol=atol, repeats=repeats)
+
+
 def _m2_view(name: str) -> dict:
     for view in M2_VIEWS:
         if view["name"] == name:
@@ -943,7 +1207,9 @@ def _m2_view(name: str) -> dict:
     raise KeyError(name)
 
 
-def render_m2_view(view: dict, size: int, rtol: float, atol: float, workers: int) -> dict:
+def render_m2_view(
+    view: dict, size: int, rtol: float, atol: float, workers: int, backend: str = BACKEND_PYTHON
+) -> dict:
     frame = render_frame(
         chart="kerr-schild",
         size=size,
@@ -951,6 +1217,7 @@ def render_m2_view(view: dict, size: int, rtol: float, atol: float, workers: int
         rtol=rtol,
         atol=atol,
         workers=workers,
+        backend=backend,
         M=view["M"],
         a=view["a"],
         r_o=view["r"],
@@ -973,14 +1240,15 @@ def estimate_m2_production(
     tight: dict,
     sample_names: tuple[str, ...] = M2_SAMPLE_NAMES,
     full_size: int = 1024,
+    backend: str = BACKEND_PYTHON,
 ) -> dict:
     """Estimate the 17-view #19 production cost from a representative sample."""
     cheap_rows = []
     tight_rows = []
     for name in sample_names:
         view = _m2_view(name)
-        cheap_frame = render_m2_view(view, size, cheap["rtol"], cheap["atol"], workers)
-        tight_frame = render_m2_view(view, size, tight["rtol"], tight["atol"], workers)
+        cheap_frame = render_m2_view(view, size, cheap["rtol"], cheap["atol"], workers, backend)
+        tight_frame = render_m2_view(view, size, tight["rtol"], tight["atol"], workers, backend)
         cheap_rows.append(public_metrics(cheap_frame) | {"note": view["note"], "outward": view["outward"]})
         tight_rows.append(public_metrics(tight_frame) | {"note": view["note"], "outward": view["outward"]})
     scale = (full_size / size) ** 2
@@ -1038,12 +1306,63 @@ def _fmt(value, digits=4):
     return str(value)
 
 
+def _append_python_profile(lines: list[str], profile: dict) -> None:
+    """Write the Python/SciPy inner-loop breakdown."""
+    totals = profile["component_totals"]
+    lines.append(
+        f"Camera setup {totals['camera_setup_seconds']:.4e} s, launch {totals['launch_seconds']:.4e} s, "
+        f"constants {totals['constants_seconds']:.4e} s, scalar RHS kernel {totals['hamiltonian_rhs_seconds']:.4e} s, "
+        f"kerr_radius {totals['kerr_radius_seconds']:.4e} s, dense metric derivatives "
+        f"{totals['inverse_metric_and_derivatives_seconds']:.4e} s, Cartesian integrate "
+        f"{totals['integrate_hamiltonian_seconds']:.4e} s, full trace {totals['trace_launch_seconds']:.4e} s."
+    )
+    if totals.get("cartesian_rhs_seconds") is not None:
+        lines.append(
+            f"Same-workload Cartesian RHS {totals['cartesian_rhs_seconds']:.4e} s "
+            f"({totals.get('cartesian_rhs_evals', 0)} evals), "
+            f"Cartesian integrate {totals['integrate_hamiltonian_seconds']:.4e} s, "
+            f"RHS share {_fmt(totals.get('rhs_share_of_integrate'), 4)}, "
+            f"solver overhead {_fmt(totals.get('solver_overhead_seconds'), 4)} s, "
+            f"M1 tail {totals.get('tail_seconds', 0.0):.4e} s "
+            f"({totals.get('tail_n_eval', 0)} evals)."
+        )
+    if profile.get("tail_seconds") is not None:
+        lines.append(
+            f"Mean M1 tail on escaped profiled rays, from the same renderer traces: "
+            f"{profile['tail_seconds']:.4e} s."
+        )
+    for note in profile.get("notes", []):
+        lines.append(f"- {note}")
+    if profile.get("remeasured_git_revision"):
+        lines.append(
+            f"- Profile remeasured at `{profile['remeasured_git_revision']}` after the "
+            "same-workload RHS/tail instrumentation fix. Other sections keep the original short-run measurements."
+        )
+    lines.extend([
+        "",
+        "| Config | Ray | Class | Steps | nfev | Cartesian RHS evals | Tail evals | Trace (s) | Integrate (s) | Cartesian RHS (s) | Tail (s) | RHS share |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ])
+    for sample in profile["samples"]:
+        lines.append(
+            f"| {sample['config']} | {sample['ray']} | {sample['class']} | {sample['n_steps']} | "
+            f"{sample['n_eval']} | {sample.get('cartesian_rhs_evals', 0)} | {sample.get('tail_n_eval', 0)} | "
+            f"{sample['trace_launch_seconds']:.4e} | "
+            f"{_fmt(sample['integrate_hamiltonian_seconds'], 4)} | "
+            f"{_fmt(sample.get('cartesian_rhs_seconds'), 4)} | "
+            f"{_fmt(sample.get('tail_seconds'), 4)} | "
+            f"{_fmt(sample.get('rhs_share_of_integrate'), 4)} |"
+        )
+    lines.extend(["", "cProfile cumulative top entries:", "", "```", profile["cprofile"].rstrip(), "```"])
+
+
 def write_markdown(payload: dict) -> str:
     hw = payload["hardware"]
     lines = [
         "# M3.4 Cartesian timing baseline",
         "",
         "Short matched measurements of the Boyer–Lindquist M1 path and the validated Cartesian Kerr–Schild path. Historical M1 numbers are labelled separately.",
+        f"Cartesian backend: `{payload.get('backend', BACKEND_PYTHON)}`.",
         "",
         "## Hardware and software",
         "",
@@ -1055,6 +1374,7 @@ def write_markdown(payload: dict) -> str:
         f"- Python: {hw['python']}",
         f"- NumPy: {hw['numpy']}",
         f"- SciPy: {hw['scipy']}",
+        f"- Backend: {payload.get('backend', BACKEND_PYTHON)}",
         f"- Cache state: {hw['cache_state']}",
         f"- Platform: {hw['platform']}",
         "",
@@ -1151,53 +1471,62 @@ def write_markdown(payload: dict) -> str:
     for item in proj["assumptions"]:
         lines.append(f"- {item}")
     profile = payload["profile"]
-    lines.extend(["", "## Inner-loop profile", ""])
-    totals = profile["component_totals"]
-    lines.append(
-        f"Camera setup {totals['camera_setup_seconds']:.4e} s, launch {totals['launch_seconds']:.4e} s, "
-        f"constants {totals['constants_seconds']:.4e} s, scalar RHS kernel {totals['hamiltonian_rhs_seconds']:.4e} s, "
-        f"kerr_radius {totals['kerr_radius_seconds']:.4e} s, dense metric derivatives "
-        f"{totals['inverse_metric_and_derivatives_seconds']:.4e} s, Cartesian integrate "
-        f"{totals['integrate_hamiltonian_seconds']:.4e} s, full trace {totals['trace_launch_seconds']:.4e} s."
-    )
-    if totals.get("cartesian_rhs_seconds") is not None:
+    profile_backend = profile.get("backend", payload.get("backend", BACKEND_PYTHON))
+    if profile_backend == BACKEND_CPP:
+        lines.extend(["", "## Inner-loop profile (native C++20)", ""])
+        totals = profile["component_totals"]
         lines.append(
-            f"Same-workload Cartesian RHS {totals['cartesian_rhs_seconds']:.4e} s "
-            f"({totals.get('cartesian_rhs_evals', 0)} evals), "
-            f"Cartesian integrate {totals['integrate_hamiltonian_seconds']:.4e} s, "
-            f"RHS share {_fmt(totals.get('rhs_share_of_integrate'), 4)}, "
-            f"solver overhead {_fmt(totals.get('solver_overhead_seconds'), 4)} s, "
-            f"M1 tail {totals.get('tail_seconds', 0.0):.4e} s "
-            f"({totals.get('tail_n_eval', 0)} evals)."
+            f"Native camera setup {totals['camera_setup_seconds']:.4e} s, launch "
+            f"{totals['launch_seconds']:.4e} s, constants {totals['constants_seconds']:.4e} s, "
+            f"scalar RHS kernel {totals['hamiltonian_rhs_seconds']:.4e} s, kerr_radius "
+            f"{totals['kerr_radius_seconds']:.4e} s, dense metric derivatives "
+            f"{totals['inverse_metric_and_derivatives_seconds']:.4e} s, full native trace "
+            f"{totals['trace_launch_seconds']:.4e} s, native trace_batch "
+            f"{totals.get('trace_batch_seconds', 0.0):.4e} s, native trace_launch_batch "
+            f"{totals.get('trace_launch_batch_seconds', 0.0):.4e} s."
         )
-    if profile.get("tail_seconds") is not None:
-        lines.append(
-            f"Mean M1 tail on escaped profiled rays, from the same renderer traces: "
-            f"{profile['tail_seconds']:.4e} s."
-        )
-    for note in profile.get("notes", []):
-        lines.append(f"- {note}")
-    if profile.get("remeasured_git_revision"):
-        lines.append(
-            f"- Profile remeasured at `{profile['remeasured_git_revision']}` after the "
-            "same-workload RHS/tail instrumentation fix. Other sections keep the original short-run measurements."
-        )
-    lines.extend([
-        "",
-        "| Config | Ray | Class | Steps | nfev | Cartesian RHS evals | Tail evals | Trace (s) | Integrate (s) | Cartesian RHS (s) | Tail (s) | RHS share |",
-        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
-    ])
-    for sample in profile["samples"]:
-        lines.append(
-            f"| {sample['config']} | {sample['ray']} | {sample['class']} | {sample['n_steps']} | "
-            f"{sample['n_eval']} | {sample.get('cartesian_rhs_evals', 0)} | {sample.get('tail_n_eval', 0)} | "
-            f"{sample['trace_launch_seconds']:.4e} | "
-            f"{_fmt(sample['integrate_hamiltonian_seconds'], 4)} | "
-            f"{_fmt(sample.get('cartesian_rhs_seconds'), 4)} | "
-            f"{_fmt(sample.get('tail_seconds'), 4)} | "
-            f"{_fmt(sample.get('rhs_share_of_integrate'), 4)} |"
-        )
-    lines.extend(["", "cProfile cumulative top entries:", "", "```", profile["cprofile"].rstrip(), "```"])
+        for note in profile.get("notes", []):
+            lines.append(f"- {note}")
+        lines.extend([
+            "",
+            "| Config | Ray | Class | Steps | nfev | Native trace (s) | Launch (s) | RHS kernel (s) |",
+            "|---|---|---|---:|---:|---:|---:|---:|",
+        ])
+        for sample in profile["samples"]:
+            lines.append(
+                f"| {sample['config']} | {sample['ray']} | {sample['class']} | {sample['n_steps']} | "
+                f"{sample['n_eval']} | {sample['trace_launch_seconds']:.4e} | "
+                f"{sample['launch_seconds']:.4e} | {sample['hamiltonian_rhs_seconds']:.4e} |"
+            )
+        if profile.get("batches"):
+            lines.extend([
+                "",
+                "| Config | Rays | Native trace_batch (s) | Native trace_launch_batch (s) |",
+                "|---|---:|---:|---:|",
+            ])
+            for row in profile["batches"]:
+                lines.append(
+                    f"| {row['config']} | {row['n_rays']} | {row['trace_batch_seconds']:.4e} | "
+                    f"{row['trace_launch_batch_seconds']:.4e} |"
+                )
+        lines.extend([
+            "",
+            "cProfile cumulative top entries for native C++20 traces:",
+            "",
+            "```",
+            profile["cprofile"].rstrip(),
+            "```",
+        ])
+        python_reference = payload.get("python_reference_profile")
+        if python_reference is not None:
+            lines.extend(["", "## Python-reference inner-loop profile", ""])
+            lines.append(
+                "Python/SciPy reference profile, labelled separately from the native C++20 run."
+            )
+            _append_python_profile(lines, python_reference)
+    else:
+        lines.extend(["", "## Inner-loop profile", ""])
+        _append_python_profile(lines, profile)
     m2 = payload["m2"]
     lines.extend([
         "",
@@ -1258,7 +1587,9 @@ def run_benchmark(
     full_config: str = "C0",
     m2_size: int | None = None,
     skip_1024: bool = False,
+    backend: str = BACKEND_PYTHON,
 ) -> dict:
+    backend = require_backend(backend)
     workers = default_workers(workers)
     cache_state = (
         "cold process start; no field-archive resume; frames rendered in memory only"
@@ -1290,6 +1621,7 @@ def run_benchmark(
         workers=workers,
         configs=calibration_configs,
         candidates=candidates,
+        backend=backend,
     )
     if calibration["chosen"] is None:
         cheap = {"name": "tight-fallback", "rtol": TIGHT["rtol"], "atol": TIGHT["atol"]}
@@ -1311,6 +1643,7 @@ def run_benchmark(
         rtol=cheap["rtol"],
         atol=cheap["atol"],
         configs=configs,
+        backend=backend,
     )
     matched["calibration_tight_core_seconds"] = tight_core
 
@@ -1318,7 +1651,7 @@ def run_benchmark(
     if not skip_1024:
         print(f"rendering measured {full_size}² {full_config}", file=sys.stderr, flush=True)
         cfg = CONFIGS[full_config]
-        ks = render_configuration_frame(cfg, full_size, cheap["rtol"], cheap["atol"], workers, "kerr-schild")
+        ks = render_configuration_frame(cfg, full_size, cheap["rtol"], cheap["atol"], workers, "kerr-schild", backend)
         bl = render_configuration_frame(cfg, full_size, cheap["rtol"], cheap["atol"], workers, "boyer-lindquist")
         measured_full = {
             "name": full_config,
@@ -1336,8 +1669,10 @@ def run_benchmark(
         tight=TIGHT,
         workers=workers,
     )
-    print("profiling Cartesian inner loop", file=sys.stderr, flush=True)
-    profile = profile_inner_loop(rtol=cheap["rtol"], atol=cheap["atol"], repeats=profile_repeats)
+    print(f"profiling Cartesian inner loop ({backend})", file=sys.stderr, flush=True)
+    profile = profile_inner_loop(
+        rtol=cheap["rtol"], atol=cheap["atol"], repeats=profile_repeats, backend=backend
+    )
     print("sampling M2 production views", file=sys.stderr, flush=True)
     m2 = estimate_m2_production(
         size=m2_size,
@@ -1346,6 +1681,7 @@ def run_benchmark(
         tight=TIGHT,
         sample_names=sample_names,
         full_size=full_size,
+        backend=backend,
     )
     ks_slower = []
     for row in matched["configs"]:
@@ -1355,19 +1691,12 @@ def run_benchmark(
             ks_slower.append(ks_wall / bl_wall)
     ratio = None if not ks_slower else sum(ks_slower) / len(ks_slower)
     worthwhile = projection["gate"]["decision"] != "run-full-batch"
-    assessment = (
-        "The projected Cartesian 1024² two-pass C0–C9 batch is a multi-hour inner-loop "
-        "workload on this machine, so a faster integrator in #8 looks worthwhile before "
-        "#19. The scalar Hamiltonian RHS and SciPy DOP853 dominate the Cartesian trace."
-        if worthwhile
-        else
-        "The projected batch already finishes in a few minutes; #8 may still measure a "
-        "speed-up, but it is not required to unblock a short production run."
-    )
+    assessment = _handoff_assessment(backend, worthwhile)
     if ratio is not None:
         assessment += f" Mean KS/BL wall-time ratio on the short matched runs is {ratio:.3f}."
     payload = {
         "issue": 35,
+        "backend": backend,
         "hardware": hardware,
         "calibration": calibration,
         "cheap": cheap,
@@ -1380,13 +1709,7 @@ def run_benchmark(
         "handoff": {
             "optimization_worthwhile": worthwhile,
             "assessment": assessment,
-            "validation": (
-                "Any #8 fast path must keep the plain NumPy/SciPy Cartesian integrator as "
-                "the reference, match ray classes away from the shadow edge, and pass the "
-                "frozen #34 suite (`python3 -m m3.validate`) plus M1 R1–R5 / V1–V13 and #18. "
-                "Independent physical accuracy is required; uniform 1e-12 rad matching near "
-                "the shadow edge is not."
-            ),
+            "validation": _handoff_validation(backend),
             "uncertainty": [
                 "1024² cost is projected from 128² (or the fast size) plus one measured 1024² config when that run is enabled",
                 "tight/cheap ratio is taken from the calibration subset, not from a full C0–C9 tight pass",
@@ -1394,15 +1717,68 @@ def run_benchmark(
                 "near-horizon D10/D11 costs can move if unresolved or whirling rays appear at 1024²",
                 "this machine's CPU and 4-worker pool may differ from the historical M1 host",
             ],
-            "commands": [
-                "python3 -m m3.benchmark",
-                "python3 -m m3.benchmark --fast",
-                "python3 -m m3.validate",
-                "python3 -m pytest tests/test_m3_benchmark.py",
-            ],
+            "commands": _handoff_commands(backend),
         },
     }
     return payload
+
+
+def _handoff_assessment(backend: str, worthwhile: bool) -> str:
+    if backend == BACKEND_CPP:
+        if worthwhile:
+            return (
+                "The projected Cartesian 1024² two-pass C0–C9 batch is a multi-hour inner-loop "
+                "workload on this machine, so a faster integrator in #8 looks worthwhile before "
+                "#19. The native C++20 Hamiltonian RHS and DOP853 integrator dominate the Cartesian trace."
+            )
+        return (
+            "The projected native C++20 batch already finishes in a few minutes; #8 may still "
+            "measure a speed-up, but it is not required to unblock a short production run."
+        )
+    if worthwhile:
+        return (
+            "The projected Cartesian 1024² two-pass C0–C9 batch is a multi-hour inner-loop "
+            "workload on this machine, so a faster integrator in #8 looks worthwhile before "
+            "#19. The scalar Hamiltonian RHS and SciPy DOP853 dominate the Cartesian trace."
+        )
+    return (
+        "The projected batch already finishes in a few minutes; #8 may still measure a "
+        "speed-up, but it is not required to unblock a short production run."
+    )
+
+
+def _handoff_validation(backend: str) -> str:
+    if backend == BACKEND_CPP:
+        return (
+            "Any #8 fast path must keep the native C++20 engine comparable to the plain "
+            "NumPy/SciPy Cartesian reference, match ray classes away from the shadow edge, "
+            "and pass the frozen #34 suite (`python3 -m m3.validate --backend cpp`) plus "
+            "M1 R1–R5 / V1–V13 and #18. Independent physical accuracy is required; uniform "
+            "1e-12 rad matching near the shadow edge is not."
+        )
+    return (
+        "Any #8 fast path must keep the plain NumPy/SciPy Cartesian integrator as "
+        "the reference, match ray classes away from the shadow edge, and pass the "
+        "frozen #34 suite (`python3 -m m3.validate`) plus M1 R1–R5 / V1–V13 and #18. "
+        "Independent physical accuracy is required; uniform 1e-12 rad matching near "
+        "the shadow edge is not."
+    )
+
+
+def _handoff_commands(backend: str) -> list[str]:
+    if backend == BACKEND_CPP:
+        return [
+            "python3 -m m3.benchmark --backend cpp",
+            "python3 -m m3.benchmark --fast --backend cpp",
+            "python3 -m m3.validate --backend cpp",
+            "python3 -m pytest tests/test_m3_benchmark.py",
+        ]
+    return [
+        "python3 -m m3.benchmark",
+        "python3 -m m3.benchmark --fast",
+        "python3 -m m3.validate",
+        "python3 -m pytest tests/test_m3_benchmark.py",
+    ]
 
 
 def write_reports(payload: dict, markdown: Path, json_path: Path) -> None:
@@ -1422,6 +1798,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--full-size", type=int, default=1024)
     parser.add_argument("--full-config", default="C0")
     parser.add_argument("--skip-1024", action="store_true")
+    parser.add_argument("--backend", choices=("python", "cpp"), default="python")
     parser.add_argument("--output", type=Path, default=ROOT / "reports" / "m3_timing.md")
     parser.add_argument("--json", type=Path, default=ROOT / "reports" / "m3_timing.json")
     args = parser.parse_args(argv)
@@ -1434,6 +1811,7 @@ def main(argv: list[str] | None = None) -> int:
         full_config=args.full_config,
         m2_size=args.m2_size,
         skip_1024=args.skip_1024,
+        backend=args.backend,
     )
     write_reports(payload, args.output, args.json)
     print(write_markdown(payload), end="")
