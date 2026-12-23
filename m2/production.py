@@ -608,6 +608,32 @@ def _load_cached_frame(size: int, name: str, rung: str, root: Path | None = None
         return {key: cached[key] for key in (*FIELDS, "rgb", "ray_class")}
 
 
+def _recorded_view_names(frames: list[dict]) -> list[str]:
+    """View names in the order they first appear in a production block."""
+    names = []
+    seen = set()
+    for frame in frames:
+        name = frame["name"]
+        if name not in seen:
+            seen.add(name)
+            names.append(name)
+    return names
+
+
+def _recorded_rungs(frames: list[dict], view_name: str) -> set[str]:
+    return {frame["pass"] for frame in frames if frame["name"] == view_name}
+
+
+def _frames_resolved(frames: list[dict]) -> bool:
+    """True when every recorded frame has a zero unresolved-pixel count."""
+    return all(int(frame["counts"]["unresolved"]) == 0 for frame in frames)
+
+
+def _block_passed(frames: list[dict], comparisons: list[dict], *, rungs_complete: bool = True) -> bool:
+    comparisons_ok = all(row["passed"] for row in comparisons)
+    return _frames_resolved(frames) and rungs_complete and comparisons_ok
+
+
 def rescore_production(payload: dict | None = None, root: Path | None = None) -> dict:
     """Recompute cheap-versus-tight comparisons from cached local archives."""
     output_root = resolve_output_root(root)
@@ -617,7 +643,17 @@ def rescore_production(payload: dict | None = None, root: Path | None = None) ->
     for size_key, block in payload["passes"].items():
         size = int(size_key)
         comparisons = []
-        for view_name in VIEW_ORDER:
+        rungs_complete = True
+        for view_name in _recorded_view_names(block["frames"]):
+            recorded = _recorded_rungs(block["frames"], view_name)
+            if recorded != {"cheap", "tight"}:
+                rungs_complete = False
+                print(
+                    f"FAIL  {size}² {view_name} missing cheap/tight archives "
+                    f"(recorded {', '.join(sorted(recorded)) or 'none'})",
+                    flush=True,
+                )
+                continue
             view = view_by_name(view_name)
             cheap = _load_cached_frame(size, view_name, "cheap", output_root)
             tight = _load_cached_frame(size, view_name, "tight", output_root)
@@ -632,7 +668,9 @@ def rescore_production(payload: dict | None = None, root: Path | None = None) ->
                 flush=True,
             )
         block["comparisons"] = comparisons
-        block["passed"] = all(row["passed"] for row in comparisons)
+        block["passed"] = _block_passed(
+            block["frames"], comparisons, rungs_complete=rungs_complete
+        )
     write_reports(payload, output_root)
     return payload
 
@@ -705,7 +743,7 @@ def run_production(
             "wall_seconds": wall,
             "core_seconds": core,
             "core_hours": core / 3600.0,
-            "passed": all(row["passed"] for row in comparisons) if comparisons else True,
+            "passed": _block_passed(frames, comparisons),
         }
 
     payload["totals"] = {

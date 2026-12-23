@@ -226,3 +226,147 @@ def test_checkout_output_root_is_repository_root():
     assert production.frame_directory(1024, "D0", "cheap") == (
         repo / "renders" / "m2" / "1024" / "D0_cheap"
     )
+
+
+def _fake_render_result(view, size, rung, *, unresolved: int):
+    counts = {
+        "escaped": 0 if unresolved else 1,
+        "captured": 0,
+        "critical": 0,
+        "unresolved": unresolved,
+    }
+    metrics = {
+        "name": view["name"],
+        "pass": rung,
+        "size": size,
+        "counts": counts,
+        "wall_seconds": 0.0,
+        "core_seconds": 0.0,
+        "core_hours": 0.0,
+        "g_range": None,
+    }
+    data = {
+        "ray_class": np.array([["unresolved" if unresolved else "escaped"]]),
+        "g": np.array([[np.nan if unresolved else 1.0]]),
+    }
+    return {"metrics": metrics, "data": data, "camera": None, "observer": None}
+
+
+def test_single_pass_unresolved_frame_fails_cli(monkeypatch):
+    from m2 import production
+
+    def fake_render(view, size, rung, *, workers, resume=True, root=None):
+        return _fake_render_result(view, size, rung, unresolved=1)
+
+    monkeypatch.setattr(production, "render_view", fake_render)
+    payload = production.run_production(
+        sizes=(2,),
+        rungs=("cheap",),
+        views=("D0",),
+        workers=1,
+        fields_only=True,
+        skip_issue_18=True,
+    )
+    assert payload["passes"]["2"]["comparisons"] == []
+    assert payload["passes"]["2"]["frames"][0]["counts"]["unresolved"] == 1
+    assert payload["passes"]["2"]["passed"] is False
+    assert (
+        production.main(
+            [
+                "--fields-only",
+                "--size",
+                "2",
+                "--pass",
+                "cheap",
+                "--view",
+                "D0",
+                "--workers",
+                "1",
+            ]
+        )
+        == 1
+    )
+
+
+def test_single_pass_resolved_frame_passes_without_comparison(monkeypatch):
+    from m2 import production
+
+    def fake_render(view, size, rung, *, workers, resume=True, root=None):
+        return _fake_render_result(view, size, rung, unresolved=0)
+
+    monkeypatch.setattr(production, "render_view", fake_render)
+    payload = production.run_production(
+        sizes=(2,),
+        rungs=("cheap",),
+        views=("D0",),
+        workers=1,
+        fields_only=True,
+        skip_issue_18=True,
+    )
+    assert payload["passes"]["2"]["comparisons"] == []
+    assert payload["passes"]["2"]["passed"] is True
+
+
+def test_rescore_compares_only_recorded_views(tmp_path, monkeypatch):
+    from m2 import production
+
+    payload = _stub_production_payload()
+    payload["passes"] = {
+        "2": {
+            "frames": [
+                {"name": "D0", "pass": "cheap", "counts": {"unresolved": 0}},
+                {"name": "D0", "pass": "tight", "counts": {"unresolved": 0}},
+            ],
+            "comparisons": [],
+            "passed": True,
+        }
+    }
+    loaded = []
+
+    def fake_load(size, name, rung, root=None):
+        loaded.append((size, name, rung))
+        return {"name": name, "pass": rung}
+
+    def fake_compare(view, cheap, tight, bl):
+        return {
+            "name": view["name"],
+            "passed": True,
+            "class_disagreements": 0,
+            "compared_after_exclusion": 1,
+            "max_sky_angle_rad": 0.0,
+            "n_over_ordinary_limit": 0,
+        }
+
+    monkeypatch.setattr(production, "_load_cached_frame", fake_load)
+    monkeypatch.setattr(production, "compare_passes", fake_compare)
+    monkeypatch.setattr(production, "write_reports", lambda payload, root=None: None)
+    result = production.rescore_production(payload, root=tmp_path)
+    assert loaded == [(2, "D0", "cheap"), (2, "D0", "tight")]
+    assert [row["name"] for row in result["passes"]["2"]["comparisons"]] == ["D0"]
+    assert result["passes"]["2"]["passed"] is True
+
+
+def test_rescore_requires_both_rungs_for_recorded_views(tmp_path, monkeypatch):
+    from m2 import production
+
+    payload = _stub_production_payload()
+    payload["passes"] = {
+        "2": {
+            "frames": [
+                {"name": "D0", "pass": "cheap", "counts": {"unresolved": 0}},
+            ],
+            "comparisons": [],
+            "passed": True,
+        }
+    }
+    loaded = []
+    monkeypatch.setattr(
+        production,
+        "_load_cached_frame",
+        lambda size, name, rung, root=None: loaded.append((size, name, rung)),
+    )
+    monkeypatch.setattr(production, "write_reports", lambda payload, root=None: None)
+    result = production.rescore_production(payload, root=tmp_path)
+    assert loaded == []
+    assert result["passes"]["2"]["comparisons"] == []
+    assert result["passes"]["2"]["passed"] is False
