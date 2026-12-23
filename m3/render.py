@@ -221,6 +221,10 @@ def render(
                 for key, value in zip(FIELDS, (ray.theta, ray.phi, g, g**4, g)):
                     arrays[key][j, i] = value
             index += 1
+        # Keep the batch integration counts so callers can report measured work
+        # without tracing the frame a second time.
+        arrays["n_steps"] = np.asarray(batch["n_steps"], dtype=int)
+        arrays["n_eval"] = np.asarray(batch["n_eval"], dtype=int)
         return arrays
     if workers is not None:
         default_workers(workers)

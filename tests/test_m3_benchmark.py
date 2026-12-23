@@ -8,7 +8,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from m1.camera import pinhole_xy
 from m1.configs import CONFIGS
+from m3.backend import trace_batch
 from m3.benchmark import (
     CHEAP_CANDIDATES,
     HISTORICAL_M1,
@@ -64,6 +66,38 @@ def test_cpp_core_time_is_not_wall_times_requested_workers():
     assert frame["core_seconds"] > 0.0
     assert frame["core_seconds"] < inflated
     assert frame["core_hours"] == pytest.approx(frame["core_seconds"] / 3600.0)
+
+
+def test_cpp_benchmark_preserves_native_integration_counts():
+    cfg = CONFIGS["C1"]
+    size = 4
+    rtol = 1e-8
+    atol = 1e-10
+    workers = 2
+    frame = render_configuration_frame(
+        cfg, size, rtol, atol, workers, "kerr-schild", backend="cpp"
+    )
+    assert frame["n_escaped"] > 0
+    assert frame["n_steps"] > 0
+    assert frame["n_eval"] > 0
+
+    camera = configuration_camera(cfg)
+    directions = np.empty((size * size, 3), dtype=float)
+    index = 0
+    for j, i in np.ndindex((size, size)):
+        x, y = pinhole_xy(i, j, size, size, cfg.fov)
+        direction = np.array([-1.0, -y, x], dtype=float)
+        directions[index] = direction / np.linalg.norm(direction)
+        index += 1
+    batch = trace_batch(
+        camera, directions, workers=workers, rtol=rtol, atol=atol, backend="cpp"
+    )
+    assert frame["n_steps"] == int(np.sum(batch["n_steps"]))
+    assert frame["n_eval"] == int(np.sum(batch["n_eval"]))
+
+    metrics = public_metrics(frame)
+    assert metrics["n_steps"] == frame["n_steps"]
+    assert metrics["n_eval"] == frame["n_eval"]
 
 
 def test_zero_escaped_division_guard():

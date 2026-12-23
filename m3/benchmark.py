@@ -378,6 +378,10 @@ def render_frame(
         n_critical = int(np.sum(classes == "critical"))
         n_unresolved = int(np.sum(classes == "unresolved"))
         unresolved = [(int(i), int(j)) for j, i in np.argwhere(classes == "unresolved")]
+        # Match the Python band path: sum every ray's measured steps and RHS
+        # evaluations. Missing diagnostics contribute 0 in the batch arrays.
+        n_steps = int(np.sum(np.asarray(data["n_steps"], dtype=np.int64)))
+        n_eval = int(np.sum(np.asarray(data["n_eval"], dtype=np.int64)))
         return {
             "chart": chart,
             "backend": backend,
@@ -397,8 +401,8 @@ def render_frame(
             "n_critical": n_critical,
             "n_escaped": n_escaped,
             "n_unresolved": n_unresolved,
-            "n_steps": 0,
-            "n_eval": 0,
+            "n_steps": n_steps,
+            "n_eval": n_eval,
             "seconds_per_pixel_wall": per_pixel(wall, pixels),
             "seconds_per_pixel_core": per_pixel(core, pixels),
             "seconds_per_escaped_wall": per_escaped(wall, n_escaped),
