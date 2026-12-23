@@ -1,0 +1,295 @@
+"""Downstream display layer: colour, HDR, false colour and Fe Kα maps."""
+
+from math import pi
+
+import numpy as np
+import pytest
+
+from m5.disc import ThinDisc
+from m5.display import (
+    FIDUCIAL_T_MAX_K,
+    blackbody_chromaticity,
+    blackbody_rgb,
+    blackbody_xyz,
+    bolometric_flux_map,
+    d65_white_srgb,
+    false_color_map,
+    fe_ka_band_edges,
+    fe_ka_band_maps,
+    fe_ka_composite_map,
+    hdr_exposure_scale,
+    mosaic,
+    observed_temperature_map,
+    order_map,
+    peak_dimensionless_temperature,
+    png_is_valid,
+    redshift_map,
+    resolve_temperature_scale,
+    save_png,
+    temperature_scale_from_tmax,
+    xyz_to_linear_srgb,
+    xyz_to_srgb,
+)
+from m5.flux import effective_temperature
+from m5.observables import DiscHitMap, pinhole_grid
+
+
+def _synthetic_hit_map(
+    *,
+    size=8,
+    fov=pi / 5,
+    radii=None,
+    redshifts=None,
+    mus=None,
+    hit=None,
+    order=None,
+):
+    xs, ys, omega = pinhole_grid(size, size, fov)
+    hit_mask = np.ones((size, size), dtype=bool) if hit is None else np.asarray(hit, dtype=bool)
+    radius = np.full((size, size), 10.0) if radii is None else np.asarray(radii, dtype=float)
+    redshift = np.full((size, size), 0.9) if redshifts is None else np.asarray(redshifts, dtype=float)
+    mu_em = np.full((size, size), 0.7) if mus is None else np.asarray(mus, dtype=float)
+    phi = np.zeros((size, size), dtype=float)
+    order_map_values = np.zeros((size, size), dtype=int) if order is None else np.asarray(order, dtype=int)
+    radius = np.where(hit_mask, radius, np.nan)
+    redshift = np.where(hit_mask, redshift, np.nan)
+    mu_em = np.where(hit_mask, mu_em, np.nan)
+    return DiscHitMap(hit_mask, radius, phi, redshift, mu_em, order_map_values, xs, ys, omega, fov)
+
+
+def test_d65_xyz_maps_to_srgb_white():
+    rgb = d65_white_srgb()
+    assert rgb == pytest.approx([1.0, 1.0, 1.0], abs=2e-3)
+    linear = xyz_to_linear_srgb([0.95047, 1.0, 1.08883])
+    assert linear == pytest.approx([1.0, 1.0, 1.0], abs=2e-3)
+
+
+def test_xyz_to_srgb_clips_and_rejects_bad_shape():
+    assert np.all(xyz_to_srgb([0.0, 0.0, 0.0]) == 0.0)
+    with pytest.raises(ValueError, match="trailing"):
+        xyz_to_linear_srgb([1.0, 2.0])
+
+
+def test_blackbody_colour_shift_is_monotonic_in_temperature():
+    temperatures = [2500.0, 3500.0, 5000.0, 6500.0, 9000.0, 14000.0]
+    chroma_x = [blackbody_chromaticity(temp)[0] for temp in temperatures]
+    assert chroma_x == sorted(chroma_x, reverse=True)
+    cool = xyz_to_srgb(blackbody_xyz(3000.0))
+    hot = xyz_to_srgb(blackbody_xyz(12000.0))
+    assert cool[0] > cool[2]
+    assert hot[2] >= hot[0] - 0.05
+    assert blackbody_xyz(0.0) == pytest.approx([0.0, 0.0, 0.0])
+    assert blackbody_xyz(-10.0) == pytest.approx([0.0, 0.0, 0.0])
+
+
+def test_nonpositive_tmax_is_rejected():
+    disc = ThinDisc(1.0, 0.0, 18.0)
+    with pytest.raises(ValueError, match="T_max"):
+        temperature_scale_from_tmax(disc, 0.0)
+    with pytest.raises(ValueError, match="T_max"):
+        temperature_scale_from_tmax(disc, -100.0)
+    with pytest.raises(ValueError, match="T_max"):
+        resolve_temperature_scale(disc, t_max=0.0)
+    with pytest.raises(ValueError, match="T_max or both"):
+        resolve_temperature_scale(disc, t_max=None)
+
+
+def test_fiducial_tmax_sets_peak_observed_temperature_near_g_times_tmax():
+    disc = ThinDisc(1.0, 0.5, 18.0)
+    hit_map = _synthetic_hit_map(redshifts=np.full((8, 8), 1.0), radii=np.full((8, 8), 10.0))
+    scaling = resolve_temperature_scale(disc, t_max=FIDUCIAL_T_MAX_K)
+    temperature = observed_temperature_map(hit_map, disc, temperature_scale=scaling["scale"])
+    assert np.max(temperature) <= FIDUCIAL_T_MAX_K * 1.05
+    hotter = observed_temperature_map(
+        _synthetic_hit_map(redshifts=np.full((8, 8), 1.2)),
+        disc,
+        temperature_scale=scaling["scale"],
+    )
+    cooler = observed_temperature_map(
+        _synthetic_hit_map(redshifts=np.full((8, 8), 0.7)),
+        disc,
+        temperature_scale=scaling["scale"],
+    )
+    assert np.mean(hotter) > np.mean(cooler)
+
+
+def test_temperature_peak_is_independent_of_outer_radius():
+    compact = ThinDisc(1.0, 0.0, 20.0)
+    extended = ThinDisc(1.0, 0.0, 10000.0)
+    compact_peak = peak_dimensionless_temperature(compact)
+    extended_peak = peak_dimensionless_temperature(extended)
+    assert extended_peak == pytest.approx(compact_peak, rel=1e-8)
+    compact_scale = resolve_temperature_scale(compact, t_max=6500.0)
+    extended_scale = resolve_temperature_scale(extended, t_max=6500.0)
+    inner_radius = 9.55
+    compact_inner = compact_scale["scale"] * float(
+        effective_temperature(compact.M, compact.a_star, inner_radius)
+    )
+    extended_inner = extended_scale["scale"] * float(
+        effective_temperature(extended.M, extended.a_star, inner_radius)
+    )
+    assert compact_inner == pytest.approx(6500.0, rel=2e-3)
+    assert extended_inner == pytest.approx(compact_inner, rel=1e-8)
+    assert extended_inner == pytest.approx(6500.0, rel=2e-3)
+
+
+def test_hdr_auto_and_manual_exposure():
+    luminance = np.array([[0.0, 1.0], [2.0, 4.0]])
+    mask = np.array([[False, True], [True, True]])
+    auto = hdr_exposure_scale(luminance, mask, auto=True, percentile=100.0, target=0.8)
+    assert auto == pytest.approx(0.8 / 4.0)
+    manual = hdr_exposure_scale(luminance, mask, exposure=2.5, auto=True)
+    assert manual == pytest.approx(2.5)
+    unity = hdr_exposure_scale(luminance, mask, auto=False)
+    assert unity == pytest.approx(1.0)
+    with pytest.raises(ValueError, match="non-negative"):
+        hdr_exposure_scale(luminance, mask, exposure=-0.1)
+    empty = hdr_exposure_scale(luminance, np.zeros_like(mask), auto=True)
+    assert empty == pytest.approx(1.0)
+
+
+def test_blackbody_rgb_manual_exposure_changes_brightness():
+    disc = ThinDisc(1.0, 0.0, 18.0)
+    hit_map = _synthetic_hit_map()
+    dim = blackbody_rgb(hit_map, disc, exposure=0.25, auto_exposure=False)
+    bright = blackbody_rgb(hit_map, disc, exposure=4.0, auto_exposure=False)
+    assert bright.rgb.mean() > dim.rgb.mean()
+    auto = blackbody_rgb(hit_map, disc, auto_exposure=True)
+    assert auto.metadata["auto_exposure"] is True
+    assert auto.rgb.shape == (8, 8, 3)
+    assert auto.rgb.max() > 0
+
+
+def test_zero_nan_and_non_hit_pixels_stay_black():
+    disc = ThinDisc(1.0, 0.0, 18.0)
+    hit = np.zeros((8, 8), dtype=bool)
+    hit[2:6, 2:6] = True
+    redshifts = np.full((8, 8), 0.95)
+    redshifts[3, 3] = np.nan
+    radii = np.full((8, 8), 10.0)
+    radii[4, 4] = np.nan
+    hit_map = _synthetic_hit_map(hit=hit, redshifts=redshifts, radii=radii)
+    frame = blackbody_rgb(hit_map, disc)
+    assert np.all(frame.rgb[~hit] == 0)
+    assert np.all(frame.rgb[3, 3] == 0)
+    assert np.all(frame.rgb[4, 4] == 0)
+    flux = bolometric_flux_map(hit_map, disc)
+    assert np.all(flux.rgb[~hit] == 0)
+    gmap = redshift_map(hit_map)
+    assert np.all(gmap.rgb[3, 3] == 0)
+
+
+def test_false_colour_and_order_maps():
+    values = np.array([[0.0, 1.0], [2.0, np.nan]])
+    mask = np.array([[True, True], [True, False]])
+    frame = false_color_map(values, mask, log=False)
+    assert frame.rgb.shape == (2, 2, 3)
+    assert np.all(frame.rgb[1, 1] == 0)
+    assert not np.all(frame.rgb[0, 1] == 0)
+    log_frame = false_color_map(np.array([[0.0, 1.0e-3], [1.0e-1, 1.0]]), log=True)
+    assert log_frame.metadata["log"] is True
+    hit = np.ones((4, 4), dtype=bool)
+    order = np.array(
+        [
+            [0, 0, 1, 1],
+            [0, 0, 1, 1],
+            [2, 2, 0, 0],
+            [2, 2, 0, 0],
+        ]
+    )
+    painted = order_map(_synthetic_hit_map(size=4, hit=hit, order=order))
+    assert tuple(painted.rgb[0, 0]) != tuple(painted.rgb[0, 2])
+    missed = order_map(_synthetic_hit_map(size=4, hit=np.zeros((4, 4), dtype=bool)))
+    assert np.all(missed.rgb == 0)
+
+
+def test_physical_temperature_is_invariant_under_geometric_mass_scale():
+    unit = ThinDisc(1.0, 0.0, 20.0)
+    scaled = ThinDisc(4.0, 0.0, 80.0)
+    unit_scale = resolve_temperature_scale(
+        unit, t_max=None, M_solar=10.0, mdot_eddington=0.1
+    )
+    scaled_scale = resolve_temperature_scale(
+        scaled, t_max=None, M_solar=10.0, mdot_eddington=0.1
+    )
+    assert scaled_scale["t_max"] == pytest.approx(unit_scale["t_max"])
+    unit_map = _synthetic_hit_map(radii=np.full((8, 8), 10.0), redshifts=np.full((8, 8), 0.95))
+    scaled_map = _synthetic_hit_map(radii=np.full((8, 8), 40.0), redshifts=np.full((8, 8), 0.95))
+    unit_temperature = observed_temperature_map(
+        unit_map, unit, temperature_scale=unit_scale["scale"]
+    )
+    scaled_temperature = observed_temperature_map(
+        scaled_map, scaled, temperature_scale=scaled_scale["scale"]
+    )
+    assert scaled_temperature == pytest.approx(unit_temperature)
+    unit_rgb = blackbody_rgb(
+        unit_map, unit, t_max=None, M_solar=10.0, mdot_eddington=0.1
+    )
+    scaled_rgb = blackbody_rgb(
+        scaled_map, scaled, t_max=None, M_solar=10.0, mdot_eddington=0.1
+    )
+    assert scaled_rgb.metadata["scaling"]["t_max"] == pytest.approx(
+        unit_rgb.metadata["scaling"]["t_max"]
+    )
+    assert scaled_rgb.rgb == pytest.approx(unit_rgb.rgb)
+
+
+def test_fe_ka_band_maps_separate_red_wing_and_blue_horn():
+    redshifts = np.full((6, 6), 0.8)
+    redshifts[:, 3:] = 1.2
+    hit_map = _synthetic_hit_map(size=6, redshifts=redshifts)
+    bands = fe_ka_band_maps(hit_map)
+    red = bands["red_wing"]
+    blue = bands["blue_horn"]
+    assert np.sum(red[:, :3]) > np.sum(red[:, 3:])
+    assert np.sum(blue[:, 3:]) > np.sum(blue[:, :3])
+    composite = fe_ka_composite_map(hit_map)
+    assert composite.rgb[..., 0][:, :3].mean() > composite.rgb[..., 2][:, :3].mean()
+    assert composite.rgb[..., 2][:, 3:].mean() > composite.rgb[..., 0][:, 3:].mean()
+    empty = fe_ka_composite_map(_synthetic_hit_map(size=4, hit=np.zeros((4, 4), dtype=bool)))
+    assert np.all(empty.rgb == 0)
+
+
+@pytest.mark.parametrize("redshift", [1.0, 1.2])
+def test_fe_ka_band_maps_accept_entirely_blueshifted_or_unshifted_hits(redshift):
+    hit_map = _synthetic_hit_map(size=6, redshifts=np.full((6, 6), redshift))
+    edges = fe_ka_band_edges(hit_map)
+    red_lo, red_hi = edges["red_wing"]
+    blue_lo, blue_hi = edges["blue_horn"]
+    assert red_lo < red_hi
+    assert blue_lo < blue_hi
+    bands = fe_ka_band_maps(hit_map)
+    assert bands["red_wing"].shape == hit_map.shape
+    assert bands["blue_horn"].shape == hit_map.shape
+    if redshift > 1.0:
+        assert np.all(bands["red_wing"] == 0.0)
+        assert np.sum(bands["blue_horn"]) > 0.0
+    composite = fe_ka_composite_map(hit_map)
+    assert composite.rgb.shape == hit_map.shape + (3,)
+    assert np.any(composite.rgb != 0)
+
+
+def test_png_roundtrip_and_mosaic(tmp_path):
+    rgb = np.zeros((5, 7, 3), dtype=np.uint8)
+    rgb[1:4, 2:5] = (12, 34, 56)
+    path = tmp_path / "tile.png"
+    save_png(path, rgb)
+    assert png_is_valid(path)
+    assert path.stat().st_size > 0
+    canvas = mosaic([rgb, rgb, rgb], columns=2)
+    assert canvas.shape[0] > 5 and canvas.shape[1] > 7
+    bad = tmp_path / "missing.png"
+    assert png_is_valid(bad) is False
+    with pytest.raises(ValueError, match="HxWx3"):
+        save_png(tmp_path / "bad.png", np.zeros((4, 4)))
+
+
+def test_mass_accretion_scale_is_physical_and_hotter_than_fiducial():
+    disc = ThinDisc(1.0, 0.0, 18.0)
+    physical = resolve_temperature_scale(
+        disc, t_max=None, M_solar=10.0, mdot_eddington=0.1
+    )
+    fiducial = resolve_temperature_scale(disc, t_max=FIDUCIAL_T_MAX_K)
+    assert physical["t_max"] > 1.0e6
+    assert fiducial["t_max"] == pytest.approx(FIDUCIAL_T_MAX_K)
+    assert physical["scale"] > fiducial["scale"]

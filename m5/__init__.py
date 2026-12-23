@@ -1,8 +1,8 @@
-"""Opaque thin-disc geometry, emission and spectral observables.
+"""Opaque thin-disc geometry, emission, spectral observables and display.
 
-This package is the Python/SciPy reference for Milestone 5. It returns
-per-pixel physical hit records and spectral observables, and makes no
-display or colour assumptions.
+Transport and spectral observables return per-pixel physical hit records
+and make no display or colour assumptions. ``m5.display`` is the strictly
+downstream spectral-to-visual layer on those arrays.
 """
 
 from m5.disc import (
@@ -47,11 +47,24 @@ from m5.trace import (
     trace_observer_hit,
 )
 from m3.backend import BACKEND_CPP, BACKEND_PYTHON
+from m5.display import (
+    blackbody_rgb,
+    blackbody_xyz,
+    bolometric_flux_map,
+    false_color_map,
+    fe_ka_composite_map,
+    order_map,
+    redshift_map,
+    xyz_to_srgb,
+)
 
 __all__ = [
     "BACKEND_CPP",
     "BACKEND_PYTHON",
     "DiscHit",
+    "blackbody_rgb",
+    "blackbody_xyz",
+    "bolometric_flux_map",
     "DiscHitMap",
     "FE_KA_REST_KEV",
     "Spectrum",
@@ -63,6 +76,8 @@ __all__ = [
     "continuum_spectrum",
     "effective_temperature",
     "energy_band_map",
+    "false_color_map",
+    "fe_ka_composite_map",
     "four_velocity_norm",
     "inner_stop_radius",
     "ks_disc_four_velocity",
@@ -73,6 +88,7 @@ __all__ = [
     "liouville_specific_intensity",
     "newtonian_flux_scale",
     "observed_flux",
+    "order_map",
     "outer_stop_radius",
     "page_thorne_f",
     "page_thorne_f_quadrature",
@@ -81,7 +97,9 @@ __all__ = [
     "r_isco",
     "radiative_flux",
     "radiative_flux_quadrature",
+    "redshift_map",
     "trace_disc_hit",
     "trace_disc_image",
     "trace_observer_hit",
+    "xyz_to_srgb",
 ]

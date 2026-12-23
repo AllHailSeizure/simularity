@@ -11,6 +11,9 @@ dist/
 # Full-precision M2 field archives stay local; regenerate from the recorded cameras.
 renders/m2/**/*.npz
 renders/m2/**/*.npy
+renders/m5/**/*.npz
+renders/m5/**/*.npy
+reports/**/*.npz
 renders/m2/512/
 renders/m2/1024/*/
 renders/m2/1024/*_tight.png
