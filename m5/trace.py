@@ -36,6 +36,7 @@ from m3.charts import KSEvent, ks_to_bl
 from m3.geometry import Geometry, inverse_metric, kerr_radius
 from m3.integrator import hamiltonian_rhs, kerr_radius_of, pack_state
 from m3.trace import constants_from_ks
+from m3.backend import BACKEND_CPP, BACKEND_PYTHON, native_module, native_observer, require_backend
 from m5.disc import ThinDisc, ks_disc_four_velocity, require_uncharged_kerr
 
 _Z_ATOL = 1e-12
@@ -408,16 +409,32 @@ def trace_disc_hit(
     atol: float = VALIDATION_ATOL,
     handoff_r: float | None = None,
     lam_max: float = 1.0e6,
+    backend: str = BACKEND_PYTHON,
 ) -> DiscHit:
     """Trace one camera ray backward and return the first opaque disc hit.
 
     ``direction`` is a unit source direction in the camera triad. Alternatively
     a future-directed covariant momentum ``p_cov`` may be supplied. Captured
     and critical vacuum rays are integrated; they are not classified away.
+    ``backend="python"`` is the SciPy reference. ``backend="cpp"`` uses the
+    C++20 dense-output engine.
     """
+    backend = require_backend(backend)
     if disc is None:
         raise ValueError("disc is required")
     camera = as_cartesian_observer(observer)
+    _require_disc_observer(camera, disc)
+    if backend == BACKEND_CPP:
+        return _trace_disc_hit_cpp(
+            camera,
+            disc,
+            direction=direction,
+            p_cov=p_cov,
+            rtol=rtol,
+            atol=atol,
+            handoff_r=handoff_r,
+            lam_max=lam_max,
+        )
     geometry = _require_disc_observer(camera, disc)
     if p_cov is None:
         if direction is None:
@@ -522,6 +539,62 @@ def trace_disc_hit(
         lam = lam_end
 
     return _miss(order)
+
+
+def _disc_hit_from_payload(payload: dict) -> DiscHit:
+    hit = bool(payload["hit"])
+    if not hit:
+        return DiscHit(False, None, None, None, None, int(payload["order"]))
+    return DiscHit(
+        True,
+        float(payload["r"]),
+        float(payload["phi"]),
+        float(payload["g"]),
+        float(payload["mu_em"]),
+        int(payload["order"]),
+    )
+
+
+def _trace_disc_hit_cpp(
+    camera: CartesianObserver,
+    disc: ThinDisc,
+    *,
+    direction=None,
+    p_cov=None,
+    rtol: float,
+    atol: float,
+    handoff_r: float | None,
+    lam_max: float,
+) -> DiscHit:
+    native = native_module()
+    observer = native_observer(camera)
+    if p_cov is None:
+        if direction is None:
+            raise ValueError("direction or p_cov is required")
+        payload = native.trace_disc_observer(
+            observer,
+            direction,
+            disc.M,
+            disc.a_star,
+            disc.r_out,
+            rtol=rtol,
+            atol=atol,
+            handoff_r=handoff_r,
+            lam_max=lam_max,
+        )
+    else:
+        payload = native.trace_disc_hit(
+            observer,
+            np.asarray(p_cov, dtype=float),
+            disc.M,
+            disc.a_star,
+            disc.r_out,
+            rtol=rtol,
+            atol=atol,
+            handoff_r=handoff_r,
+            lam_max=lam_max,
+        )
+    return _disc_hit_from_payload(payload)
 
 
 def trace_observer_hit(observer, direction, disc: ThinDisc, **kwargs) -> DiscHit:

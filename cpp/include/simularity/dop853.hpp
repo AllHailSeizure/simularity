@@ -27,6 +27,19 @@ struct EventSpec {
     double direction = 0.0;
     bool terminal = false;
     std::string name;
+    // Sample the DOP853 interpolant so a double crossing inside one step is
+    // not missed when the endpoints keep the same sign.
+    bool scan_dense = false;
+    int dense_samples = 12;
+    // If set, a located root is terminal only when this predicate is true.
+    std::function<bool(double, const double*)> terminal_if;
+};
+
+struct EventRoot {
+    double t = 0.0;
+    std::vector<double> y;
+    std::string name;
+    bool terminal = false;
 };
 
 struct DenseSegment {
@@ -50,7 +63,16 @@ struct Dop853Result {
     std::vector<double> t_history;
     std::vector<std::vector<double>> y_history;
     std::vector<DenseSegment> interpolants;
+    std::vector<EventRoot> roots;
 };
+
+// Locate every root of ``event`` on one dense interpolant, including
+// same-sign double crossings that endpoint tests miss.
+std::vector<double> dense_event_roots(
+    const DenseSegment& segment,
+    const EventSpec& event,
+    int samples = 12
+);
 
 // Zero-overhead default observer. A custom observer is any callable with:
 //   void accepted_step(double t, const double* y, int n, double h)

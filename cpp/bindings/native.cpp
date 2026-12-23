@@ -3,6 +3,8 @@
 #include "simularity/charts.hpp"
 #include "simularity/classify.hpp"
 #include "simularity/constants.hpp"
+#include "simularity/disc.hpp"
+#include "simularity/disc_trace.hpp"
 #include "simularity/exact.hpp"
 #include "simularity/geometry.hpp"
 #include "simularity/hamiltonian.hpp"
@@ -193,6 +195,65 @@ std::vector<Vec4> numpy_to_launches(const py::array& array) {
         launches[static_cast<size_t>(i)] = Vec4{ptr[i * 4], ptr[i * 4 + 1], ptr[i * 4 + 2], ptr[i * 4 + 3]};
     }
     return launches;
+}
+
+py::dict disc_hit_to_dict(const DiscHit& hit) {
+    py::dict out;
+    out["hit"] = hit.hit;
+    out["r"] = hit.r.has_value() ? py::cast(*hit.r) : py::none();
+    out["phi"] = hit.phi.has_value() ? py::cast(*hit.phi) : py::none();
+    out["g"] = hit.g.has_value() ? py::cast(*hit.g) : py::none();
+    out["mu_em"] = hit.mu_em.has_value() ? py::cast(*hit.mu_em) : py::none();
+    out["order"] = hit.order;
+    return out;
+}
+
+py::dict disc_batch_to_arrays(const std::vector<DiscHit>& hits) {
+    const py::ssize_t n = static_cast<py::ssize_t>(hits.size());
+    py::array_t<bool> hit(n);
+    py::array_t<double> radius(n);
+    py::array_t<double> phi(n);
+    py::array_t<double> redshift(n);
+    py::array_t<double> mu_em(n);
+    py::array_t<int> order(n);
+    auto h = hit.mutable_unchecked<1>();
+    auto r = radius.mutable_unchecked<1>();
+    auto p = phi.mutable_unchecked<1>();
+    auto g = redshift.mutable_unchecked<1>();
+    auto m = mu_em.mutable_unchecked<1>();
+    auto o = order.mutable_unchecked<1>();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    for (py::ssize_t i = 0; i < n; ++i) {
+        const DiscHit& record = hits[static_cast<size_t>(i)];
+        h(i) = record.hit;
+        r(i) = record.r.has_value() ? *record.r : nan;
+        p(i) = record.phi.has_value() ? *record.phi : nan;
+        g(i) = record.g.has_value() ? *record.g : nan;
+        m(i) = record.mu_em.has_value() ? *record.mu_em : nan;
+        o(i) = record.order;
+    }
+    py::dict out;
+    out["hit"] = hit;
+    out["r"] = radius;
+    out["phi"] = phi;
+    out["g"] = redshift;
+    out["mu_em"] = mu_em;
+    out["order"] = order;
+    return out;
+}
+
+DiscTraceOptions disc_trace_options(
+    double rtol, double atol, const py::object& handoff_r, double lam_max, int nfev_max
+) {
+    DiscTraceOptions options;
+    options.rtol = rtol;
+    options.atol = atol;
+    if (!handoff_r.is_none()) {
+        options.handoff_r = py::cast<double>(handoff_r);
+    }
+    options.lam_max = lam_max;
+    options.nfev_max = nfev_max;
+    return options;
 }
 
 py::dict batch_to_arrays(const BatchTraceResult& batch) {
@@ -805,6 +866,123 @@ PYBIND11_MODULE(_native, m) {
         py::arg("atol") = 1e-14,
         py::arg("handoff_r") = py::none(),
         py::arg("sample_captured") = false,
+        py::arg("lam_max") = 1.0e6,
+        py::arg("nfev_max") = 250000
+    );
+
+    m.def("r_isco", &r_isco, py::arg("M"), py::arg("a_star"));
+    m.def(
+        "inner_stop_radius",
+        [](double M, double a_star, double r_out) { return inner_stop_radius(ThinDisc(M, a_star, r_out)); },
+        py::arg("M"),
+        py::arg("a_star"),
+        py::arg("r_out")
+    );
+    m.def(
+        "outer_stop_radius",
+        [](double M, double a_star, double r_out, double r_o, const py::object& handoff_r) {
+            std::optional<double> handoff;
+            if (!handoff_r.is_none()) {
+                handoff = py::cast<double>(handoff_r);
+            }
+            return outer_stop_radius(ThinDisc(M, a_star, r_out), r_o, handoff);
+        },
+        py::arg("M"),
+        py::arg("a_star"),
+        py::arg("r_out"),
+        py::arg("r_o"),
+        py::arg("handoff_r") = py::none()
+    );
+    m.def(
+        "trace_disc_hit",
+        [](const CartesianObserver& observer,
+           const py::array& p_cov,
+           double M,
+           double a_star,
+           double r_out,
+           double rtol,
+           double atol,
+           const py::object& handoff_r,
+           double lam_max,
+           int nfev_max) {
+            const ThinDisc disc(M, a_star, r_out);
+            const DiscTraceOptions options = disc_trace_options(rtol, atol, handoff_r, lam_max, nfev_max);
+            return disc_hit_to_dict(trace_disc_hit(observer, numpy_to_vec4(p_cov), disc, options));
+        },
+        py::arg("observer"),
+        py::arg("p_cov"),
+        py::arg("M"),
+        py::arg("a_star"),
+        py::arg("r_out"),
+        py::arg("rtol") = 1e-13,
+        py::arg("atol") = 1e-14,
+        py::arg("handoff_r") = py::none(),
+        py::arg("lam_max") = 1.0e6,
+        py::arg("nfev_max") = 250000
+    );
+    m.def(
+        "trace_disc_observer",
+        [](const CartesianObserver& observer,
+           const py::object& direction,
+           double M,
+           double a_star,
+           double r_out,
+           double rtol,
+           double atol,
+           const py::object& handoff_r,
+           double lam_max,
+           int nfev_max) {
+            const ThinDisc disc(M, a_star, r_out);
+            const DiscTraceOptions options = disc_trace_options(rtol, atol, handoff_r, lam_max, nfev_max);
+            return disc_hit_to_dict(
+                trace_disc_observer(observer, numpy_to_vec3_or_seq(direction), disc, options)
+            );
+        },
+        py::arg("observer"),
+        py::arg("direction"),
+        py::arg("M"),
+        py::arg("a_star"),
+        py::arg("r_out"),
+        py::arg("rtol") = 1e-13,
+        py::arg("atol") = 1e-14,
+        py::arg("handoff_r") = py::none(),
+        py::arg("lam_max") = 1.0e6,
+        py::arg("nfev_max") = 250000
+    );
+    m.def(
+        "trace_disc_batch",
+        [](const CartesianObserver& observer,
+           const py::array& directions,
+           double M,
+           double a_star,
+           double r_out,
+           int workers,
+           double rtol,
+           double atol,
+           const py::object& handoff_r,
+           double lam_max,
+           int nfev_max) {
+            const ThinDisc disc(M, a_star, r_out);
+            const DiscTraceOptions options = disc_trace_options(rtol, atol, handoff_r, lam_max, nfev_max);
+            const std::vector<Vec3> packed = numpy_to_directions(directions);
+            std::vector<DiscHit> hits;
+            {
+                py::gil_scoped_release release;
+                hits = trace_disc_batch(observer, packed, disc, options, workers);
+            }
+            py::dict out = disc_batch_to_arrays(hits);
+            out["workers"] = workers;
+            return out;
+        },
+        py::arg("observer"),
+        py::arg("directions"),
+        py::arg("M"),
+        py::arg("a_star"),
+        py::arg("r_out"),
+        py::arg("workers") = 1,
+        py::arg("rtol") = 1e-13,
+        py::arg("atol") = 1e-14,
+        py::arg("handoff_r") = py::none(),
         py::arg("lam_max") = 1.0e6,
         py::arg("nfev_max") = 250000
     );

@@ -222,7 +222,65 @@ inline bool event_active(double g, double g_new, double direction) {
     return up || down;
 }
 
+inline bool nearly_same_root(double a, double b) {
+    return std::fabs(a - b) <= 1e-14 * std::max({1.0, std::fabs(a), std::fabs(b)});
+}
+
 }  // namespace dop853_detail
+
+inline std::vector<double> dense_event_roots(
+    const DenseSegment& segment,
+    const EventSpec& event,
+    int samples
+) {
+    using namespace dop853_detail;
+    std::vector<double> roots;
+    if (segment.n <= 0 || !(segment.t > segment.t_old) || samples < 2) {
+        return roots;
+    }
+    std::vector<double> y_left(static_cast<size_t>(segment.n));
+    std::vector<double> y_right(static_cast<size_t>(segment.n));
+    const double span = segment.t - segment.t_old;
+    segment.evaluate(segment.t_old, y_left.data());
+    double g_left = event.fn(segment.t_old, y_left.data());
+    for (int i = 1; i < samples; ++i) {
+        const double t_right =
+            segment.t_old + span * (static_cast<double>(i) / static_cast<double>(samples - 1));
+        segment.evaluate(t_right, y_right.data());
+        const double g_right = event.fn(t_right, y_right.data());
+        const double t_left =
+            segment.t_old + span * (static_cast<double>(i - 1) / static_cast<double>(samples - 1));
+        if (g_left == 0.0) {
+            if (roots.empty() || !nearly_same_root(roots.back(), t_left)) {
+                roots.push_back(t_left);
+            }
+        } else if (event_active(g_left, g_right, event.direction)) {
+            try {
+                const double root = brentq(
+                    [&](double te) {
+                        std::vector<double> ye(static_cast<size_t>(segment.n));
+                        segment.evaluate(te, ye.data());
+                        return event.fn(te, ye.data());
+                    },
+                    t_left,
+                    t_right
+                );
+                if (roots.empty() || !nearly_same_root(roots.back(), root)) {
+                    roots.push_back(root);
+                }
+            } catch (const std::exception&) {
+            }
+        }
+        g_left = g_right;
+        y_left.swap(y_right);
+    }
+    if (g_left == 0.0) {
+        if (roots.empty() || !nearly_same_root(roots.back(), segment.t)) {
+            roots.push_back(segment.t);
+        }
+    }
+    return roots;
+}
 
 inline void DenseSegment::evaluate(double t_eval, double* y_out) const {
     const double h = t - t_old;
@@ -460,24 +518,17 @@ Dop853Result integrate_dop853(
                 for (size_t i = 0; i < events.size(); ++i) {
                     g_new[i] = events[i].fn(t, y.data());
                 }
-                std::vector<int> active;
-                for (size_t i = 0; i < events.size(); ++i) {
-                    if (event_active(g[i], g_new[i], events[i].direction)) {
-                        active.push_back(static_cast<int>(i));
-                    }
+                if (!need_dense) {
+                    throw std::runtime_error("dense output required for events");
                 }
-                if (!active.empty()) {
-                    if (!need_dense) {
-                        throw std::runtime_error("dense output required for events");
-                    }
-                    struct Hit {
-                        int index;
-                        double root;
-                    };
-                    std::vector<Hit> hits;
-                    hits.reserve(active.size());
-                    for (int index : active) {
-                        const auto& event = events[static_cast<size_t>(index)];
+                struct Hit {
+                    int index;
+                    double root;
+                };
+                std::vector<Hit> hits;
+                for (size_t i = 0; i < events.size(); ++i) {
+                    const EventSpec& event = events[i];
+                    if (event_active(g[i], g_new[i], event.direction)) {
                         const double root = brentq(
                             [&](double te) {
                                 std::vector<double> ye(n);
@@ -487,8 +538,26 @@ Dop853Result integrate_dop853(
                             t_old,
                             t
                         );
-                        hits.push_back(Hit{index, root});
+                        hits.push_back(Hit{static_cast<int>(i), root});
                     }
+                    if (event.scan_dense) {
+                        const int samples = event.dense_samples < 2 ? 12 : event.dense_samples;
+                        for (double root : dense_event_roots(segment, event, samples)) {
+                            bool duplicate = false;
+                            for (const Hit& hit : hits) {
+                                if (hit.index == static_cast<int>(i)
+                                    && dop853_detail::nearly_same_root(hit.root, root)) {
+                                    duplicate = true;
+                                    break;
+                                }
+                            }
+                            if (!duplicate && root > t_old + 1e-15) {
+                                hits.push_back(Hit{static_cast<int>(i), root});
+                            }
+                        }
+                    }
+                }
+                if (!hits.empty()) {
                     std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) {
                         if (a.root != b.root) {
                             return a.root < b.root;
@@ -497,14 +566,24 @@ Dop853Result integrate_dop853(
                     });
                     int terminal_hit = -1;
                     for (size_t k = 0; k < hits.size(); ++k) {
-                        if (events[static_cast<size_t>(hits[k].index)].terminal) {
+                        const EventSpec& event = events[static_cast<size_t>(hits[k].index)];
+                        std::vector<double> y_root(static_cast<size_t>(n));
+                        segment.evaluate(hits[k].root, y_root.data());
+                        const bool conditional =
+                            !event.terminal_if || event.terminal_if(hits[k].root, y_root.data());
+                        EventRoot recorded;
+                        recorded.t = hits[k].root;
+                        recorded.y = y_root;
+                        recorded.name = event.name;
+                        recorded.terminal = event.terminal && conditional;
+                        result.roots.push_back(recorded);
+                        if (recorded.terminal) {
                             terminal_hit = static_cast<int>(k);
                             break;
                         }
                     }
                     if (terminal_hit >= 0) {
-                        hits.resize(static_cast<size_t>(terminal_hit) + 1);
-                        const Hit& last = hits.back();
+                        const Hit& last = hits[static_cast<size_t>(terminal_hit)];
                         t = last.root;
                         segment.evaluate(t, y.data());
                         result.event = events[static_cast<size_t>(last.index)].name;
@@ -512,6 +591,11 @@ Dop853Result integrate_dop853(
                     }
                 }
                 g.swap(g_new);
+                if (terminated) {
+                    for (size_t i = 0; i < events.size(); ++i) {
+                        g[i] = events[i].fn(t, y.data());
+                    }
+                }
             }
 
             if (need_dense) {
