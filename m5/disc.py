@@ -55,8 +55,11 @@ def r_isco(M: float, a_star: float) -> float:
     z1 = 1.0 + math.cbrt(1.0 - a_star * a_star) * (
         math.cbrt(1.0 + a_star) + math.cbrt(1.0 - a_star)
     )
+    # Cube-root roundoff can push z1 a few ulps above the Schwarzschild
+    # value 3. The exact Bardeen–Press–Teukolsky factor never exceeds 3.
+    z1 = min(z1, 3.0)
     z2 = math.sqrt(3.0 * a_star * a_star + z1 * z1)
-    offset = math.sqrt((3.0 - z1) * (3.0 + z1 + 2.0 * z2))
+    offset = math.sqrt(max(0.0, (3.0 - z1) * (3.0 + z1 + 2.0 * z2)))
     if a_star >= 0.0:
         return M * (3.0 + z2 - offset)
     return M * (3.0 + z2 + offset)

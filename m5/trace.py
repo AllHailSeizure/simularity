@@ -41,6 +41,7 @@ from m5.disc import ThinDisc, ks_disc_four_velocity, require_uncharged_kerr
 _Z_ATOL = 1e-12
 _LAM_ATOL = 1e-12
 _PZ_ATOL = 1e-12
+_EDGE_ATOL = 1e-9
 _DENSE_SAMPLES = 12
 _MAX_CROSSINGS = 64
 _STEP_OFF = 1e-8
@@ -289,6 +290,15 @@ def _on_disc(disc: ThinDisc, radius: float) -> bool:
     return disc.r_isco <= radius <= disc.r_out
 
 
+def _edge_hit_radius(disc: ThinDisc, fired: str | None, radius: float) -> float | None:
+    """Return the disc-edge radius when a terminal edge event is within roundoff."""
+    if fired == "outer_edge" and math.isclose(radius, disc.r_out, rel_tol=0.0, abs_tol=_EDGE_ATOL):
+        return disc.r_out
+    if fired == "inner_edge" and math.isclose(radius, disc.r_isco, rel_tol=0.0, abs_tol=_EDGE_ATOL):
+        return disc.r_isco
+    return None
+
+
 def _hit_from_state(
     observer: CartesianObserver,
     disc: ThinDisc,
@@ -374,11 +384,14 @@ def _equatorial_radial_hit(
             state = np.array(sol.y_events[index][-1], dtype=float)
             break
     radius = kerr_radius_of(geometry, state)
-    if fired in ("outer_edge", "inner_edge") and _on_disc(disc, radius):
-        # Snap the hit onto the equatorial plane against roundoff in z.
+    edge = _edge_hit_radius(disc, fired, radius)
+    if edge is not None:
+        # The terminal edge event is the hit. Root-finding roundoff can place
+        # the reconstructed radius a few ulps outside the closed annulus.
         state = state.copy()
         state[3] = 0.0
-        return _hit_from_state(observer, disc, state, 0, state0[4:])
+        hit = _hit_from_state(observer, disc, state, 0, state0[4:])
+        return DiscHit(True, edge, hit.phi, hit.g, hit.mu_em, hit.order)
     # A turning equatorial ray can reverse before the disc. Count that as a
     # miss; the opaque annulus was never entered.
     _ = dr_future

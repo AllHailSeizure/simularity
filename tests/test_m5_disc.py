@@ -1,6 +1,6 @@
 """Thin-disc kinematics, equatorial crossings and redshift validation."""
 
-from math import cos, pi, radians, sin, sqrt
+from math import cos, isfinite, pi, radians, sin, sqrt
 
 import numpy as np
 import pytest
@@ -183,6 +183,15 @@ def test_isco_limits():
     assert r_isco(1.0, 0.9) < r_isco(1.0, 0.0) < r_isco(1.0, -0.9)
 
 
+@pytest.mark.parametrize("a_star", [3.746227170463187e-12, -3.746227170463187e-12])
+def test_small_spin_isco_roundoff(a_star):
+    radius = r_isco(1.0, a_star)
+    assert isfinite(radius)
+    assert radius == pytest.approx(6.0, abs=1e-12)
+    disc = ThinDisc(1.0, a_star, 20.0)
+    assert disc.r_isco == pytest.approx(6.0, abs=1e-12)
+
+
 def test_charge_and_spin_domain():
     with pytest.raises(ValueError, match="charge"):
         ThinDisc(1.0, 0.0, 20.0, charge=0.2)
@@ -297,6 +306,42 @@ def test_equatorial_observer_edge_cases():
     assert hit.hit
     assert disc.r_isco <= hit.r <= disc.r_out
     assert hit.order == 0
+
+
+@pytest.mark.parametrize("r_out", [13.0, 15.5])
+def test_exact_equatorial_outer_edge_roundoff(r_out):
+    disc = ThinDisc(1.0, 0.0, r_out)
+    observer = Observer(Event(1.0, 0.0, 40.0, 0.5 * pi, 0.0), "static")
+    camera = CartesianObserver.from_bl(observer.event, "static")
+    direction = _unit([-1.0, 0.0, 0.0])
+    launch = camera.launch(direction)
+    assert abs(launch.p_cov[3]) < 1e-12
+    hit = trace_disc_hit(camera, direction, disc, rtol=RTOL, atol=ATOL)
+    assert hit.hit
+    assert hit.r == pytest.approx(disc.r_out, abs=1e-12)
+    assert hit.order == 0
+    assert hit.mu_em == pytest.approx(0.0, abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    "a_star, r_obs",
+    [
+        (0.3, 3.045076371622597),
+        (-0.5, 3.325665231466419),
+    ],
+)
+def test_exact_equatorial_inner_edge_roundoff(a_star, r_obs):
+    disc = ThinDisc(1.0, a_star, 20.0)
+    observer = Observer(Event(1.0, a_star, r_obs, 0.5 * pi, 0.0), "static")
+    camera = CartesianObserver.from_bl(observer.event, "static")
+    direction = _unit([1.0, 0.0, 0.0])
+    launch = camera.launch(direction)
+    assert abs(launch.p_cov[3]) < 1e-12
+    hit = trace_disc_hit(camera, direction, disc, rtol=RTOL, atol=ATOL)
+    assert hit.hit
+    assert hit.r == pytest.approx(disc.r_isco, abs=1e-12)
+    assert hit.order == 0
+    assert hit.mu_em == pytest.approx(0.0, abs=1e-12)
 
 
 def test_schwarzschild_turning_point_inside_gap_hits_disc():
