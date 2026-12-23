@@ -80,6 +80,15 @@ axial = sky_axial_pinhole("1", "0.9", "50", "0.1", "0.1")
 print(axial["class"], axial["theta"], axial["phi"])
 ```
 
+## Moving-observer production frames
+
+The frozen 17-view M2 cameras live in `m2.configs`. Publication checkerboards and frequency-shift images are in [`renders/m2/1024/`](https://github.com/AllHailSeizure/simularity/tree/master/renders/m2/1024). Full-precision float64 fields are regenerated locally after `pip install simularity`. An installed wheel writes `renders/`, `reports/` and `logs/` in the current directory; `--output-dir` selects another writable directory. A checkout of this repository still defaults to the repository root:
+
+```bash
+python3 -m m2.production --fields-only --size 1024 --pass cheap
+python3 -m m2.production --fields-only --size 1024 --pass cheap --output-dir .
+```
+
 ## Validation
 
 From a checkout: `python -m pytest`, `python -m m1`, `python -m m2.validate`, `python -m m3.validate`, `python -m m3.validate --backend cpp`, and `python -m m3.native_validate`. `python -m m1` also writes the 512² calibration images and can take hours. Reports are in [`reports/`](https://github.com/AllHailSeizure/simularity/tree/master/reports).

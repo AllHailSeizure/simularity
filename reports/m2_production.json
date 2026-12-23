@@ -1,0 +1,3878 @@
+{
+  "hardware": {
+    "cpu": "Intel(R) Xeon(R) Processor",
+    "logical_cores": 4,
+    "workers": 4,
+    "os": "Linux-6.12.120+-x86_64-with-glibc2.39",
+    "python": "3.12.3",
+    "backend": "cpp",
+    "provenance": {
+      "commit": "fc3d7aee610c1cb930181530d5636fa1fee6bded",
+      "version": "0.2.0",
+      "code": "22f0d8f560569e240709d09385d83c4a441ccfa805dcbb90ca643aff84b21b91"
+    }
+  },
+  "configuration": {
+    "issue": 19,
+    "n_views": 17,
+    "fov_deg": 100.0,
+    "fov_kind": "horizontal",
+    "charge": 0.0,
+    "cheap": {
+      "name": "mid",
+      "rtol": 1e-10,
+      "atol": 1e-12
+    },
+    "tight": {
+      "name": "tight",
+      "rtol": 1e-13,
+      "atol": 1e-14
+    },
+    "camera_convention": {
+      "inward_optical_axis": "-e_(r)",
+      "inward_image_axes": "+x = +e_(\u03c6), +y = -e_(\u03b8)",
+      "outward_optical_axis": "+e_(r)",
+      "outward_image_axes": "+x = -e_(\u03c6), +y = -e_(\u03b8)"
+    },
+    "views": [
+      {
+        "name": "D0",
+        "M": 0.0,
+        "a_over_M": null,
+        "r_over_M": null,
+        "r": 10.0,
+        "theta_o": 1.5707963267948966,
+        "theta_o_deg": 90.0,
+        "phi_o": 0.0,
+        "charge": 0.0,
+        "model": "static",
+        "beta": null,
+        "outward": false,
+        "fov_deg": 100.0,
+        "fov": 1.7453292519943295,
+        "observer": "static (coincides with ZAMO in Minkowski space)",
+        "optical_axis": "-e_(r)",
+        "image_axes": "+x = +e_(\u03c6), +y = -e_(\u03b8)",
+        "yaw": "none; M1 inward convention",
+        "boost_relative_to_camera": "none; \u03b2 = 0",
+        "stability": "n/a (flat control)",
+        "fov_clipping": "not expected; empty sky, no shadow",
+        "note": "flat static control"
+      },
+      {
+        "name": "D1",
+        "M": 0.0,
+        "a_over_M": null,
+        "r_over_M": null,
+        "r": 10.0,
+        "theta_o": 1.5707963267948966,
+        "theta_o_deg": 90.0,
+        "phi_o": 0.0,
+        "charge": 0.0,
+        "model": "boost",
+        "beta": [
+          0.8,
+          0.0,
+          0.0
+        ],
+        "outward": false,
+        "fov_deg": 100.0,
+        "fov": 1.7453292519943295,
+        "observer": "local Lorentz boost \u03b2 = 0.8",
+        "optical_axis": "-e_(r)",
+        "image_axes": "+x = +e_(\u03c6), +y = -e_(\u03b8)",
+        "yaw": "none; M1 inward convention",
+        "boost_relative_to_camera": "\u03b2 = (0.8, 0, 0) along +e_(r), opposite the inward optical axis -e_(r); the camera looks against the boost",
+        "stability": "n/a (flat control)",
+        "fov_clipping": "not expected; empty sky, no shadow",
+        "note": "flat transverse boost \u03b2=0.8"
+      },
+      {
+        "name": "D_flat_longitudinal",
+        "M": 0.0,
+        "a_over_M": null,
+        "r_over_M": null,
+        "r": 10.0,
+        "theta_o": 1.5707963267948966,
+        "theta_o_deg": 90.0,
+        "phi_o": 0.0,
+        "charge": 0.0,
+        "model": "boost",
+        "beta": [
+          0.0,
+          0.0,
+          0.8
+        ],
+        "outward": false,
+        "fov_deg": 100.0,
+        "fov": 1.7453292519943295,
+        "observer": "local Lorentz boost \u03b2 = 0.8",
+        "optical_axis": "-e_(r)",
+        "image_axes": "+x = +e_(\u03c6), +y = -e_(\u03b8)",
+        "yaw": "none; M1 inward convention",
+        "boost_relative_to_camera": "\u03b2 = (0, 0, 0.8) along +e_(\u03c6), which is image +x for the inward camera",
+        "stability": "n/a (flat control)",
+        "fov_clipping": "not expected; empty sky, no shadow",
+        "note": "third flat control; longitudinal boost, inferred from the 17-view count"
+      },
+      {
+        "name": "D2",
+        "M": 1.0,
+        "a_over_M": 0.0,
+        "r_over_M": 10.0,
+        "r": 10.0,
+        "theta_o": 1.5707963267948966,
+        "theta_o_deg": 90.0,
+        "phi_o": 0.0,
+        "charge": 0.0,
+        "model": "static",
+        "beta": null,
+        "outward": false,
+        "fov_deg": 100.0,
+        "fov": 1.7453292519943295,
+        "observer": "static",
+        "optical_axis": "-e_(r)",
+        "image_axes": "+x = +e_(\u03c6), +y = -e_(\u03b8)",
+        "yaw": "none; M1 inward convention",
+        "boost_relative_to_camera": "none; static observer, \u03b2_\u03c6 cancels frame dragging (zero here)",
+        "stability": "static worldline outside the photon sphere",
+        "fov_clipping": "not expected at r = 10M with a 100\u00b0 field",
+        "note": "Schwarzschild static"
+      },
+      {
+        "name": "D3",
+        "M": 1.0,
+        "a_over_M": 0.0,
+        "r_over_M": 10.0,
+        "r": 10.0,
+        "theta_o": 1.5707963267948966,
+        "theta_o_deg": 90.0,
+        "phi_o": 0.0,
+        "charge": 0.0,
+        "model": "infall",
+        "beta": null,
+        "outward": false,
+        "fov_deg": 100.0,
+        "fov": 1.7453292519943295,
+        "observer": "radial infall from rest at infinity (E = 1, L = 0)",
+        "optical_axis": "-e_(r)",
+        "image_axes": "+x = +e_(\u03c6), +y = -e_(\u03b8)",
+        "yaw": "none; M1 inward convention",
+        "boost_relative_to_camera": "\u03b2 along -e_(r), toward the hole and along the inward optical axis",
+        "stability": "n/a (infalling geodesic)",
+        "fov_clipping": "not expected at r = 10M with a 100\u00b0 field",
+        "note": "Schwarzschild radial infall"
+      },
+      {
+        "name": "D4",
+        "M": 1.0,
+        "a_over_M": 0.0,
+        "r_over_M": 6.0,
+        "r": 6.0,
+        "theta_o": 1.5707963267948966,
+        "theta_o_deg": 90.0,
+        "phi_o": 0.0,
+        "charge": 0.0,
+        "model": "prograde",
+        "beta": null,
+        "outward": false,
+        "fov_deg": 100.0,
+        "fov": 1.7453292519943295,
+        "observer": "prograde circular geodesic",
+        "optical_axis": "-e_(r)",
+        "image_axes": "+x = +e_(\u03c6), +y = -e_(\u03b8)",
+        "yaw": "none; M1 inward convention",
+        "boost_relative_to_camera": "\u03b2 along +e_(\u03c6), image +x for the inward camera",
+        "stability": "marginally stable Schwarzschild ISCO at r = 6M",
+        "fov_clipping": "accepted; Perturabo's audit found the shadow clipped on a 100\u00b0 inward frame",
+        "note": "Schwarzschild circular at ISCO"
+      },
+      {
+        "name": "D5",
+        "M": 1.0,
+        "a_over_M": 0.0,
+        "r_over_M": 2.5,
+        "r": 2.5,
+        "theta_o": 1.5707963267948966,
+        "theta_o_deg": 90.0,
+        "phi_o": 0.0,
+        "charge": 0.0,
+        "model": "infall",
+        "beta": null,
+        "outward": false,
+        "fov_deg": 100.0,
+        "fov": 1.7453292519943295,
+        "observer": "radial infall from rest at infinity (E = 1, L = 0)",
+        "optical_axis": "-e_(r)",
+        "image_axes": "+x = +e_(\u03c6), +y = -e_(\u03b8)",
+        "yaw": "none; M1 inward convention",
+        "boost_relative_to_camera": "\u03b2 along -e_(r), toward the hole and along the inward optical axis",
+        "stability": "n/a (infalling geodesic)",
+        "fov_clipping": "not expected; inward aberration keeps the shadow inside the 100\u00b0 frame",
+        "note": "radial infall inside photon sphere"
+      },
+      {
+        "name": "D5_outward",
+        "M": 1.0,
+        "a_over_M": 0.0,
+        "r_over_M": 2.5,
+        "r": 2.5,
+        "theta_o": 1.5707963267948966,
+        "theta_o_deg": 90.0,
+        "phi_o": 0.0,
+        "charge": 0.0,
+        "model": "infall",
+        "beta": null,
+        "outward": true,
+        "fov_deg": 100.0,
+        "fov": 1.7453292519943295,
+        "observer": "radial infall from rest at infinity (E = 1, L = 0)",
+        "optical_axis": "+e_(r)",
+        "image_axes": "+x = -e_(\u03c6), +y = -e_(\u03b8)",
+        "yaw": "180\u00b0 about the image y-axis relative to the inward camera",
+        "boost_relative_to_camera": "\u03b2 along -e_(r), opposite the outward optical axis +e_(r)",
+        "stability": "n/a (infalling geodesic)",
+        "fov_clipping": "accepted; companion is retained as a radial-g check of the escaping sky",
+        "note": "D5 outward companion"
+      },
+      {
+        "name": "D6",
+        "M": 1.0,
+        "a_over_M": 0.9,
+        "r_over_M": 10.0,
+        "r": 10.0,
+        "theta_o": 1.5707963267948966,
+        "theta_o_deg": 90.0,
+        "phi_o": 0.0,
+        "charge": 0.0,
+        "model": "static",
+        "beta": null,
+        "outward": false,
+        "fov_deg": 100.0,
+        "fov": 1.7453292519943295,
+        "observer": "static",
+        "optical_axis": "-e_(r)",
+        "image_axes": "+x = +e_(\u03c6), +y = -e_(\u03b8)",
+        "yaw": "none; M1 inward convention",
+        "boost_relative_to_camera": "static boost against ZAMO frame dragging, along -e_(\u03c6)",
+        "stability": "static worldline outside the ergosphere",
+        "fov_clipping": "not expected at r = 10M with a 100\u00b0 field",
+        "note": "Kerr static"
+      },
+      {
+        "name": "D7",
+        "M": 1.0,
+        "a_over_M": 0.9,
+        "r_over_M": 10.0,
+        "r": 10.0,
+        "theta_o": 1.5707963267948966,
+        "theta_o_deg": 90.0,
+        "phi_o": 0.0,
+        "charge": 0.0,
+        "model": "zamo",
+        "beta": null,
+        "outward": false,
+        "fov_deg": 100.0,
+        "fov": 1.7453292519943295,
+        "observer": "ZAMO / LNRF",
+        "optical_axis": "-e_(r)",
+        "image_axes": "+x = +e_(\u03c6), +y = -e_(\u03b8)",
+        "yaw": "none; M1 inward convention",
+        "boost_relative_to_camera": "none; \u03b2 = 0 by definition",
+        "stability": "n/a (ZAMO congruence)",
+        "fov_clipping": "not expected at r = 10M with a 100\u00b0 field",
+        "note": "Kerr ZAMO"
+      },
+      {
+        "name": "D8",
+        "M": 1.0,
+        "a_over_M": 0.9,
+        "r_over_M": 3.0,
+        "r": 3.0,
+        "theta_o": 1.5707963267948966,
+        "theta_o_deg": 90.0,
+        "phi_o": 0.0,
+        "charge": 0.0,
+        "model": "prograde",
+        "beta": null,
+        "outward": false,
+        "fov_deg": 100.0,
+        "fov": 1.7453292519943295,
+        "observer": "prograde circular geodesic",
+        "optical_axis": "-e_(r)",
+        "image_axes": "+x = +e_(\u03c6), +y = -e_(\u03b8)",
+        "yaw": "none; M1 inward convention",
+        "boost_relative_to_camera": "\u03b2 along +e_(\u03c6), image +x for the inward camera",
+        "stability": "stable; r = 3M lies outside the prograde ISCO \u2248 2.321M",
+        "fov_clipping": "accepted; Perturabo's audit found the shadow clipped on a 100\u00b0 inward frame",
+        "note": "Kerr prograde circular"
+      },
+      {
+        "name": "D9",
+        "M": 1.0,
+        "a_over_M": 0.9,
+        "r_over_M": 10.0,
+        "r": 10.0,
+        "theta_o": 1.5707963267948966,
+        "theta_o_deg": 90.0,
+        "phi_o": 0.0,
+        "charge": 0.0,
+        "model": "retrograde",
+        "beta": null,
+        "outward": false,
+        "fov_deg": 100.0,
+        "fov": 1.7453292519943295,
+        "observer": "retrograde circular geodesic",
+        "optical_axis": "-e_(r)",
+        "image_axes": "+x = +e_(\u03c6), +y = -e_(\u03b8)",
+        "yaw": "none; M1 inward convention",
+        "boost_relative_to_camera": "\u03b2 along -e_(\u03c6), image -x for the inward camera",
+        "stability": "stable; r = 10M lies outside the retrograde ISCO \u2248 8.717M",
+        "fov_clipping": "not expected at r = 10M with a 100\u00b0 field",
+        "note": "Kerr retrograde circular"
+      },
+      {
+        "name": "D10",
+        "M": 1.0,
+        "a_over_M": 0.9,
+        "r_over_M": 1.8,
+        "r": 1.8,
+        "theta_o": 1.5707963267948966,
+        "theta_o_deg": 90.0,
+        "phi_o": 0.0,
+        "charge": 0.0,
+        "model": "zamo",
+        "beta": null,
+        "outward": false,
+        "fov_deg": 100.0,
+        "fov": 1.7453292519943295,
+        "observer": "ZAMO / LNRF",
+        "optical_axis": "-e_(r)",
+        "image_axes": "+x = +e_(\u03c6), +y = -e_(\u03b8)",
+        "yaw": "none; M1 inward convention",
+        "boost_relative_to_camera": "none; \u03b2 = 0 by definition",
+        "stability": "n/a (ZAMO congruence)",
+        "fov_clipping": "accepted; inward 100\u00b0 frame is capture-dominated inside the ergosphere",
+        "note": "ZAMO inside ergosphere"
+      },
+      {
+        "name": "D10_outward",
+        "M": 1.0,
+        "a_over_M": 0.9,
+        "r_over_M": 1.8,
+        "r": 1.8,
+        "theta_o": 1.5707963267948966,
+        "theta_o_deg": 90.0,
+        "phi_o": 0.0,
+        "charge": 0.0,
+        "model": "zamo",
+        "beta": null,
+        "outward": true,
+        "fov_deg": 100.0,
+        "fov": 1.7453292519943295,
+        "observer": "ZAMO / LNRF",
+        "optical_axis": "+e_(r)",
+        "image_axes": "+x = -e_(\u03c6), +y = -e_(\u03b8)",
+        "yaw": "180\u00b0 about the image y-axis relative to the inward camera",
+        "boost_relative_to_camera": "none; \u03b2 = 0 by definition",
+        "stability": "n/a (ZAMO congruence)",
+        "fov_clipping": "accepted; outward shadow edge is clipped on the 100\u00b0 frame",
+        "note": "D10 outward companion"
+      },
+      {
+        "name": "D11",
+        "M": 1.0,
+        "a_over_M": 0.9,
+        "r_over_M": 1.8,
+        "r": 1.8,
+        "theta_o": 1.5707963267948966,
+        "theta_o_deg": 90.0,
+        "phi_o": 0.0,
+        "charge": 0.0,
+        "model": "infall",
+        "beta": null,
+        "outward": false,
+        "fov_deg": 100.0,
+        "fov": 1.7453292519943295,
+        "observer": "radial infall from rest at infinity (E = 1, L = 0)",
+        "optical_axis": "-e_(r)",
+        "image_axes": "+x = +e_(\u03c6), +y = -e_(\u03b8)",
+        "yaw": "none; M1 inward convention",
+        "boost_relative_to_camera": "\u03b2 along -e_(r), toward the hole and along the inward optical axis",
+        "stability": "n/a (infalling geodesic)",
+        "fov_clipping": "accepted; inward shadow is clipped on the right of the 100\u00b0 frame",
+        "note": "radial infall inside ergosphere"
+      },
+      {
+        "name": "D11_outward",
+        "M": 1.0,
+        "a_over_M": 0.9,
+        "r_over_M": 1.8,
+        "r": 1.8,
+        "theta_o": 1.5707963267948966,
+        "theta_o_deg": 90.0,
+        "phi_o": 0.0,
+        "charge": 0.0,
+        "model": "infall",
+        "beta": null,
+        "outward": true,
+        "fov_deg": 100.0,
+        "fov": 1.7453292519943295,
+        "observer": "radial infall from rest at infinity (E = 1, L = 0)",
+        "optical_axis": "+e_(r)",
+        "image_axes": "+x = -e_(\u03c6), +y = -e_(\u03b8)",
+        "yaw": "180\u00b0 about the image y-axis relative to the inward camera",
+        "boost_relative_to_camera": "\u03b2 along -e_(r), opposite the outward optical axis +e_(r)",
+        "stability": "n/a (infalling geodesic)",
+        "fov_clipping": "accepted; companion is retained as a radial-g check of the escaping sky",
+        "note": "D11 outward companion"
+      },
+      {
+        "name": "D_off_equatorial",
+        "M": 1.0,
+        "a_over_M": 0.9,
+        "r_over_M": 10.0,
+        "r": 10.0,
+        "theta_o": 1.0471975511965976,
+        "theta_o_deg": 59.99999999999999,
+        "phi_o": 0.0,
+        "charge": 0.0,
+        "model": "zamo",
+        "beta": null,
+        "outward": false,
+        "fov_deg": 100.0,
+        "fov": 1.7453292519943295,
+        "observer": "ZAMO / LNRF",
+        "optical_axis": "-e_(r)",
+        "image_axes": "+x = +e_(\u03c6), +y = -e_(\u03b8)",
+        "yaw": "none; M1 inward convention",
+        "boost_relative_to_camera": "none; \u03b2 = 0 by definition",
+        "stability": "n/a (ZAMO congruence)",
+        "fov_clipping": "not expected at r = 10M with a 100\u00b0 field",
+        "note": "off-equatorial Kerr ZAMO from the #19 audit"
+      }
+    ]
+  },
+  "issue_18": {
+    "passed": true,
+    "checks": {
+      "bl frame orthonormality": {
+        "value": 6.217248937900877e-15,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "bl frame velocity norm": {
+        "value": 4.551914400963142e-15,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "bl SR Doppler": {
+        "value": 1.1102230246251565e-16,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "bl SR aberration (rad)": {
+        "value": 6.236468458463506e-16,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "bl unresolved static pixels": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "bl Schwarzschild static g": {
+        "value": 0.0,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "bl Schwarzschild static g4": {
+        "value": 0.0,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "bl Schwarzschild static temperature_ratio": {
+        "value": 0.0,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "bl Schwarzschild infall": {
+        "value": 1.1102230246251565e-16,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "bl Reissner\u2013Nordstr\u00f6m static": {
+        "value": 1.1102230246251565e-16,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "bl Reissner\u2013Nordstr\u00f6m infall": {
+        "value": 2.220446049250313e-16,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "bl circular geodesic": {
+        "value": 4.440892098500626e-16,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "bl orbit stability mismatch": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "bl near horizon orthonormality": {
+        "value": 4.299405276242396e-11,
+        "limit": 1e-09,
+        "passed": true
+      },
+      "bl near horizon velocity norm": {
+        "value": 4.299405276242396e-11,
+        "limit": 1e-09,
+        "passed": true
+      },
+      "bl high boost orthonormality": {
+        "value": 5.502487354647201e-12,
+        "limit": 1e-09,
+        "passed": true
+      },
+      "bl high boost velocity norm": {
+        "value": 7.438494264988549e-14,
+        "limit": 1e-09,
+        "passed": true
+      },
+      "bl ZAMO dragging": {
+        "value": 2.7755575615628914e-17,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "bl nonpositive energy failures": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "bl trapped ray failures": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "bl critical ray failures": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "bl unresolved ergosphere pixels": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "bl class mismatches": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "bl unresolved paired rays": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "bl static sky (rad)": {
+        "value": 8.083382441733273e-15,
+        "limit": 1e-08,
+        "passed": true
+      },
+      "bl static Doppler": {
+        "value": 4.440892098500626e-16,
+        "limit": 1e-10,
+        "passed": true
+      },
+      "bl static missing escaped pairs": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "bl prograde sky (rad)": {
+        "value": 1.312694721194171e-13,
+        "limit": 1e-08,
+        "passed": true
+      },
+      "bl prograde Doppler": {
+        "value": 2.220446049250313e-16,
+        "limit": 1e-10,
+        "passed": true
+      },
+      "bl prograde missing escaped pairs": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "bl retrograde sky (rad)": {
+        "value": 1.6845805933371782e-14,
+        "limit": 1e-08,
+        "passed": true
+      },
+      "bl retrograde Doppler": {
+        "value": 4.440892098500626e-16,
+        "limit": 1e-10,
+        "passed": true
+      },
+      "bl retrograde missing escaped pairs": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "bl infall sky (rad)": {
+        "value": 1.1366389717067622e-13,
+        "limit": 1e-08,
+        "passed": true
+      },
+      "bl infall Doppler": {
+        "value": 1.3322676295501878e-15,
+        "limit": 1e-10,
+        "passed": true
+      },
+      "bl infall missing escaped pairs": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "bl boost sky (rad)": {
+        "value": 1.3783420456736724e-14,
+        "limit": 1e-08,
+        "passed": true
+      },
+      "bl boost Doppler": {
+        "value": 6.661338147750939e-16,
+        "limit": 1e-10,
+        "passed": true
+      },
+      "bl boost missing escaped pairs": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "cpp frame orthonormality": {
+        "value": 3.774758283725532e-15,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "cpp frame velocity norm": {
+        "value": 2.220446049250313e-15,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "cpp SR Doppler": {
+        "value": 2.220446049250313e-16,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "cpp SR aberration (rad)": {
+        "value": 1.8689562622963946e-14,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "cpp unresolved static pixels": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "cpp Schwarzschild static g": {
+        "value": 2.220446049250313e-16,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "cpp Schwarzschild static g4": {
+        "value": 8.881784197001252e-16,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "cpp Schwarzschild static temperature_ratio": {
+        "value": 2.220446049250313e-16,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "cpp Schwarzschild infall": {
+        "value": 7.34412530789541e-12,
+        "limit": 1e-10,
+        "passed": true
+      },
+      "cpp Reissner\u2013Nordstr\u00f6m static": {
+        "value": 2.220446049250313e-16,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "cpp Reissner\u2013Nordstr\u00f6m infall": {
+        "value": 1.1102230246251565e-16,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "cpp circular geodesic": {
+        "value": 4.440892098500626e-16,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "cpp near horizon orthonormality": {
+        "value": 1.8076778153887652e-11,
+        "limit": 1e-09,
+        "passed": true
+      },
+      "cpp near horizon velocity norm": {
+        "value": 2.05613304160579e-12,
+        "limit": 1e-09,
+        "passed": true
+      },
+      "cpp high boost orthonormality": {
+        "value": 6.773692717843005e-12,
+        "limit": 1e-09,
+        "passed": true
+      },
+      "cpp high boost velocity norm": {
+        "value": 3.921307722976053e-13,
+        "limit": 1e-09,
+        "passed": true
+      },
+      "cpp ZAMO angular momentum": {
+        "value": 1.3490747337736025e-15,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "cpp ZAMO dragging": {
+        "value": 8.326672684688674e-17,
+        "limit": 1e-12,
+        "passed": true
+      },
+      "cpp unresolved ergosphere pixels": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "cpp class mismatches": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "cpp unresolved paired rays": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "cpp static sky (rad)": {
+        "value": 5.298762390732329e-15,
+        "limit": 1e-08,
+        "passed": true
+      },
+      "cpp static Doppler": {
+        "value": 4.440892098500626e-16,
+        "limit": 1e-10,
+        "passed": true
+      },
+      "cpp static missing escaped pairs": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "cpp prograde sky (rad)": {
+        "value": 6.324922339704954e-13,
+        "limit": 1e-08,
+        "passed": true
+      },
+      "cpp prograde Doppler": {
+        "value": 4.440892098500626e-16,
+        "limit": 1e-10,
+        "passed": true
+      },
+      "cpp prograde missing escaped pairs": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "cpp retrograde sky (rad)": {
+        "value": 2.493870132131046e-14,
+        "limit": 1e-08,
+        "passed": true
+      },
+      "cpp retrograde Doppler": {
+        "value": 2.220446049250313e-16,
+        "limit": 1e-10,
+        "passed": true
+      },
+      "cpp retrograde missing escaped pairs": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "cpp infall sky (rad)": {
+        "value": 9.567114072352673e-13,
+        "limit": 1e-08,
+        "passed": true
+      },
+      "cpp infall Doppler": {
+        "value": 1.4432899320127035e-15,
+        "limit": 1e-10,
+        "passed": true
+      },
+      "cpp infall missing escaped pairs": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      },
+      "cpp boost sky (rad)": {
+        "value": 9.648394319715785e-15,
+        "limit": 1e-08,
+        "passed": true
+      },
+      "cpp boost Doppler": {
+        "value": 6.661338147750939e-16,
+        "limit": 1e-10,
+        "passed": true
+      },
+      "cpp boost missing escaped pairs": {
+        "value": 0.0,
+        "limit": 0.0,
+        "passed": true
+      }
+    }
+  },
+  "passes": {
+    "512": {
+      "frames": [
+        {
+          "name": "D0",
+          "pass": "cheap",
+          "size": 512,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 5.8262895949999916,
+          "core_seconds": 10.244759489,
+          "core_hours": 0.0028457665247222223,
+          "counts": {
+            "escaped": 262144,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/512/D0_cheap",
+          "g_range": [
+            1.0,
+            1.0
+          ]
+        },
+        {
+          "name": "D0",
+          "pass": "tight",
+          "size": 512,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 6.2687588050000045,
+          "core_seconds": 12.171196937000001,
+          "core_hours": 0.003380888038055556,
+          "counts": {
+            "escaped": 262144,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/512/D0_tight",
+          "g_range": [
+            1.0,
+            1.0
+          ]
+        },
+        {
+          "name": "D1",
+          "pass": "cheap",
+          "size": 512,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 6.039712276000046,
+          "core_seconds": 10.523424507000001,
+          "core_hours": 0.002923173474166667,
+          "counts": {
+            "escaped": 262144,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.8,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/512/D1_cheap",
+          "g_range": [
+            0.3333341359843518,
+            0.4258915702492737
+          ]
+        },
+        {
+          "name": "D1",
+          "pass": "tight",
+          "size": 512,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 6.373937336999973,
+          "core_seconds": 11.989342423000004,
+          "core_hours": 0.003330372895277779,
+          "counts": {
+            "escaped": 262144,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.8,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/512/D1_tight",
+          "g_range": [
+            0.3333341359843518,
+            0.4258915702492737
+          ]
+        },
+        {
+          "name": "D_flat_longitudinal",
+          "pass": "cheap",
+          "size": 512,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 6.135958601000027,
+          "core_seconds": 10.426578425000002,
+          "core_hours": 0.0028962717847222227,
+          "counts": {
+            "escaped": 262144,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.8
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/512/D_flat_longitudinal_cheap",
+          "g_range": [
+            0.3721300706497291,
+            1.5477459011103571
+          ]
+        },
+        {
+          "name": "D_flat_longitudinal",
+          "pass": "tight",
+          "size": 512,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 6.508754689999989,
+          "core_seconds": 12.035614152999997,
+          "core_hours": 0.0033432261536111103,
+          "counts": {
+            "escaped": 262144,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.8
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/512/D_flat_longitudinal_tight",
+          "g_range": [
+            0.3721300706497291,
+            1.5477459011103571
+          ]
+        },
+        {
+          "name": "D2",
+          "pass": "cheap",
+          "size": 512,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 10.85000068200003,
+          "core_seconds": 30.572947040999992,
+          "core_hours": 0.008492485289166664,
+          "counts": {
+            "escaped": 222176,
+            "captured": 39968,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D2_cheap",
+          "g_range": [
+            1.1180339887498945,
+            1.1180339887498951
+          ]
+        },
+        {
+          "name": "D2",
+          "pass": "tight",
+          "size": 512,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 16.041412740999988,
+          "core_seconds": 50.23907300000002,
+          "core_hours": 0.013955298055555562,
+          "counts": {
+            "escaped": 222176,
+            "captured": 39968,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D2_tight",
+          "g_range": [
+            1.1180339887498945,
+            1.1180339887498951
+          ]
+        },
+        {
+          "name": "D3",
+          "pass": "cheap",
+          "size": 512,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 10.54767246199998,
+          "core_seconds": 28.075642775999995,
+          "core_hours": 0.007798789659999999,
+          "counts": {
+            "escaped": 248036,
+            "captured": 14108,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.4472135954999579,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D3_cheap",
+          "g_range": [
+            1.2962289350107452,
+            1.74491317829528
+          ]
+        },
+        {
+          "name": "D3",
+          "pass": "tight",
+          "size": 512,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 14.87593872299999,
+          "core_seconds": 45.327924163999995,
+          "core_hours": 0.012591090045555555,
+          "counts": {
+            "escaped": 248036,
+            "captured": 14108,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.4472135954999579,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D3_tight",
+          "g_range": [
+            1.2962289350107452,
+            1.74491317829528
+          ]
+        },
+        {
+          "name": "D4",
+          "pass": "cheap",
+          "size": 512,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 8.152356775999976,
+          "core_seconds": 21.328973133000005,
+          "core_hours": 0.005924714759166668,
+          "counts": {
+            "escaped": 144422,
+            "captured": 117722,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.5
+          ],
+          "clipping": {
+            "captured_edge_pixels": 406,
+            "escaped_edge_pixels": 1638,
+            "shadow_intersects_border": true,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D4_cheap",
+          "g_range": [
+            0.7670867421927507,
+            1.5754909893359614
+          ]
+        },
+        {
+          "name": "D4",
+          "pass": "tight",
+          "size": 512,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 11.425656255000035,
+          "core_seconds": 34.985509904,
+          "core_hours": 0.009718197195555554,
+          "counts": {
+            "escaped": 144422,
+            "captured": 117722,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.5
+          ],
+          "clipping": {
+            "captured_edge_pixels": 406,
+            "escaped_edge_pixels": 1638,
+            "shadow_intersects_border": true,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D4_tight",
+          "g_range": [
+            0.7670867421927507,
+            1.5754909893359614
+          ]
+        },
+        {
+          "name": "D5",
+          "pass": "cheap",
+          "size": 512,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 7.638865361000001,
+          "core_seconds": 19.315353768000023,
+          "core_hours": 0.005365376046666673,
+          "counts": {
+            "escaped": 171472,
+            "captured": 90672,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.8944271909999159,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D5_cheap",
+          "g_range": [
+            1.8418332317065862,
+            3.350727107464322
+          ]
+        },
+        {
+          "name": "D5",
+          "pass": "tight",
+          "size": 512,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 10.953874967000047,
+          "core_seconds": 32.563289416999964,
+          "core_hours": 0.009045358171388879,
+          "counts": {
+            "escaped": 171472,
+            "captured": 90672,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.8944271909999159,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D5_tight",
+          "g_range": [
+            1.8418332317065862,
+            3.350727107464322
+          ]
+        },
+        {
+          "name": "D5_outward",
+          "pass": "cheap",
+          "size": 512,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 8.21290114499999,
+          "core_seconds": 19.030485252000005,
+          "core_hours": 0.0052862459033333345,
+          "counts": {
+            "escaped": 262144,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.8944271909999159,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/512/D5_outward_cheap",
+          "g_range": [
+            0.5278653952677366,
+            0.6863122734574414
+          ]
+        },
+        {
+          "name": "D5_outward",
+          "pass": "tight",
+          "size": 512,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 10.864174385999945,
+          "core_seconds": 29.789299896999978,
+          "core_hours": 0.008274805526944439,
+          "counts": {
+            "escaped": 262144,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.8944271909999159,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/512/D5_outward_tight",
+          "g_range": [
+            0.5278653952677366,
+            0.6863122734574414
+          ]
+        },
+        {
+          "name": "D6",
+          "pass": "cheap",
+          "size": 512,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 16.14940694300003,
+          "core_seconds": 50.18123927300002,
+          "core_hours": 0.013939233131388893,
+          "counts": {
+            "escaped": 222742,
+            "captured": 39402,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            -0.020023498137529704
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D6_cheap",
+          "g_range": [
+            1.118033988749894,
+            1.118033988749895
+          ]
+        },
+        {
+          "name": "D6",
+          "pass": "tight",
+          "size": 512,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 23.304277269999943,
+          "core_seconds": 80.15589200300002,
+          "core_hours": 0.022265525556388895,
+          "counts": {
+            "escaped": 222742,
+            "captured": 39402,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            -0.020023498137529704
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D6_tight",
+          "g_range": [
+            1.118033988749894,
+            1.118033988749895
+          ]
+        },
+        {
+          "name": "D7",
+          "pass": "cheap",
+          "size": 512,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 15.74506575800001,
+          "core_seconds": 49.290326910999966,
+          "core_hours": 0.013691757475277767,
+          "counts": {
+            "escaped": 222586,
+            "captured": 39558,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D7_cheap",
+          "g_range": [
+            1.1009363625922508,
+            1.1352085770455864
+          ]
+        },
+        {
+          "name": "D7",
+          "pass": "tight",
+          "size": 512,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 23.533336401000042,
+          "core_seconds": 80.52408876200002,
+          "core_hours": 0.022367802433888893,
+          "counts": {
+            "escaped": 222586,
+            "captured": 39558,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D7_tight",
+          "g_range": [
+            1.1009363625922508,
+            1.1352085770455864
+          ]
+        },
+        {
+          "name": "D8",
+          "pass": "cheap",
+          "size": 512,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 10.683261544000061,
+          "core_seconds": 32.51011154799994,
+          "core_hours": 0.009030586541111095,
+          "counts": {
+            "escaped": 130670,
+            "captured": 131474,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.5624159785352635
+          ],
+          "clipping": {
+            "captured_edge_pixels": 924,
+            "escaped_edge_pixels": 1120,
+            "shadow_intersects_border": true,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D8_cheap",
+          "g_range": [
+            0.7412035597436429,
+            1.3009747169989776
+          ]
+        },
+        {
+          "name": "D8",
+          "pass": "tight",
+          "size": 512,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 16.54242062200001,
+          "core_seconds": 55.61069231099998,
+          "core_hours": 0.015447414530833328,
+          "counts": {
+            "escaped": 130670,
+            "captured": 131474,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.5624159785352635
+          ],
+          "clipping": {
+            "captured_edge_pixels": 924,
+            "escaped_edge_pixels": 1120,
+            "shadow_intersects_border": true,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D8_tight",
+          "g_range": [
+            0.7412035597436429,
+            1.3009747169989776
+          ]
+        },
+        {
+          "name": "D9",
+          "pass": "cheap",
+          "size": 512,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 15.543394239999998,
+          "core_seconds": 49.00718363100009,
+          "core_hours": 0.01361310656416669,
+          "counts": {
+            "escaped": 222704,
+            "captured": 39440,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            -0.3856249757490295
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D9_cheap",
+          "g_range": [
+            0.8107368523316097,
+            1.4476393287344076
+          ]
+        },
+        {
+          "name": "D9",
+          "pass": "tight",
+          "size": 512,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 22.952410226999973,
+          "core_seconds": 78.75552394500005,
+          "core_hours": 0.02187653442916668,
+          "counts": {
+            "escaped": 222704,
+            "captured": 39440,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            -0.3856249757490295
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D9_tight",
+          "g_range": [
+            0.8107368523316097,
+            1.4476393287344076
+          ]
+        },
+        {
+          "name": "D10",
+          "pass": "cheap",
+          "size": 512,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 2.3995059129999845,
+          "core_seconds": 3.2518115249999937,
+          "core_hours": 0.000903280979166665,
+          "counts": {
+            "escaped": 0,
+            "captured": 262144,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 2044,
+            "escaped_edge_pixels": 0,
+            "shadow_intersects_border": false,
+            "fully_captured": true,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D10_cheap",
+          "g_range": null
+        },
+        {
+          "name": "D10",
+          "pass": "tight",
+          "size": 512,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 2.3538864070000045,
+          "core_seconds": 3.133688458999927,
+          "core_hours": 0.0008704690163888687,
+          "counts": {
+            "escaped": 0,
+            "captured": 262144,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 2044,
+            "escaped_edge_pixels": 0,
+            "shadow_intersects_border": false,
+            "fully_captured": true,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D10_tight",
+          "g_range": null
+        },
+        {
+          "name": "D10_outward",
+          "pass": "cheap",
+          "size": 512,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 9.429929893999997,
+          "core_seconds": 26.220777116000022,
+          "core_hours": 0.007283549198888895,
+          "counts": {
+            "escaped": 164528,
+            "captured": 97616,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 982,
+            "escaped_edge_pixels": 1062,
+            "shadow_intersects_border": true,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D10_outward_cheap",
+          "g_range": [
+            1.5490810884010926,
+            7.873716299885877
+          ]
+        },
+        {
+          "name": "D10_outward",
+          "pass": "tight",
+          "size": 512,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 14.069659348000073,
+          "core_seconds": 44.62441754500003,
+          "core_hours": 0.012395671540277787,
+          "counts": {
+            "escaped": 164528,
+            "captured": 97616,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 982,
+            "escaped_edge_pixels": 1062,
+            "shadow_intersects_border": true,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D10_outward_tight",
+          "g_range": [
+            1.5490810884010926,
+            7.873716299885877
+          ]
+        },
+        {
+          "name": "D11",
+          "pass": "cheap",
+          "size": 512,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 8.32190158200001,
+          "core_seconds": 22.868845683000018,
+          "core_hours": 0.006352457134166671,
+          "counts": {
+            "escaped": 136028,
+            "captured": 126116,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.9534625892455924,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 730,
+            "escaped_edge_pixels": 1314,
+            "shadow_intersects_border": true,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D11_cheap",
+          "g_range": [
+            1.2723293210742008,
+            6.5329067737148865
+          ]
+        },
+        {
+          "name": "D11",
+          "pass": "tight",
+          "size": 512,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 12.56211272600001,
+          "core_seconds": 39.38731248399995,
+          "core_hours": 0.010940920134444431,
+          "counts": {
+            "escaped": 136028,
+            "captured": 126116,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.9534625892455924,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 730,
+            "escaped_edge_pixels": 1314,
+            "shadow_intersects_border": true,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D11_tight",
+          "g_range": [
+            1.2723293210742008,
+            6.5329067737148865
+          ]
+        },
+        {
+          "name": "D11_outward",
+          "pass": "cheap",
+          "size": 512,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 11.502691759999948,
+          "core_seconds": 31.527204931999904,
+          "core_hours": 0.00875755692555553,
+          "counts": {
+            "escaped": 262144,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.9534625892455924,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/512/D11_outward_cheap",
+          "g_range": [
+            0.48683363616588277,
+            0.8236961140518217
+          ]
+        },
+        {
+          "name": "D11_outward",
+          "pass": "tight",
+          "size": 512,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 16.445136989999924,
+          "core_seconds": 51.548180983000066,
+          "core_hours": 0.014318939161944462,
+          "counts": {
+            "escaped": 262144,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.9534625892455924,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/512/D11_outward_tight",
+          "g_range": [
+            0.48683363616588277,
+            0.8236961140518217
+          ]
+        },
+        {
+          "name": "D_off_equatorial",
+          "pass": "cheap",
+          "size": 512,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 15.717063490999976,
+          "core_seconds": 49.58758576900004,
+          "core_hours": 0.01377432938027779,
+          "counts": {
+            "escaped": 223932,
+            "captured": 38212,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D_off_equatorial_cheap",
+          "g_range": [
+            1.1029739603236812,
+            1.1325868493600146
+          ]
+        },
+        {
+          "name": "D_off_equatorial",
+          "pass": "tight",
+          "size": 512,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 23.289882866000085,
+          "core_seconds": 79.64186795599994,
+          "core_hours": 0.022122741098888874,
+          "counts": {
+            "escaped": 223932,
+            "captured": 38212,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 2044,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/512/D_off_equatorial_tight",
+          "g_range": [
+            1.1029739603236812,
+            1.1325868493600146
+          ]
+        }
+      ],
+      "comparisons": [
+        {
+          "name": "D0",
+          "size": 512,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 262144,
+          "excluded_near_critical": 0,
+          "compared_after_exclusion": 262144,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 2.5204399997894733e-11,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D1",
+          "size": 512,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 262144,
+          "excluded_near_critical": 0,
+          "compared_after_exclusion": 262144,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 1.0009866960223259e-14,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D_flat_longitudinal",
+          "size": 512,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 262144,
+          "excluded_near_critical": 0,
+          "compared_after_exclusion": 262144,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 1.1501924658322975e-11,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D2",
+          "size": 512,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 222176,
+          "excluded_near_critical": 448,
+          "compared_after_exclusion": 221728,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 8.869924316699877e-10,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D3",
+          "size": 512,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 248036,
+          "excluded_near_critical": 212,
+          "compared_after_exclusion": 247824,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 7.375096361487714e-10,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D4",
+          "size": 512,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 144422,
+          "excluded_near_critical": 1012,
+          "compared_after_exclusion": 143410,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 2.7497178361891233e-09,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D5",
+          "size": 512,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 171472,
+          "excluded_near_critical": 1004,
+          "compared_after_exclusion": 170468,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 9.451651064101934e-11,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D5_outward",
+          "size": 512,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 262144,
+          "excluded_near_critical": 0,
+          "compared_after_exclusion": 262144,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 6.966888699829458e-12,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D6",
+          "size": 512,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 222742,
+          "excluded_near_critical": 526,
+          "compared_after_exclusion": 222216,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 1.6205925008742524e-08,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 37,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D7",
+          "size": 512,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 222586,
+          "excluded_near_critical": 514,
+          "compared_after_exclusion": 222072,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 1.657205275951453e-08,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 40,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D8",
+          "size": 512,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 130670,
+          "excluded_near_critical": 570,
+          "compared_after_exclusion": 130100,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 2.446763687352585e-08,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 178,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D9",
+          "size": 512,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 222704,
+          "excluded_near_critical": 550,
+          "compared_after_exclusion": 222154,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 1.2941580642034241e-08,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 18,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D10",
+          "size": 512,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 0,
+          "excluded_near_critical": 0,
+          "compared_after_exclusion": 0,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 0.0,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D10_outward",
+          "size": 512,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 164528,
+          "excluded_near_critical": 732,
+          "compared_after_exclusion": 163796,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 1.3359045578837967e-09,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D11",
+          "size": 512,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 136028,
+          "excluded_near_critical": 694,
+          "compared_after_exclusion": 135334,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 1.2575451123465357e-08,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 4,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D11_outward",
+          "size": 512,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 262144,
+          "excluded_near_critical": 0,
+          "compared_after_exclusion": 262144,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 1.470645291254362e-11,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D_off_equatorial",
+          "size": 512,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 223932,
+          "excluded_near_critical": 514,
+          "compared_after_exclusion": 223418,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 1.5791427360139787e-08,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 20,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        }
+      ],
+      "wall_seconds": 407.2616087840001,
+      "core_seconds": 1206.446165122,
+      "core_hours": 0.3351239347561111,
+      "passed": true
+    },
+    "1024": {
+      "frames": [
+        {
+          "name": "D0",
+          "pass": "cheap",
+          "size": 1024,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 26.056516788999943,
+          "core_seconds": 46.016966572,
+          "core_hours": 0.012782490714444445,
+          "counts": {
+            "escaped": 1048576,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/1024/D0_cheap",
+          "g_range": [
+            1.0,
+            1.0
+          ]
+        },
+        {
+          "name": "D0",
+          "pass": "tight",
+          "size": 1024,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 30.36764469500008,
+          "core_seconds": 54.59498478399996,
+          "core_hours": 0.015165273551111101,
+          "counts": {
+            "escaped": 1048576,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/1024/D0_tight",
+          "g_range": [
+            1.0,
+            1.0
+          ]
+        },
+        {
+          "name": "D1",
+          "pass": "cheap",
+          "size": 1024,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 27.438719599000024,
+          "core_seconds": 44.101156832000015,
+          "core_hours": 0.012250321342222226,
+          "counts": {
+            "escaped": 1048576,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.8,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/1024/D1_cheap",
+          "g_range": [
+            0.33333353399694854,
+            0.42598088344852214
+          ]
+        },
+        {
+          "name": "D1",
+          "pass": "tight",
+          "size": 1024,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 32.60031117000017,
+          "core_seconds": 54.31975448899993,
+          "core_hours": 0.01508882069138887,
+          "counts": {
+            "escaped": 1048576,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.8,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/1024/D1_tight",
+          "g_range": [
+            0.33333353399694854,
+            0.42598088344852214
+          ]
+        },
+        {
+          "name": "D_flat_longitudinal",
+          "pass": "cheap",
+          "size": 1024,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 27.399328618000027,
+          "core_seconds": 44.496474949,
+          "core_hours": 0.012360131930277778,
+          "counts": {
+            "escaped": 1048576,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.8
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/1024/D_flat_longitudinal_cheap",
+          "g_range": [
+            0.3720727419139974,
+            1.5487383941545423
+          ]
+        },
+        {
+          "name": "D_flat_longitudinal",
+          "pass": "tight",
+          "size": 1024,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 31.795305538000093,
+          "core_seconds": 57.524120378999896,
+          "core_hours": 0.01597892232749997,
+          "counts": {
+            "escaped": 1048576,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.8
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/1024/D_flat_longitudinal_tight",
+          "g_range": [
+            0.3720727419139974,
+            1.5487383941545423
+          ]
+        },
+        {
+          "name": "D2",
+          "pass": "cheap",
+          "size": 1024,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 49.621481598999935,
+          "core_seconds": 127.5477825009998,
+          "core_hours": 0.035429939583611056,
+          "counts": {
+            "escaped": 888876,
+            "captured": 159700,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D2_cheap",
+          "g_range": [
+            1.1180339887498945,
+            1.1180339887498951
+          ]
+        },
+        {
+          "name": "D2",
+          "pass": "tight",
+          "size": 1024,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 65.74376267299999,
+          "core_seconds": 201.45939505499973,
+          "core_hours": 0.05596094307083326,
+          "counts": {
+            "escaped": 888876,
+            "captured": 159700,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            -0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D2_tight",
+          "g_range": [
+            1.1180339887498945,
+            1.1180339887498951
+          ]
+        },
+        {
+          "name": "D3",
+          "pass": "cheap",
+          "size": 1024,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 42.18788668800016,
+          "core_seconds": 112.73039185000016,
+          "core_hours": 0.031313997736111154,
+          "counts": {
+            "escaped": 992140,
+            "captured": 56436,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.4472135954999579,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D3_cheap",
+          "g_range": [
+            1.2959515562312736,
+            1.7449693343183967
+          ]
+        },
+        {
+          "name": "D3",
+          "pass": "tight",
+          "size": 1024,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 61.46528312400005,
+          "core_seconds": 185.06052952900018,
+          "core_hours": 0.051405702646944496,
+          "counts": {
+            "escaped": 992140,
+            "captured": 56436,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.4472135954999579,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D3_tight",
+          "g_range": [
+            1.2959515562312736,
+            1.7449693343183967
+          ]
+        },
+        {
+          "name": "D4",
+          "pass": "cheap",
+          "size": 1024,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 35.01261704600006,
+          "core_seconds": 90.50906702300017,
+          "core_hours": 0.025141407506388935,
+          "counts": {
+            "escaped": 577748,
+            "captured": 470828,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.5
+          ],
+          "clipping": {
+            "captured_edge_pixels": 812,
+            "escaped_edge_pixels": 3280,
+            "shadow_intersects_border": true,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D4_cheap",
+          "g_range": [
+            0.7670006140783773,
+            1.5761741321113039
+          ]
+        },
+        {
+          "name": "D4",
+          "pass": "tight",
+          "size": 1024,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 49.343997772999955,
+          "core_seconds": 147.243130114,
+          "core_hours": 0.04090086947611111,
+          "counts": {
+            "escaped": 577748,
+            "captured": 470828,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.5
+          ],
+          "clipping": {
+            "captured_edge_pixels": 812,
+            "escaped_edge_pixels": 3280,
+            "shadow_intersects_border": true,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D4_tight",
+          "g_range": [
+            0.7670006140783773,
+            1.5761741321113039
+          ]
+        },
+        {
+          "name": "D5",
+          "pass": "cheap",
+          "size": 1024,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 32.47466329600002,
+          "core_seconds": 80.80220812100015,
+          "core_hours": 0.02244505781138893,
+          "counts": {
+            "escaped": 685880,
+            "captured": 362696,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.8944271909999159,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D5_cheap",
+          "g_range": [
+            1.8407136152366559,
+            3.3506942893470257
+          ]
+        },
+        {
+          "name": "D5",
+          "pass": "tight",
+          "size": 1024,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 47.17680895299986,
+          "core_seconds": 139.01040619099967,
+          "core_hours": 0.03861400171972213,
+          "counts": {
+            "escaped": 685880,
+            "captured": 362696,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.8944271909999159,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D5_tight",
+          "g_range": [
+            1.8407136152366559,
+            3.3506942893470257
+          ]
+        },
+        {
+          "name": "D5_outward",
+          "pass": "cheap",
+          "size": 1024,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 35.2206902009998,
+          "core_seconds": 80.83432059200004,
+          "core_hours": 0.022453977942222234,
+          "counts": {
+            "escaped": 1048576,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.8944271909999159,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/1024/D5_outward_cheap",
+          "g_range": [
+            0.5278643825686594,
+            0.6864678609651258
+          ]
+        },
+        {
+          "name": "D5_outward",
+          "pass": "tight",
+          "size": 1024,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 50.46961731100009,
+          "core_seconds": 134.91406589999997,
+          "core_hours": 0.037476129416666656,
+          "counts": {
+            "escaped": 1048576,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.8944271909999159,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/1024/D5_outward_tight",
+          "g_range": [
+            0.5278643825686594,
+            0.6864678609651258
+          ]
+        },
+        {
+          "name": "D6",
+          "pass": "cheap",
+          "size": 1024,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 68.96348896099994,
+          "core_seconds": 220.16152655399992,
+          "core_hours": 0.06115597959833331,
+          "counts": {
+            "escaped": 890950,
+            "captured": 157626,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            -0.020023498137529704
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D6_cheap",
+          "g_range": [
+            1.118033988749894,
+            1.1180339887498951
+          ]
+        },
+        {
+          "name": "D6",
+          "pass": "tight",
+          "size": 1024,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 99.90232559000015,
+          "core_seconds": 343.37403644999995,
+          "core_hours": 0.09538167679166665,
+          "counts": {
+            "escaped": 890950,
+            "captured": 157626,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            -0.020023498137529704
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D6_tight",
+          "g_range": [
+            1.118033988749894,
+            1.1180339887498951
+          ]
+        },
+        {
+          "name": "D7",
+          "pass": "cheap",
+          "size": 1024,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 66.08687606900003,
+          "core_seconds": 207.40253992399948,
+          "core_hours": 0.05761181664555541,
+          "counts": {
+            "escaped": 890308,
+            "captured": 158268,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D7_cheap",
+          "g_range": [
+            1.1009296203429622,
+            1.135215745691071
+          ]
+        },
+        {
+          "name": "D7",
+          "pass": "tight",
+          "size": 1024,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 97.21752001199957,
+          "core_seconds": 332.315301652,
+          "core_hours": 0.09230980601444445,
+          "counts": {
+            "escaped": 890308,
+            "captured": 158268,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D7_tight",
+          "g_range": [
+            1.1009296203429622,
+            1.135215745691071
+          ]
+        },
+        {
+          "name": "D8",
+          "pass": "cheap",
+          "size": 1024,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 45.2817519160003,
+          "core_seconds": 136.97873517800053,
+          "core_hours": 0.038049648660555706,
+          "counts": {
+            "escaped": 522722,
+            "captured": 525854,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.5624159785352635
+          ],
+          "clipping": {
+            "captured_edge_pixels": 1848,
+            "escaped_edge_pixels": 2244,
+            "shadow_intersects_border": true,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D8_cheap",
+          "g_range": [
+            0.7410946899249138,
+            1.3030684141896725
+          ]
+        },
+        {
+          "name": "D8",
+          "pass": "tight",
+          "size": 1024,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 68.51232871699995,
+          "core_seconds": 231.8760285899998,
+          "core_hours": 0.06441000794166661,
+          "counts": {
+            "escaped": 522722,
+            "captured": 525854,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.5624159785352635
+          ],
+          "clipping": {
+            "captured_edge_pixels": 1848,
+            "escaped_edge_pixels": 2244,
+            "shadow_intersects_border": true,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D8_tight",
+          "g_range": [
+            0.7410946899249138,
+            1.3030684141896725
+          ]
+        },
+        {
+          "name": "D9",
+          "pass": "cheap",
+          "size": 1024,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 63.17331293799998,
+          "core_seconds": 197.72475231000044,
+          "core_hours": 0.054923542308333455,
+          "counts": {
+            "escaped": 890806,
+            "captured": 157770,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            -0.3856249757490295
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D9_cheap",
+          "g_range": [
+            0.8106645033424152,
+            1.447870057294889
+          ]
+        },
+        {
+          "name": "D9",
+          "pass": "tight",
+          "size": 1024,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 94.14605213100003,
+          "core_seconds": 322.40505156699965,
+          "core_hours": 0.08955695876861101,
+          "counts": {
+            "escaped": 890806,
+            "captured": 157770,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            -0.3856249757490295
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D9_tight",
+          "g_range": [
+            0.8106645033424152,
+            1.447870057294889
+          ]
+        },
+        {
+          "name": "D10",
+          "pass": "cheap",
+          "size": 1024,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 9.596522076999918,
+          "core_seconds": 12.891355008000573,
+          "core_hours": 0.003580931946666826,
+          "counts": {
+            "escaped": 0,
+            "captured": 1048576,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 4092,
+            "escaped_edge_pixels": 0,
+            "shadow_intersects_border": false,
+            "fully_captured": true,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D10_cheap",
+          "g_range": null
+        },
+        {
+          "name": "D10",
+          "pass": "tight",
+          "size": 1024,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 10.51850493999973,
+          "core_seconds": 13.847584662999907,
+          "core_hours": 0.003846551295277752,
+          "counts": {
+            "escaped": 0,
+            "captured": 1048576,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 4092,
+            "escaped_edge_pixels": 0,
+            "shadow_intersects_border": false,
+            "fully_captured": true,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D10_tight",
+          "g_range": null
+        },
+        {
+          "name": "D10_outward",
+          "pass": "cheap",
+          "size": 1024,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 39.18507065099993,
+          "core_seconds": 107.67803902899959,
+          "core_hours": 0.02991056639694433,
+          "counts": {
+            "escaped": 658102,
+            "captured": 390474,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 1966,
+            "escaped_edge_pixels": 2126,
+            "shadow_intersects_border": true,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D10_outward_cheap",
+          "g_range": [
+            1.548746228748717,
+            7.848419941045679
+          ]
+        },
+        {
+          "name": "D10_outward",
+          "pass": "tight",
+          "size": 1024,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 57.51767156699998,
+          "core_seconds": 183.63516508700013,
+          "core_hours": 0.05100976807972226,
+          "counts": {
+            "escaped": 658102,
+            "captured": 390474,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 1966,
+            "escaped_edge_pixels": 2126,
+            "shadow_intersects_border": true,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D10_outward_tight",
+          "g_range": [
+            1.548746228748717,
+            7.848419941045679
+          ]
+        },
+        {
+          "name": "D11",
+          "pass": "cheap",
+          "size": 1024,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 33.539837761999934,
+          "core_seconds": 92.11282882599971,
+          "core_hours": 0.02558689689611103,
+          "counts": {
+            "escaped": 544170,
+            "captured": 504406,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.9534625892455924,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 1458,
+            "escaped_edge_pixels": 2634,
+            "shadow_intersects_border": true,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D11_cheap",
+          "g_range": [
+            1.271646921246964,
+            6.55281947347318
+          ]
+        },
+        {
+          "name": "D11",
+          "pass": "tight",
+          "size": 1024,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 50.8297333229998,
+          "core_seconds": 159.0052601870002,
+          "core_hours": 0.04416812782972228,
+          "counts": {
+            "escaped": 544170,
+            "captured": 504406,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.9534625892455924,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 1458,
+            "escaped_edge_pixels": 2634,
+            "shadow_intersects_border": true,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D11_tight",
+          "g_range": [
+            1.271646921246964,
+            6.55281947347318
+          ]
+        },
+        {
+          "name": "D11_outward",
+          "pass": "cheap",
+          "size": 1024,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 46.907557225000346,
+          "core_seconds": 129.8467320259997,
+          "core_hours": 0.036068536673888804,
+          "counts": {
+            "escaped": 1048576,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.9534625892455924,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/1024/D11_outward_cheap",
+          "g_range": [
+            0.4868331192100502,
+            0.8239823721398462
+          ]
+        },
+        {
+          "name": "D11_outward",
+          "pass": "tight",
+          "size": 1024,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 70.10530145599978,
+          "core_seconds": 218.55586884000058,
+          "core_hours": 0.06070996356666683,
+          "counts": {
+            "escaped": 1048576,
+            "captured": 0,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            -0.9534625892455924,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": true
+          },
+          "directory": "renders/m2/1024/D11_outward_tight",
+          "g_range": [
+            0.4868331192100502,
+            0.8239823721398462
+          ]
+        },
+        {
+          "name": "D_off_equatorial",
+          "pass": "cheap",
+          "size": 1024,
+          "rtol": 1e-10,
+          "atol": 1e-12,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 63.36792890200013,
+          "core_seconds": 201.1230050639997,
+          "core_hours": 0.05586750140666658,
+          "counts": {
+            "escaped": 895650,
+            "captured": 152926,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D_off_equatorial_cheap",
+          "g_range": [
+            1.1029681103896667,
+            1.1325930176977752
+          ]
+        },
+        {
+          "name": "D_off_equatorial",
+          "pass": "tight",
+          "size": 1024,
+          "rtol": 1e-13,
+          "atol": 1e-14,
+          "backend": "cpp",
+          "workers": 4,
+          "wall_seconds": 96.63106571199978,
+          "core_seconds": 330.3267465030003,
+          "core_hours": 0.09175742958416676,
+          "counts": {
+            "escaped": 895650,
+            "captured": 152926,
+            "critical": 0,
+            "unresolved": 0
+          },
+          "beta": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clipping": {
+            "captured_edge_pixels": 0,
+            "escaped_edge_pixels": 4092,
+            "shadow_intersects_border": false,
+            "fully_captured": false,
+            "fully_escaped": false
+          },
+          "directory": "renders/m2/1024/D_off_equatorial_tight",
+          "g_range": [
+            1.1029681103896667,
+            1.1325930176977752
+          ]
+        }
+      ],
+      "comparisons": [
+        {
+          "name": "D0",
+          "size": 1024,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 1048576,
+          "excluded_near_critical": 0,
+          "compared_after_exclusion": 1048576,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 2.5526386627166805e-11,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D1",
+          "size": 1024,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 1048576,
+          "excluded_near_critical": 0,
+          "compared_after_exclusion": 1048576,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 1.0355183423750958e-14,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D_flat_longitudinal",
+          "size": 1024,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 1048576,
+          "excluded_near_critical": 0,
+          "compared_after_exclusion": 1048576,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 1.1519697614398231e-11,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D2",
+          "size": 1024,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 888876,
+          "excluded_near_critical": 1980,
+          "compared_after_exclusion": 886896,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 7.41990942540843e-10,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D3",
+          "size": 1024,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 992140,
+          "excluded_near_critical": 864,
+          "compared_after_exclusion": 991276,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 9.192622948280091e-10,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D4",
+          "size": 1024,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 577748,
+          "excluded_near_critical": 4194,
+          "compared_after_exclusion": 573554,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 3.454553385281751e-09,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D5",
+          "size": 1024,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 685880,
+          "excluded_near_critical": 4000,
+          "compared_after_exclusion": 681880,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 9.448314239382213e-11,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D5_outward",
+          "size": 1024,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 1048576,
+          "excluded_near_critical": 0,
+          "compared_after_exclusion": 1048576,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 7.038374218417878e-12,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D6",
+          "size": 1024,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 890950,
+          "excluded_near_critical": 2092,
+          "compared_after_exclusion": 888858,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 1.8273293214693926e-08,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 144,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D7",
+          "size": 1024,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 890308,
+          "excluded_near_critical": 2082,
+          "compared_after_exclusion": 888226,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 1.7680251636968612e-08,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 152,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D8",
+          "size": 1024,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 522722,
+          "excluded_near_critical": 2316,
+          "compared_after_exclusion": 520406,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 2.8835237733428477e-08,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 734,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D9",
+          "size": 1024,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 890806,
+          "excluded_near_critical": 2258,
+          "compared_after_exclusion": 888548,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 1.4909983678546253e-08,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 82,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D10",
+          "size": 1024,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 0,
+          "excluded_near_critical": 0,
+          "compared_after_exclusion": 0,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 0.0,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D10_outward",
+          "size": 1024,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 658102,
+          "excluded_near_critical": 2900,
+          "compared_after_exclusion": 655202,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 1.1264574013058705e-09,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D11",
+          "size": 1024,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 544170,
+          "excluded_near_critical": 2886,
+          "compared_after_exclusion": 541284,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 1.353036489222776e-08,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 6,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D11_outward",
+          "size": 1024,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 1048576,
+          "excluded_near_critical": 0,
+          "compared_after_exclusion": 1048576,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 1.4901079028253298e-11,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 0,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        },
+        {
+          "name": "D_off_equatorial",
+          "size": 1024,
+          "class_disagreements": 0,
+          "unresolved_cheap": 0,
+          "unresolved_tight": 0,
+          "escaped_intersection": 895650,
+          "excluded_near_critical": 1978,
+          "compared_after_exclusion": 893672,
+          "near_edge_exclusion_deg": 0.1,
+          "max_sky_angle_rad": 1.6041702951496005e-08,
+          "ordinary_sky_limit_rad": 1e-08,
+          "sky_limit_rad": 1e-07,
+          "n_over_ordinary_limit": 61,
+          "n_over_shadow_limit": 0,
+          "g_plumbing_max_rel": 0.0,
+          "g_plumbing_note": "cheap/tight g agreement is a plumbing check because g = 1 / p.E uses the same launch energy; frequency correctness is scored by the #18 analytic Doppler checks",
+          "passed": true
+        }
+      ],
+      "wall_seconds": 1725.8574850219995,
+      "core_seconds": 5042.425312339,
+      "core_hours": 1.4006736978719445,
+      "passed": true
+    }
+  },
+  "totals": {
+    "wall_seconds": 5004.592584019,
+    "core_seconds": 9118.942148560001,
+    "wall_hours": 1.390164608941389,
+    "core_hours": 2.533039486875278
+  }
+}

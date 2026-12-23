@@ -13,7 +13,7 @@ from m1.board import sky_colour
 from m1.camera import pinhole_xy
 from m1.integrator import SCIPY_VERSION, TraceResult
 from m1.potentials import CRITICAL_REL, RayClass
-from m1.render_identity import code_identity, source_commit
+from m1.render_identity import cache_provenance
 from m1.settings import VALIDATION_ATOL, VALIDATION_RTOL
 from m1.trace import trace_launch
 
@@ -111,10 +111,12 @@ def export(
     folder = Path(directory)
     folder.mkdir(parents=True, exist_ok=True)
     archive = folder / "fields.npz"
+    provenance = cache_provenance()
     identity = {
-        "schema": 1,
-        "commit": source_commit(),
-        "code": code_identity(),
+        "schema": 2,
+        "commit": provenance["commit"],
+        "version": provenance["version"],
+        "code": provenance["code"],
         "scipy": SCIPY_VERSION,
         "event": asdict(observer.event),
         "model": observer.model,
@@ -131,7 +133,7 @@ def export(
     }
     key = json.dumps(identity, sort_keys=True)
     data = None
-    if resume and archive.exists() and identity["commit"]:
+    if resume and archive.exists():
         with np.load(archive, allow_pickle=False) as cached:
             if cached["identity"].item() == key and not np.any(
                 cached["ray_class"] == "unresolved"

@@ -36,6 +36,7 @@ from m1.render import colour_difference, shadow_edge
 from m1.render_identity import source_commit
 from m1.settings import V3_ANGLE, VALIDATION_ATOL, VALIDATION_RTOL
 from m1.trace import trace_pinhole
+from m2.configs import M2_FOV, M2_SAMPLE_NAMES, M2_VIEWS
 from m2.observer import Event
 from m3.backend import (
     BACKEND_CPP,
@@ -95,43 +96,8 @@ TIGHT = {"name": "tight", "rtol": VALIDATION_RTOL, "atol": VALIDATION_ATOL}
 # Representative subset for Cartesian cheap calibration.
 CALIBRATION_CONFIGS = ("C3", "C4", "C7")
 
-# Issue #19 production table. m2/ has no frozen D0–D11 module; these names
-# and parameters are taken from the issue body, with the audit additions
-# that make 17 views: three flat controls, three outward companions, and
-# one off-equatorial view. Flat r_o = 10 matches m2.validate's Minkowski
-# cameras. FOV is the planned 100° horizontal field.
-M2_FOV = math.radians(100.0)
-M2_VIEWS = (
-    {"name": "D0", "M": 0.0, "a": 0.0, "r": 10.0, "theta": math.pi / 2, "model": "static", "beta": None, "outward": False, "note": "flat static control"},
-    {"name": "D1", "M": 0.0, "a": 0.0, "r": 10.0, "theta": math.pi / 2, "model": "boost", "beta": (0.8, 0.0, 0.0), "outward": False, "note": "flat transverse boost β=0.8"},
-    {"name": "D_flat_longitudinal", "M": 0.0, "a": 0.0, "r": 10.0, "theta": math.pi / 2, "model": "boost", "beta": (0.0, 0.0, 0.8), "outward": False, "note": "third flat control; longitudinal boost, inferred from the 17-view count"},
-    {"name": "D2", "M": 1.0, "a": 0.0, "r": 10.0, "theta": math.pi / 2, "model": "static", "beta": None, "outward": False, "note": "Schwarzschild static"},
-    {"name": "D3", "M": 1.0, "a": 0.0, "r": 10.0, "theta": math.pi / 2, "model": "infall", "beta": None, "outward": False, "note": "Schwarzschild radial infall"},
-    {"name": "D4", "M": 1.0, "a": 0.0, "r": 6.0, "theta": math.pi / 2, "model": "prograde", "beta": None, "outward": False, "note": "Schwarzschild circular at ISCO"},
-    {"name": "D5", "M": 1.0, "a": 0.0, "r": 2.5, "theta": math.pi / 2, "model": "infall", "beta": None, "outward": False, "note": "radial infall inside photon sphere"},
-    {"name": "D5_outward", "M": 1.0, "a": 0.0, "r": 2.5, "theta": math.pi / 2, "model": "infall", "beta": None, "outward": True, "note": "D5 outward companion"},
-    {"name": "D6", "M": 1.0, "a": 0.9, "r": 10.0, "theta": math.pi / 2, "model": "static", "beta": None, "outward": False, "note": "Kerr static"},
-    {"name": "D7", "M": 1.0, "a": 0.9, "r": 10.0, "theta": math.pi / 2, "model": "zamo", "beta": None, "outward": False, "note": "Kerr ZAMO"},
-    {"name": "D8", "M": 1.0, "a": 0.9, "r": 3.0, "theta": math.pi / 2, "model": "prograde", "beta": None, "outward": False, "note": "Kerr prograde circular"},
-    {"name": "D9", "M": 1.0, "a": 0.9, "r": 10.0, "theta": math.pi / 2, "model": "retrograde", "beta": None, "outward": False, "note": "Kerr retrograde circular"},
-    {"name": "D10", "M": 1.0, "a": 0.9, "r": 1.8, "theta": math.pi / 2, "model": "zamo", "beta": None, "outward": False, "note": "ZAMO inside ergosphere"},
-    {"name": "D10_outward", "M": 1.0, "a": 0.9, "r": 1.8, "theta": math.pi / 2, "model": "zamo", "beta": None, "outward": True, "note": "D10 outward companion"},
-    {"name": "D11", "M": 1.0, "a": 0.9, "r": 1.8, "theta": math.pi / 2, "model": "infall", "beta": None, "outward": False, "note": "radial infall inside ergosphere"},
-    {"name": "D11_outward", "M": 1.0, "a": 0.9, "r": 1.8, "theta": math.pi / 2, "model": "infall", "beta": None, "outward": True, "note": "D11 outward companion"},
-    {"name": "D_off_equatorial", "M": 1.0, "a": 0.9, "r": 10.0, "theta": math.radians(60.0), "model": "zamo", "beta": None, "outward": False, "note": "off-equatorial Kerr ZAMO from the #19 audit"},
-)
-
-M2_SAMPLE_NAMES = (
-    "D0",
-    "D5",
-    "D5_outward",
-    "D8",
-    "D10",
-    "D10_outward",
-    "D11",
-    "D11_outward",
-    "D_off_equatorial",
-)
+# Issue #19 production table lives in m2.configs. Re-exported here so the
+# timing sampler and the frozen production record cannot drift.
 
 
 def per_escaped(seconds: float, n_escaped: int) -> float | None:
