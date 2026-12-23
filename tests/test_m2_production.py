@@ -146,3 +146,83 @@ def test_m3_export_resume_without_git_commit_renders_once(tmp_path, monkeypatch)
     assert calls == [1]
     export(tmp_path, camera, 3, pi / 2, backend="python", resume=True, rtol=1e-10)
     assert calls == [1, 1]
+
+
+def _stub_production_payload() -> dict:
+    return {
+        "hardware": {
+            "cpu": "test",
+            "logical_cores": 1,
+            "workers": 1,
+            "os": "test",
+            "python": "3",
+            "backend": "cpp",
+            "provenance": {"version": "0.2.0", "commit": None, "code": "digest"},
+        },
+        "issue_18": {"passed": True, "checks": {}},
+        "passes": {},
+        "totals": {
+            "wall_seconds": 0.0,
+            "core_seconds": 0.0,
+            "wall_hours": 0.0,
+            "core_hours": 0.0,
+        },
+    }
+
+
+def test_installed_package_writes_outputs_outside_site_packages(tmp_path, monkeypatch):
+    """Wheel regeneration must not write renders, reports, or logs into site-packages."""
+    from m2 import production
+
+    install = tmp_path / "site-packages"
+    install.mkdir()
+    work = tmp_path / "work"
+    work.mkdir()
+    explicit = tmp_path / "elsewhere"
+    monkeypatch.setattr(production, "package_location", lambda: install)
+    monkeypatch.chdir(work)
+
+    assert production.default_output_root() == work.resolve()
+    folder = production.frame_directory(1024, "D0", "cheap")
+    assert folder == work.resolve() / "renders" / "m2" / "1024" / "D0_cheap"
+    assert install not in folder.parents
+
+    production.write_reports(_stub_production_payload())
+    assert (work / "reports" / "m2_production.json").is_file()
+    assert (work / "reports" / "m2_production.md").is_file()
+    assert (work / "logs" / "m2_production.json").is_file()
+    assert not (install / "renders").exists()
+    assert not (install / "reports").exists()
+    assert not (install / "logs").exists()
+
+    production.write_reports(_stub_production_payload(), root=explicit)
+    assert production.frame_directory(512, "D1", "tight", root=explicit) == (
+        explicit.resolve() / "renders" / "m2" / "512" / "D1_tight"
+    )
+    assert (explicit / "reports" / "m2_production.json").is_file()
+    assert (explicit / "logs" / "m2_production.json").is_file()
+    assert not (install / "renders").exists()
+
+
+def test_cli_output_dir_selects_writable_root(tmp_path, monkeypatch):
+    from m2 import production
+
+    seen = {}
+
+    def fake_run(**kwargs):
+        seen.update(kwargs)
+        return {"issue_18": {"passed": True}, "passes": {}}
+
+    monkeypatch.setattr(production, "run_production", fake_run)
+    assert production.main(["--fields-only", "--output-dir", str(tmp_path)]) == 0
+    assert seen["root"] == tmp_path
+
+
+def test_checkout_output_root_is_repository_root():
+    from m2 import production
+
+    repo = Path(__file__).resolve().parents[1]
+    assert production.default_output_root() == repo
+    assert production.frame_directory(1024, "D0", "cheap") == (
+        repo / "renders" / "m2" / "1024" / "D0_cheap"
+    )

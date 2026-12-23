@@ -8,6 +8,10 @@ float64 archives stay in ``renders/m2/`` locally and are not required in Git.
 Regenerate the float64 fields after ``pip install simularity``::
 
     python3 -m m2.production --fields-only --size 1024 --pass cheap
+
+From an installed wheel this writes ``renders/``, ``reports/`` and ``logs/``
+in the current directory. ``--output-dir`` selects another writable directory.
+A Git checkout of this repository still defaults to the repository root.
 """
 
 from __future__ import annotations
@@ -23,7 +27,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from m1.render_identity import cache_provenance
+from m1.render_identity import cache_provenance, source_commit
 from m1.settings import V3_ANGLE, V5_ANGLE
 from m2.configs import (
     CHARGE,
@@ -42,10 +46,43 @@ from m3.backend import BACKEND_CPP, default_workers
 from m3.camera import CartesianObserver
 from m3.render import FIELDS, export
 
-ROOT = Path(__file__).resolve().parents[1]
-RENDERS = ROOT / "renders" / "m2"
-REPORTS = ROOT / "reports"
-LOGS = ROOT / "logs"
+
+def package_location() -> Path:
+    """Directory that contains the installed ``m2`` package."""
+    return Path(__file__).resolve().parents[1]
+
+
+def default_output_root() -> Path:
+    """Where generated renders, reports and logs are written.
+
+    A checkout of this repository keeps the historical layout under the
+    repository root. An installed wheel has no checkout there, so output goes
+    to the current working directory instead of ``site-packages``.
+    """
+    location = package_location()
+    if source_commit(location) is not None:
+        return location
+    return Path.cwd().resolve()
+
+
+def resolve_output_root(root: Path | None = None) -> Path:
+    if root is None:
+        return default_output_root()
+    return Path(root).expanduser().resolve()
+
+
+def _renders_dir(root: Path) -> Path:
+    return root / "renders" / "m2"
+
+
+def _reports_dir(root: Path) -> Path:
+    return root / "reports"
+
+
+def _logs_dir(root: Path) -> Path:
+    return root / "logs"
+
+
 NEAR_EDGE_DEG = 0.1
 ORDINARY_SKY_LIMIT = V3_ANGLE
 SKY_LIMIT = V5_ANGLE
@@ -78,12 +115,13 @@ def camera_for(view: dict) -> tuple[CartesianObserver, Observer]:
     return camera, bl
 
 
-def frame_directory(size: int, name: str, rung: str) -> Path:
-    return RENDERS / f"{size}" / f"{name}_{rung}"
+def frame_directory(size: int, name: str, rung: str, root: Path | None = None) -> Path:
+    """Archive directory for one view. ``root`` defaults to a writable output root."""
+    return _renders_dir(resolve_output_root(root)) / f"{size}" / f"{name}_{rung}"
 
 
-def publication_stem(name: str, rung: str = "cheap") -> Path:
-    return RENDERS / "1024" / f"{name}_{rung}"
+def publication_stem(name: str, rung: str = "cheap", root: Path | None = None) -> Path:
+    return _renders_dir(resolve_output_root(root)) / "1024" / f"{name}_{rung}"
 
 
 def _counts(classes: np.ndarray) -> dict[str, int]:
@@ -119,11 +157,13 @@ def render_view(
     *,
     workers: int,
     resume: bool = True,
+    root: Path | None = None,
 ) -> dict:
     """Export one view and return arrays plus timing."""
+    output_root = resolve_output_root(root)
     tolerances = PASSES[rung]
     camera, bl = camera_for(view)
-    folder = frame_directory(size, view["name"], rung)
+    folder = frame_directory(size, view["name"], rung, output_root)
     wall_started = time.perf_counter()
     cpu_started = time.process_time()
     data = export(
@@ -156,12 +196,19 @@ def render_view(
         "counts": counts,
         "beta": _observer_beta(bl),
         "clipping": _edge_clipping(classes),
-        "directory": str(folder.relative_to(ROOT)),
+        "directory": _relative_to_output(folder, output_root),
         "g_range": _finite_range(data["g"]),
     }
     if size == 1024:
-        _write_publication_pngs(view["name"], rung, data)
+        _write_publication_pngs(view["name"], rung, data, output_root)
     return {"metrics": record, "data": data, "camera": camera, "observer": bl}
+
+
+def _relative_to_output(path: Path, root: Path) -> str:
+    try:
+        return str(path.relative_to(root))
+    except ValueError:
+        return str(path)
 
 
 def _finite_range(values: np.ndarray) -> list[float] | None:
@@ -171,13 +218,13 @@ def _finite_range(values: np.ndarray) -> list[float] | None:
     return [float(values[mask].min()), float(values[mask].max())]
 
 
-def _write_publication_pngs(name: str, rung: str, data: dict) -> None:
+def _write_publication_pngs(name: str, rung: str, data: dict, root: Path) -> None:
     """Copy the 1024² diagnostic images to stable publication filenames."""
-    dest = RENDERS / "1024"
+    dest = _renders_dir(root) / "1024"
     dest.mkdir(parents=True, exist_ok=True)
     Image.fromarray(data["rgb"]).save(dest / f"{name}_{rung}.png")
     for field in ("g", "g4", "temperature_ratio"):
-        source = frame_directory(1024, name, rung) / f"{field}.png"
+        source = frame_directory(1024, name, rung, root) / f"{field}.png"
         if source.exists():
             Image.open(source).save(dest / f"{name}_{rung}_{field}.png")
 
@@ -383,13 +430,16 @@ def _markdown_table(record: dict) -> list[str]:
     return lines
 
 
-def write_reports(payload: dict) -> None:
-    REPORTS.mkdir(parents=True, exist_ok=True)
-    LOGS.mkdir(parents=True, exist_ok=True)
+def write_reports(payload: dict, root: Path | None = None) -> None:
+    output_root = resolve_output_root(root)
+    reports = _reports_dir(output_root)
+    logs = _logs_dir(output_root)
+    reports.mkdir(parents=True, exist_ok=True)
+    logs.mkdir(parents=True, exist_ok=True)
     record = configuration_record()
-    (REPORTS / "m2_configurations.json").write_text(json.dumps(_jsonable(record), indent=2) + "\n")
-    (REPORTS / "m2_production.json").write_text(json.dumps(_jsonable(payload), indent=2) + "\n")
-    (LOGS / "m2_production.json").write_text(json.dumps(_jsonable(payload), indent=2) + "\n")
+    (reports / "m2_configurations.json").write_text(json.dumps(_jsonable(record), indent=2) + "\n")
+    (reports / "m2_production.json").write_text(json.dumps(_jsonable(payload), indent=2) + "\n")
+    (logs / "m2_production.json").write_text(json.dumps(_jsonable(payload), indent=2) + "\n")
 
     hardware = payload["hardware"]
     lines = [
@@ -422,11 +472,11 @@ def write_reports(payload: dict) -> None:
             "",
             "## Regenerating float64 fields",
             "",
-            "Git stores the 1024² PNG diagnostics and this report. Full-precision archives are regenerated locally after `pip install simularity`:",
+            "Git stores the 1024² PNG diagnostics and this report. Full-precision archives are regenerated locally after `pip install simularity`. An installed wheel writes under the current directory; `--output-dir` selects another writable directory. A checkout of this repository still defaults to the repository root:",
             "",
             "```bash",
             "python3 -m m2.production --fields-only --size 1024 --pass cheap",
-            "python3 -m m2.production --fields-only --size 1024 --pass tight",
+            "python3 -m m2.production --fields-only --size 1024 --pass tight --output-dir .",
             "```",
             "",
             "Python:",
@@ -549,27 +599,28 @@ def write_reports(payload: dict) -> None:
             f"`renders/m2/1024/{name}_cheap_g4.png`"
         )
     lines.append("")
-    (REPORTS / "m2_production.md").write_text("\n".join(lines) + "\n")
+    (_reports_dir(output_root) / "m2_production.md").write_text("\n".join(lines) + "\n")
 
 
-def _load_cached_frame(size: int, name: str, rung: str) -> dict:
-    path = frame_directory(size, name, rung) / "fields.npz"
+def _load_cached_frame(size: int, name: str, rung: str, root: Path | None = None) -> dict:
+    path = frame_directory(size, name, rung, root) / "fields.npz"
     with np.load(path, allow_pickle=False) as cached:
         return {key: cached[key] for key in (*FIELDS, "rgb", "ray_class")}
 
 
-def rescore_production(payload: dict | None = None) -> dict:
+def rescore_production(payload: dict | None = None, root: Path | None = None) -> dict:
     """Recompute cheap-versus-tight comparisons from cached local archives."""
+    output_root = resolve_output_root(root)
     if payload is None:
-        payload = json.loads((REPORTS / "m2_production.json").read_text())
+        payload = json.loads((_reports_dir(output_root) / "m2_production.json").read_text())
     payload["hardware"]["cpu"] = _cpu_model()
     for size_key, block in payload["passes"].items():
         size = int(size_key)
         comparisons = []
         for view_name in VIEW_ORDER:
             view = view_by_name(view_name)
-            cheap = _load_cached_frame(size, view_name, "cheap")
-            tight = _load_cached_frame(size, view_name, "tight")
+            cheap = _load_cached_frame(size, view_name, "cheap", output_root)
+            tight = _load_cached_frame(size, view_name, "tight", output_root)
             comparison = compare_passes(view, cheap, tight, camera_for(view)[1])
             comparisons.append(comparison)
             flag = "PASS" if comparison["passed"] else "FAIL"
@@ -582,7 +633,7 @@ def rescore_production(payload: dict | None = None) -> dict:
             )
         block["comparisons"] = comparisons
         block["passed"] = all(row["passed"] for row in comparisons)
-    write_reports(payload)
+    write_reports(payload, output_root)
     return payload
 
 
@@ -595,7 +646,9 @@ def run_production(
     resume: bool = True,
     fields_only: bool = False,
     skip_issue_18: bool = False,
+    root: Path | None = None,
 ) -> dict:
+    output_root = resolve_output_root(root)
     workers = default_workers(workers)
     selected = [view_by_name(name) for name in (views or VIEW_ORDER)]
     payload = {
@@ -621,7 +674,9 @@ def run_production(
             observers[view["name"]] = camera_for(view)[1]
             for rung in rungs:
                 print(f"render {size}² {view['name']} {rung} backend=cpp", flush=True)
-                result = render_view(view, size, rung, workers=workers, resume=resume)
+                result = render_view(
+                    view, size, rung, workers=workers, resume=resume, root=output_root
+                )
                 frames.append(result["metrics"])
                 rendered[(view["name"], rung)] = result["data"]
         comparisons = []
@@ -660,7 +715,7 @@ def run_production(
         "core_hours": (time.process_time() - cpu_started) / 3600.0,
     }
     if not fields_only:
-        write_reports(payload)
+        write_reports(payload, output_root)
     return payload
 
 
@@ -673,10 +728,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-resume", action="store_true")
     parser.add_argument("--fields-only", action="store_true")
     parser.add_argument("--skip-issue-18", action="store_true")
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=None,
+        help=(
+            "Writable directory for renders/, reports/ and logs/. "
+            "Defaults to this repository when the package is a Git checkout, "
+            "otherwise the current working directory."
+        ),
+    )
     parser.add_argument("--rescore", action="store_true")
     args = parser.parse_args(argv)
     if args.rescore:
-        payload = rescore_production()
+        payload = rescore_production(root=args.output_dir)
         ok = payload["issue_18"]["passed"] and all(
             block["passed"] for block in payload["passes"].values()
         )
@@ -689,6 +754,7 @@ def main(argv: list[str] | None = None) -> int:
         resume=not args.no_resume,
         fields_only=args.fields_only,
         skip_issue_18=args.skip_issue_18,
+        root=args.output_dir,
     )
     ok = payload["issue_18"]["passed"] and all(
         block["passed"] for block in payload["passes"].values()

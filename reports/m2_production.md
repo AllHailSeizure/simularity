@@ -42,11 +42,11 @@ D4 sits on the Schwarzschild ISCO and is labeled marginally stable. FOV clipping
 
 ## Regenerating float64 fields
 
-Git stores the 1024² PNG diagnostics and this report. Full-precision archives are regenerated locally after `pip install simularity`:
+Git stores the 1024² PNG diagnostics and this report. Full-precision archives are regenerated locally after `pip install simularity`. An installed wheel writes under the current directory; `--output-dir` selects another writable directory. A checkout of this repository still defaults to the repository root:
 
 ```bash
 python3 -m m2.production --fields-only --size 1024 --pass cheap
-python3 -m m2.production --fields-only --size 1024 --pass tight
+python3 -m m2.production --fields-only --size 1024 --pass tight --output-dir .
 ```
 
 Python:

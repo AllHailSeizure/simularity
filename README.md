@@ -82,10 +82,11 @@ print(axial["class"], axial["theta"], axial["phi"])
 
 ## Moving-observer production frames
 
-The frozen 17-view M2 cameras live in `m2.configs`. Publication checkerboards and frequency-shift images are in [`renders/m2/1024/`](https://github.com/AllHailSeizure/simularity/tree/master/renders/m2/1024). Full-precision float64 fields are regenerated locally after `pip install simularity`:
+The frozen 17-view M2 cameras live in `m2.configs`. Publication checkerboards and frequency-shift images are in [`renders/m2/1024/`](https://github.com/AllHailSeizure/simularity/tree/master/renders/m2/1024). Full-precision float64 fields are regenerated locally after `pip install simularity`. An installed wheel writes `renders/`, `reports/` and `logs/` in the current directory; `--output-dir` selects another writable directory. A checkout of this repository still defaults to the repository root:
 
 ```bash
 python3 -m m2.production --fields-only --size 1024 --pass cheap
+python3 -m m2.production --fields-only --size 1024 --pass cheap --output-dir .
 ```
 
 ## Validation
