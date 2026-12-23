@@ -302,6 +302,16 @@ def eddington_mdot(M_solar: float, *, efficiency: float = 0.1) -> float:
     return luminosity / (efficiency * _C_SI ** 2)
 
 
+def unit_mass_flux(flux_geom, geometric_mass: float):
+    """Rescale Page–Thorne flux from geometric mass ``M`` onto ``M = 1``.
+
+    At corresponding radii ``r / M``, the dimensionless flux scales as
+    ``1 / M^2``. The SI conversion below assumes that unit-mass input.
+    """
+    _require_positive("geometric mass", geometric_mass)
+    return np.asarray(flux_geom, dtype=float) * (float(geometric_mass) ** 2)
+
+
 def physical_flux_si(flux_geom, M_solar: float, mdot_kg_s: float):
     """Convert geometric Page–Thorne flux to W/m².
 
@@ -333,7 +343,8 @@ def temperature_scale_from_mass_accretion(
     _require_positive("M_solar", M_solar)
     _require_positive("mdot_eddington", mdot_eddington)
     peak = peak_dimensionless_temperature(disc, mdot=mdot)
-    flux_peak = peak ** 4
+    # ``physical_temperature_k`` expects flux evaluated at geometric ``M = 1``.
+    flux_peak = float(unit_mass_flux(peak ** 4, disc.M))
     t_peak = float(physical_temperature_k(flux_peak, M_solar, mdot_eddington * eddington_mdot(M_solar, efficiency=efficiency)))
     return t_peak / peak
 
@@ -634,7 +645,9 @@ def fe_ka_band_edges(hit_map: DiscHitMap, *, rest_energy: float = FE_KA_REST_KEV
         }
     g_min = float(np.min(hit_map.g[mask]))
     g_max = float(np.max(hit_map.g[mask]))
-    red_lo = max(g_min * rest_energy, 1.0e-6)
+    # Keep both intervals strictly valid when every hit is blueshifted,
+    # unshifted, or redshifted. Empty bands then render as zeros.
+    red_lo = min(max(g_min * rest_energy, 1.0e-6), rest_energy * (1.0 - 1.0e-6))
     blue_hi = max(g_max * rest_energy, rest_energy * (1.0 + 1.0e-6))
     return {
         "rest_energy": float(rest_energy),

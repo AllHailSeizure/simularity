@@ -14,6 +14,7 @@ from m5.display import (
     bolometric_flux_map,
     d65_white_srgb,
     false_color_map,
+    fe_ka_band_edges,
     fe_ka_band_maps,
     fe_ka_composite_map,
     hdr_exposure_scale,
@@ -180,6 +181,37 @@ def test_false_colour_and_order_maps():
     assert np.all(missed.rgb == 0)
 
 
+def test_physical_temperature_is_invariant_under_geometric_mass_scale():
+    unit = ThinDisc(1.0, 0.0, 20.0)
+    scaled = ThinDisc(4.0, 0.0, 80.0)
+    unit_scale = resolve_temperature_scale(
+        unit, t_max=None, M_solar=10.0, mdot_eddington=0.1
+    )
+    scaled_scale = resolve_temperature_scale(
+        scaled, t_max=None, M_solar=10.0, mdot_eddington=0.1
+    )
+    assert scaled_scale["t_max"] == pytest.approx(unit_scale["t_max"])
+    unit_map = _synthetic_hit_map(radii=np.full((8, 8), 10.0), redshifts=np.full((8, 8), 0.95))
+    scaled_map = _synthetic_hit_map(radii=np.full((8, 8), 40.0), redshifts=np.full((8, 8), 0.95))
+    unit_temperature = observed_temperature_map(
+        unit_map, unit, temperature_scale=unit_scale["scale"]
+    )
+    scaled_temperature = observed_temperature_map(
+        scaled_map, scaled, temperature_scale=scaled_scale["scale"]
+    )
+    assert scaled_temperature == pytest.approx(unit_temperature)
+    unit_rgb = blackbody_rgb(
+        unit_map, unit, t_max=None, M_solar=10.0, mdot_eddington=0.1
+    )
+    scaled_rgb = blackbody_rgb(
+        scaled_map, scaled, t_max=None, M_solar=10.0, mdot_eddington=0.1
+    )
+    assert scaled_rgb.metadata["scaling"]["t_max"] == pytest.approx(
+        unit_rgb.metadata["scaling"]["t_max"]
+    )
+    assert scaled_rgb.rgb == pytest.approx(unit_rgb.rgb)
+
+
 def test_fe_ka_band_maps_separate_red_wing_and_blue_horn():
     redshifts = np.full((6, 6), 0.8)
     redshifts[:, 3:] = 1.2
@@ -194,6 +226,25 @@ def test_fe_ka_band_maps_separate_red_wing_and_blue_horn():
     assert composite.rgb[..., 2][:, 3:].mean() > composite.rgb[..., 0][:, 3:].mean()
     empty = fe_ka_composite_map(_synthetic_hit_map(size=4, hit=np.zeros((4, 4), dtype=bool)))
     assert np.all(empty.rgb == 0)
+
+
+@pytest.mark.parametrize("redshift", [1.0, 1.2])
+def test_fe_ka_band_maps_accept_entirely_blueshifted_or_unshifted_hits(redshift):
+    hit_map = _synthetic_hit_map(size=6, redshifts=np.full((6, 6), redshift))
+    edges = fe_ka_band_edges(hit_map)
+    red_lo, red_hi = edges["red_wing"]
+    blue_lo, blue_hi = edges["blue_horn"]
+    assert red_lo < red_hi
+    assert blue_lo < blue_hi
+    bands = fe_ka_band_maps(hit_map)
+    assert bands["red_wing"].shape == hit_map.shape
+    assert bands["blue_horn"].shape == hit_map.shape
+    if redshift > 1.0:
+        assert np.all(bands["red_wing"] == 0.0)
+        assert np.sum(bands["blue_horn"]) > 0.0
+    composite = fe_ka_composite_map(hit_map)
+    assert composite.rgb.shape == hit_map.shape + (3,)
+    assert np.any(composite.rgb != 0)
 
 
 def test_png_roundtrip_and_mosaic(tmp_path):
