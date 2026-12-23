@@ -313,6 +313,28 @@ def test_fast_native_validate_backend_cpp():
     assert report.worst.get("direction", 0.0) <= 1e-8
 
 
+def test_native_v6_fails_when_horizontal_sign_reversed(monkeypatch):
+    """Schwarzschild V5 is even in L, so V6 must score signed native L/E."""
+    from m1.configs import CONFIGS
+    import m3.native_validate as native_validate
+
+    cfg = CONFIGS["C1"]
+    passed, detail = native_validate.score_v6(cfg)
+    assert passed, detail
+
+    original = native_validate._native_constants
+
+    def reversed_l(camera, direction):
+        constants = dict(original(camera, direction))
+        constants["L"] = -float(constants["L"])
+        return constants
+
+    monkeypatch.setattr(native_validate, "_native_constants", reversed_l)
+    passed, detail = native_validate.score_v6(cfg)
+    assert not passed, detail
+    assert "ξ left=" in detail
+
+
 def test_native_batch_cli_helpers_default_workers():
     from m3.backend import default_workers
 

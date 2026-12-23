@@ -18,7 +18,12 @@ import numpy as np
 from m1.angles import cartesian_from_angles, great_circle
 from m1.camera import alpha_of, direction_scale, pinhole_xy, schwarzschild_b
 from m1.configs import CONFIG_ORDER, CONFIGS
-from m1.critical import build_curve
+from m1.critical import (
+    build_curve,
+    equatorial_photon_radius,
+    shell_constants,
+    spherical_photon_orbit,
+)
 from m1.flatsky import flat_sky
 from m1.settings import (
     H_TOL,
@@ -31,9 +36,11 @@ from m1.settings import (
     V4_RTOL_LOOSE,
     V4_RTOL_TIGHT,
     V5_ANGLE,
+    V5_BISECT,
     VALIDATION_ATOL,
     VALIDATION_RTOL,
 )
+from m1.suite import PRINTED_IMAGE_DEG
 from m2.critical import aberrate, clear, shell
 from m2.observer import Event, Observer
 from m3.axial import observer_for_configuration, pinhole_view
@@ -101,6 +108,100 @@ def _native_constants(camera, direction):
         camera.event.z,
         launch["p_cov"],
     )
+
+
+def _native_bisect(cfg, psi: float) -> float:
+    """Bisect the native shadow edge at image azimuth ``psi``."""
+    camera = _native_camera(cfg)
+    native = native_module()
+    lo, hi = 0.0, 1.2
+    while hi - lo > V5_BISECT:
+        mid = 0.5 * (lo + hi)
+        rho = math.tan(mid)
+        x, y = rho * math.cos(psi), rho * math.sin(psi)
+        constants = _native_constants(camera, pinhole_view(x, y))
+        classified = native.classify_radial(
+            cfg.M,
+            cfg.a,
+            constants["r"],
+            constants["p_r"],
+            constants["E"],
+            constants["L"],
+            constants["Q"],
+            cfg.charge,
+        )
+        if classified["ray_class"] == "captured":
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def _native_horizontal_constants(cfg, alpha: float, psi: float) -> dict:
+    camera = _native_camera(cfg)
+    rho = math.tan(alpha)
+    x, y = rho * math.cos(psi), rho * math.sin(psi)
+    return _native_constants(camera, pinhole_view(x, y))
+
+
+def score_v6(cfg, curve=None) -> tuple[bool, str]:
+    """Score native horizontal launches against independent shell constants."""
+    if curve is None:
+        curve = build_curve(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, cfg.charge)
+    left = _native_bisect(cfg, math.pi)
+    right = _native_bisect(cfg, 0.0)
+    curve_err = max(abs(left - curve.alpha_at(math.pi)), abs(right - curve.alpha_at(0.0)))
+    left_deg = math.degrees(math.atan2(math.tan(left) * math.cos(math.pi), 1.0))
+    right_deg = math.degrees(math.atan2(math.tan(right), 1.0))
+    printed_ok = True
+    printed_note = ""
+    if cfg.name in PRINTED_IMAGE_DEG:
+        exp_l, exp_r, tol = PRINTED_IMAGE_DEG[cfg.name]
+        printed_ok = abs(left_deg - exp_l) <= tol and abs(right_deg - exp_r) <= tol
+        printed_note = f"printed Δ=({left_deg - exp_l:.3e},{right_deg - exp_r:.3e})°"
+    ray_left = _native_horizontal_constants(cfg, left, math.pi)
+    ray_right = _native_horizontal_constants(cfg, right, 0.0)
+    xi_left = float(ray_left["L"]) / float(ray_left["E"])
+    xi_right = float(ray_right["L"]) / float(ray_right["E"])
+    if cfg.a == 0.0:
+        _, b_c = spherical_photon_orbit(cfg.M, cfg.charge)
+        # Image −x (left) has ξ = +b_c; image +x has ξ = −b_c.
+        rel_l = abs(xi_left - b_c) / b_c
+        rel_r = abs(xi_right - (-b_c)) / b_c
+        sign_ok = xi_left > 0.0 and xi_right < 0.0
+        xi_ok = rel_l <= 1e-7 and rel_r <= 1e-7 and sign_ok
+        xi_note = f"ξ left={xi_left:.6e} right={xi_right:.6e} rel=({rel_l:.3e},{rel_r:.3e})"
+    else:
+        r_pro = equatorial_photon_radius(cfg.M, cfg.a, prograde=True, charge=cfg.charge)
+        r_retro = equatorial_photon_radius(cfg.M, cfg.a, prograde=False, charge=cfg.charge)
+        xi_pro, _ = shell_constants(cfg.M, cfg.a, r_pro, cfg.charge)
+        xi_retro, _ = shell_constants(cfg.M, cfg.a, r_retro, cfg.charge)
+        rels = []
+        sign_ok = True
+        for xi, momentum in ((xi_left, ray_left["L"]), (xi_right, ray_right["L"])):
+            target = xi_pro if abs(xi - xi_pro) < abs(xi - xi_retro) else xi_retro
+            prograde = cfg.a * float(momentum) > 0.0
+            if prograde and target != xi_pro:
+                sign_ok = False
+            if (not prograde) and target != xi_retro:
+                sign_ok = False
+            rels.append(abs(xi - target) / abs(target))
+        xi_ok = (
+            max(rels) <= 1e-7
+            and sign_ok
+            and (cfg.a * float(ray_left["L"]) > 0.0) != (cfg.a * float(ray_right["L"]) > 0.0)
+        )
+        xi_note = (
+            f"ξ left={xi_left:.6e} right={xi_right:.6e} "
+            f"pro={xi_pro:.6e} retro={xi_retro:.6e} rel={max(rels):.3e} "
+            f"aL left={cfg.a * float(ray_left['L']):.3e} right={cfg.a * float(ray_right['L']):.3e}"
+        )
+    passed = curve_err <= V5_ANGLE and printed_ok and xi_ok
+    detail = (
+        f"|bisect−curve|={curve_err:.3e} image=({left_deg:.7f},{right_deg:.7f}) "
+        f"{printed_note} {xi_note}"
+    )
+    return passed, detail
 
 
 def _axial_killing(camera) -> tuple[np.ndarray, np.ndarray]:
@@ -372,9 +473,8 @@ def run_v_suite(*, image_size: int = 32) -> list[dict]:
                 worst = max(worst, abs(0.5 * (lo + hi) - curve.alpha_at(psi)))
             rows.append(_record("V5", name, worst <= V5_ANGLE, f"max |bisect−curve|={worst:.3e} rad (limit {V5_ANGLE:.0e})"))
             if name in ("C1", "C2", "C3", "C4", "C5", "C8"):
-                left = math.degrees(curve.alpha_at(math.pi))
-                right = math.degrees(curve.alpha_at(0.0))
-                rows.append(_record("V6", name, left > 0.0 and right > 0.0, f"horizontal extents ({-left:.6f}, {right:.6f})°"))
+                passed, detail = score_v6(cfg, curve)
+                rows.append(_record("V6", name, passed, detail))
             else:
                 rows.append(_record("V6", name, None, "horizontal sign check is C1–C5 and C8"))
 
