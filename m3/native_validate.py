@@ -16,11 +16,10 @@ from pathlib import Path
 import numpy as np
 
 from m1.angles import cartesian_from_angles, great_circle
-from m1.camera import alpha_of, direction_scale, launch_from_pinhole, pinhole_xy, schwarzschild_b
+from m1.camera import alpha_of, direction_scale, pinhole_xy, schwarzschild_b
 from m1.configs import CONFIG_ORDER, CONFIGS
 from m1.critical import build_curve
 from m1.flatsky import flat_sky
-from m1.potentials import RayClass, classify_radial
 from m1.settings import (
     H_TOL,
     K_ABS_TOL,
@@ -38,10 +37,9 @@ from m1.settings import (
 from m2.critical import aberrate, clear, shell
 from m2.observer import Event, Observer
 from m3.axial import observer_for_configuration, pinhole_view
-from m3.backend import BACKEND_CPP, trace_observer
+from m3.backend import BACKEND_CPP, native_module, trace_observer
 from m3.camera import CartesianObserver
 from m3.render import render, trace
-from m3.trace import constants_from_ks
 from m3.validate import validate as validate_m3
 from reference.kerr import sky_pinhole
 from reference.schwarzschild import sky_direction
@@ -68,6 +66,61 @@ def _record(check: str, config: str, passed: bool | None, detail: str) -> dict:
 def _camera(cfg) -> CartesianObserver:
     model = "static" if cfg.M != 0.0 else "zamo"
     return observer_for_configuration(cfg, model)
+
+
+def _native_camera(cfg):
+    """Native C++ camera for a milestone configuration."""
+    native = native_module()
+    model = "static" if cfg.M != 0.0 else "zamo"
+    return native.CartesianObserver.from_bl(
+        cfg.M, cfg.a, cfg.r_o, cfg.theta_o, cfg.phi_o, cfg.charge, model
+    )
+
+
+def _native_from_bl(event: Event, model: str = "zamo", beta=None):
+    native = native_module()
+    return native.CartesianObserver.from_bl(
+        event.M,
+        event.a,
+        event.r,
+        event.theta,
+        event.phi,
+        event.charge,
+        model,
+        beta,
+    )
+
+
+def _native_constants(camera, direction):
+    native = native_module()
+    launch = camera.launch(direction)
+    return native.constants_from_ks(
+        camera.geometry,
+        camera.event.x,
+        camera.event.y,
+        camera.event.z,
+        launch["p_cov"],
+    )
+
+
+def _axial_killing(camera) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``(∂_t, ∂_φ)`` in Cartesian Kerr–Schild components."""
+    x = float(camera.event.x)
+    y = float(camera.event.y)
+    xi_t = np.array([1.0, 0.0, 0.0, 0.0])
+    xi_phi = np.array([0.0, -y, x, 0.0])
+    return xi_t, xi_phi
+
+
+def _cartesian_omega(camera) -> float:
+    """Azimuthal angular velocity ``(x u^y − y u^x) / ((x²+y²) u^T)``."""
+    u = np.asarray(camera.u, dtype=float)
+    x = float(camera.event.x)
+    y = float(camera.event.y)
+    rho2 = x * x + y * y
+    if rho2 <= 0.0 or u[0] == 0.0:
+        raise ValueError("azimuthal velocity requires an off-axis observer")
+    return float((x * u[2] - y * u[1]) / (rho2 * u[0]))
 
 
 def _trace_pinhole(camera, x, y, *, rtol=VALIDATION_RTOL, atol=VALIDATION_ATOL, handoff_r=None):
@@ -164,17 +217,20 @@ def run_v_suite(*, image_size: int = 32) -> list[dict]:
         if name != "C0":
             rows.append(_record("V1", name, None, "flat identity is C0"))
 
-    # V2: Schwarzschild impact parameter, launch identity.
+    # V2: Schwarzschild impact parameter from the native launch and constants.
     alpha = math.radians(10.0)
-    worst_rel = 0.0
     for name in ("C1", "C2"):
         cfg = CONFIGS[name]
         x, y = 0.0, math.tan(alpha)
-        photon = launch_from_pinhole(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, x, y)
+        camera = _native_camera(cfg)
+        constants = _native_constants(camera, pinhole_view(x, y))
+        energy = float(constants["E"])
+        xi = float(constants["L"]) / energy
+        eta = float(constants["Q"]) / (energy * energy)
+        impact = math.sqrt(xi * xi + eta)
         _rho, sin_alpha, _norm = direction_scale(x, y)
         formula = schwarzschild_b(cfg.r_o, cfg.M, sin_alpha)
-        rel = abs(photon.b_total - formula) / formula
-        worst_rel = max(worst_rel, rel)
+        rel = abs(impact - formula) / formula
         rows.append(_record("V2", name, rel <= 1e-14, f"|b − formula|/formula={rel:.3e}"))
     for name in CONFIG_ORDER:
         if name not in ("C1", "C2"):
@@ -281,14 +337,16 @@ def run_v_suite(*, image_size: int = 32) -> list[dict]:
             else:
                 rows.append(_record("V9", name, None, "zero-spin limit is C1 and C2"))
 
-        # V5/V6: classification bisection is independent of the integrator chart.
+        # V5: native C++ launch, constants and classifier. The Python critical
+        # curve remains the independent analytic reference.
         if cfg.flat:
             rows.append(_record("V5", name, None, "no critical curve"))
             rows.append(_record("V6", name, None, "no critical curve"))
         else:
             curve = build_curve(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, cfg.charge)
             worst = 0.0
-            camera = _camera(cfg)
+            camera = _native_camera(cfg)
+            native = native_module()
             for k in range(32):
                 psi = -math.pi + (2.0 * math.pi * k) / 32.0
                 lo, hi = 0.0, 1.2
@@ -296,14 +354,18 @@ def run_v_suite(*, image_size: int = 32) -> list[dict]:
                     mid = 0.5 * (lo + hi)
                     rho = math.tan(mid)
                     x, y = rho * math.cos(psi), rho * math.sin(psi)
-                    launch = camera.launch(pinhole_view(x, y))
-                    constants = constants_from_ks(
-                        camera.geometry, camera.event.x, camera.event.y, camera.event.z, launch.p_cov
+                    constants = _native_constants(camera, pinhole_view(x, y))
+                    classified = native.classify_radial(
+                        cfg.M,
+                        cfg.a,
+                        constants["r"],
+                        constants["p_r"],
+                        constants["E"],
+                        constants["L"],
+                        constants["Q"],
+                        cfg.charge,
                     )
-                    kind, _turn = classify_radial(
-                        cfg.M, cfg.a, constants.r, constants.p_r, constants.E, constants.L, constants.Q, cfg.charge
-                    )
-                    if kind == RayClass.CAPTURED:
+                    if classified["ray_class"] == "captured":
                         lo = mid
                     else:
                         hi = mid
@@ -486,7 +548,7 @@ def run_m2_native() -> dict:
         check(label + " velocity norm", abs(residual[0, 0]), limit)
 
     flat = CartesianObserver.from_bl(Event(0, 0, 10), "boost", [0.2, 0, 0.8])
-    frame(flat)
+    frame(_native_from_bl(Event(0, 0, 10), "boost", [0.2, 0, 0.8]))
     b = np.asarray(flat.beta, dtype=float)
     gamma = 1 / math.sqrt(1 - b @ b)
     for n in np.vstack((np.eye(3), -np.eye(3))):
@@ -520,18 +582,28 @@ def run_m2_native() -> dict:
 
     for a in (0.9, -0.9):
         for model, r in (("prograde", 2.0), ("prograde", 3.0), ("retrograde", 10.0)):
-            observer = CartesianObserver.from_bl(Event(1, a, r), model)
+            observer = _native_from_bl(Event(1, a, r), model)
             frame(observer)
-            # Ω = u^φ / u^t is a Boyer–Lindquist identity; Cartesian u is (T, x, y, z).
-            bl_observer = Observer(Event(1, a, r), model)
-            omega = bl_observer.u[3] / bl_observer.u[0]
+            omega = _cartesian_omega(observer)
             check("circular geodesic", abs(r**3 * omega**2 - (1 - a * omega) ** 2))
-    frame(CartesianObserver.from_bl(Event(1, 0.9, 6, 1e-7)))
-    frame(CartesianObserver.from_bl(Event(1, 0.9, 1.4359)), "near horizon", 1e-9)
-    frame(CartesianObserver.from_bl(Event(1, 0, 10), "boost", [0, 0.99999, 0]), "high boost", 1e-9)
+    frame(_native_from_bl(Event(1, 0.9, 6, 1e-7)))
+    frame(_native_from_bl(Event(1, 0.9, 1.4359)), "near horizon", 1e-9)
+    frame(_native_from_bl(Event(1, 0, 10), "boost", [0, 0.99999, 0]), "high boost", 1e-9)
     inner = CartesianObserver.from_bl(Event(1, 0.9, 1.8))
-    frame(inner)
-    check("ZAMO dragging", abs(inner.u[3] / inner.u[0] + inner.metric[0, 3] / inner.metric[3, 3]))
+    native_inner = _native_from_bl(Event(1, 0.9, 1.8))
+    frame(native_inner)
+    xi_t, xi_phi = _axial_killing(native_inner)
+    metric = np.asarray(native_inner.metric, dtype=float)
+    velocity = np.asarray(native_inner.u, dtype=float)
+    angular_momentum = float((metric @ velocity) @ xi_phi)
+    omega = _cartesian_omega(native_inner)
+    g_tphi = float((metric @ xi_t) @ xi_phi)
+    g_phiphi = float((metric @ xi_phi) @ xi_phi)
+    dragging = abs(omega + g_tphi / g_phiphi)
+    if abs(omega) <= 1e-6:
+        dragging = math.inf
+    check("ZAMO angular momentum", abs(angular_momentum))
+    check("ZAMO dragging", dragging)
     for outward in (True, False):
         classes = render(inner, 4, math.pi / 2, outward=outward, backend=BACKEND_CPP)["ray_class"]
         check("unresolved ergosphere pixels", np.sum(classes == "unresolved"), 0)
