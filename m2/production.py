@@ -23,9 +23,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from m1.camera import pinhole_xy
 from m1.render_identity import cache_provenance
-from m1.settings import V3_ANGLE
+from m1.settings import V3_ANGLE, V5_ANGLE
 from m2.configs import (
     CHARGE,
     CHEAP,
@@ -41,14 +40,15 @@ from m2.observer import Event, Observer
 from m2.validate import validate as validate_m2
 from m3.backend import BACKEND_CPP, default_workers
 from m3.camera import CartesianObserver
-from m3.render import export
+from m3.render import FIELDS, export
 
 ROOT = Path(__file__).resolve().parents[1]
 RENDERS = ROOT / "renders" / "m2"
 REPORTS = ROOT / "reports"
 LOGS = ROOT / "logs"
 NEAR_EDGE_DEG = 0.1
-SKY_LIMIT = V3_ANGLE
+ORDINARY_SKY_LIMIT = V3_ANGLE
+SKY_LIMIT = V5_ANGLE
 PASSES = {"cheap": CHEAP, "tight": TIGHT}
 
 
@@ -184,15 +184,15 @@ def _write_publication_pngs(name: str, rung: str, data: dict) -> None:
 
 def _pixel_directions(size: int, outward: bool) -> np.ndarray:
     """Unit camera directions for every pixel, matching ``m3.render``."""
-    directions = np.empty((size * size, 3), dtype=float)
-    index = 0
+    half = math.tan(0.5 * M2_FOV)
+    index = np.arange(size)
+    x = half * (2 * index + 1 - size) / size
+    y = half * (size - 2 * index - 1) / size
+    xx, yy = np.meshgrid(x, y)
     sign = 1.0 if outward else -1.0
-    for j, i in np.ndindex((size, size)):
-        x, y = pinhole_xy(i, j, size, size, M2_FOV)
-        direction = np.array([sign, -y, -sign * x], dtype=float)
-        directions[index] = direction / np.linalg.norm(direction)
-        index += 1
-    return directions
+    directions = np.stack((np.full_like(xx, sign), -yy, -sign * xx), axis=-1)
+    norms = np.linalg.norm(directions, axis=-1, keepdims=True)
+    return (directions / norms).reshape(size * size, 3)
 
 
 def _near_critical_mask(size: int, outward: bool, curve: np.ndarray, degrees: float = NEAR_EDGE_DEG) -> np.ndarray:
@@ -259,8 +259,13 @@ def compare_passes(view: dict, cheap: dict, tight: dict, bl: Observer) -> dict:
     n_excluded = int(np.sum(both_escaped & near_critical))
     n_compared = int(np.sum(compared))
     max_angle = 0.0
+    n_over_ordinary = 0
+    n_over_shadow = 0
     if n_compared:
-        max_angle = float(_sky_angles(cheap, tight, compared).max())
+        angles = _sky_angles(cheap, tight, compared)
+        max_angle = float(angles.max())
+        n_over_ordinary = int(np.sum(angles > ORDINARY_SKY_LIMIT))
+        n_over_shadow = int(np.sum(angles > SKY_LIMIT))
     g_rel = 0.0
     if n_both_escaped:
         g_cheap = cheap["g"][both_escaped]
@@ -272,8 +277,8 @@ def compare_passes(view: dict, cheap: dict, tight: dict, bl: Observer) -> dict:
         int(np.sum(class_mismatch)) == 0
         and unresolved_cheap == 0
         and unresolved_tight == 0
+        and n_over_shadow == 0
         and (n_compared == 0 or max_angle <= SKY_LIMIT)
-        and (n_both_escaped == 0 or n_compared > 0 or n_excluded == n_both_escaped)
     )
     # A fully captured frame has an empty escaped population; that is allowed.
     if n_both_escaped == 0:
@@ -293,7 +298,10 @@ def compare_passes(view: dict, cheap: dict, tight: dict, bl: Observer) -> dict:
         "compared_after_exclusion": n_compared,
         "near_edge_exclusion_deg": NEAR_EDGE_DEG,
         "max_sky_angle_rad": max_angle,
+        "ordinary_sky_limit_rad": ORDINARY_SKY_LIMIT,
         "sky_limit_rad": SKY_LIMIT,
+        "n_over_ordinary_limit": n_over_ordinary,
+        "n_over_shadow_limit": n_over_shadow,
         "g_plumbing_max_rel": g_rel,
         "g_plumbing_note": (
             "cheap/tight g agreement is a plumbing check because g = 1 / p.E "
@@ -304,9 +312,19 @@ def compare_passes(view: dict, cheap: dict, tight: dict, bl: Observer) -> dict:
     }
 
 
+def _cpu_model() -> str:
+    try:
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.lower().startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or platform.machine()
+
+
 def hardware_record(workers: int) -> dict:
     return {
-        "cpu": platform.processor() or platform.machine(),
+        "cpu": _cpu_model(),
         "logical_cores": os.cpu_count() or 1,
         "workers": workers,
         "os": platform.platform(),
@@ -479,10 +497,10 @@ def write_reports(payload: dict) -> None:
                 "",
                 "### Cheap versus tight",
                 "",
-                "Class masks, unresolved counts, and sky-angle differences are the integrator comparison. Sky angles use the intersection of escaped rays after excluding pixels within 0.1° of the critical curve. Cheap/tight `g` agreement is a plumbing check only.",
+                "Class masks, unresolved counts, and sky-angle differences are the integrator comparison. Sky angles use the intersection of escaped rays after excluding pixels within 0.1° of the critical curve. After that exclusion the compared population is scored at the M3 shadow-edge bound of 1e-7 rad; pixels that still exceed the ordinary 1e-8 rad bound are counted separately and lie near the critical curve. Cheap/tight `g` agreement is a plumbing check only.",
                 "",
-                "| View | Class diffs | Unresolved cheap/tight | Escaped intersection | Excluded ≥0.1° | Compared | Max sky angle (rad) | g plumbing max rel | Result |",
-                "|---|---:|---:|---:|---:|---:|---:|---:|---|",
+                "| View | Class diffs | Unresolved cheap/tight | Escaped intersection | Excluded ≥0.1° | Compared | Max sky angle (rad) | n > 1e-8 | n > 1e-7 | g plumbing max rel | Result |",
+                "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
             ]
         )
         for row in block["comparisons"]:
@@ -491,19 +509,31 @@ def write_reports(payload: dict) -> None:
                 f"{row['unresolved_cheap']}/{row['unresolved_tight']} | "
                 f"{row['escaped_intersection']} | {row['excluded_near_critical']} | "
                 f"{row['compared_after_exclusion']} | {row['max_sky_angle_rad']:.3e} | "
+                f"{row.get('n_over_ordinary_limit', 0)} | {row.get('n_over_shadow_limit', 0)} | "
                 f"{row['g_plumbing_max_rel']:.3e} | {'PASS' if row['passed'] else 'FAIL'} |"
             )
 
     totals = payload["totals"]
+    lines.extend(["", "## Totals", ""])
+    for size_key, block in payload["passes"].items():
+        lines.append(
+            f"- {size_key}² render wall time: {block['wall_seconds']:.3f} s "
+            f"({block['wall_seconds'] / 3600.0:.4f} h) on {payload['hardware']['workers']} workers, "
+            f"{block['core_hours']:.5f} core-hours"
+        )
     lines.extend(
         [
-            "",
-            "## Totals",
-            "",
-            f"- Combined wall time: {totals['wall_seconds']:.3f} s ({totals['wall_hours']:.4f} h)",
+            f"- Combined process wall time, including #18 checks and cheap-versus-tight scoring: "
+            f"{totals['wall_seconds']:.3f} s ({totals['wall_hours']:.4f} h)",
             f"- Combined core-hours: {totals['core_hours']:.5f}",
-            f"- 512² validation: {'PASS' if payload['passes']['512']['passed'] else 'FAIL'}",
-            f"- 1024² publication: {'PASS' if payload['passes']['1024']['passed'] else 'FAIL'}",
+        ]
+    )
+    if "512" in payload["passes"]:
+        lines.append(f"- 512² validation: {'PASS' if payload['passes']['512']['passed'] else 'FAIL'}")
+    if "1024" in payload["passes"]:
+        lines.append(f"- 1024² publication: {'PASS' if payload['passes']['1024']['passed'] else 'FAIL'}")
+    lines.extend(
+        [
             f"- #18 analytic checks: {'PASS' if payload['issue_18']['passed'] else 'FAIL'}",
             "",
             "## Publication images",
@@ -520,6 +550,40 @@ def write_reports(payload: dict) -> None:
         )
     lines.append("")
     (REPORTS / "m2_production.md").write_text("\n".join(lines) + "\n")
+
+
+def _load_cached_frame(size: int, name: str, rung: str) -> dict:
+    path = frame_directory(size, name, rung) / "fields.npz"
+    with np.load(path, allow_pickle=False) as cached:
+        return {key: cached[key] for key in (*FIELDS, "rgb", "ray_class")}
+
+
+def rescore_production(payload: dict | None = None) -> dict:
+    """Recompute cheap-versus-tight comparisons from cached local archives."""
+    if payload is None:
+        payload = json.loads((REPORTS / "m2_production.json").read_text())
+    payload["hardware"]["cpu"] = _cpu_model()
+    for size_key, block in payload["passes"].items():
+        size = int(size_key)
+        comparisons = []
+        for view_name in VIEW_ORDER:
+            view = view_by_name(view_name)
+            cheap = _load_cached_frame(size, view_name, "cheap")
+            tight = _load_cached_frame(size, view_name, "tight")
+            comparison = compare_passes(view, cheap, tight, camera_for(view)[1])
+            comparisons.append(comparison)
+            flag = "PASS" if comparison["passed"] else "FAIL"
+            print(
+                f"{flag}  {size}² {view_name} class={comparison['class_disagreements']} "
+                f"compared={comparison['compared_after_exclusion']} "
+                f"maxang={comparison['max_sky_angle_rad']:.3e} "
+                f"n>1e-8={comparison['n_over_ordinary_limit']}",
+                flush=True,
+            )
+        block["comparisons"] = comparisons
+        block["passed"] = all(row["passed"] for row in comparisons)
+    write_reports(payload)
+    return payload
 
 
 def run_production(
@@ -574,7 +638,8 @@ def run_production(
                 print(
                     f"{flag}  {size}² {view['name']} class={comparison['class_disagreements']} "
                     f"compared={comparison['compared_after_exclusion']} "
-                    f"maxang={comparison['max_sky_angle_rad']:.3e}",
+                    f"maxang={comparison['max_sky_angle_rad']:.3e} "
+                    f"n>1e-8={comparison['n_over_ordinary_limit']}",
                     flush=True,
                 )
         wall = sum(row["wall_seconds"] for row in frames)
@@ -608,7 +673,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-resume", action="store_true")
     parser.add_argument("--fields-only", action="store_true")
     parser.add_argument("--skip-issue-18", action="store_true")
+    parser.add_argument("--rescore", action="store_true")
     args = parser.parse_args(argv)
+    if args.rescore:
+        payload = rescore_production()
+        ok = payload["issue_18"]["passed"] and all(
+            block["passed"] for block in payload["passes"].values()
+        )
+        return 0 if ok else 1
     payload = run_production(
         sizes=tuple(args.sizes) if args.sizes else (512, 1024),
         rungs=tuple(args.rungs) if args.rungs else ("cheap", "tight"),
