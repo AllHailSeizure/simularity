@@ -1,14 +1,15 @@
 #include "simularity/exact.hpp"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <iomanip>
 #include <limits>
+#include <locale>
+#include <sstream>
 #include <stdexcept>
 #include <string>
-#include <system_error>
 #include <vector>
 
 namespace simularity {
@@ -572,15 +573,24 @@ Rational parse_decimal(const std::string& text) {
 }
 
 std::string shortest_float(double x) {
-    // Match Python Decimal(str(float)): scientific to_chars keeps the shortest
-    // round-trip significand. The format-less overload can emit a shorter
-    // fixed-point integer with extra digits, which breaks decimal extremality.
-    char buf[64];
-    auto result = std::to_chars(buf, buf + sizeof(buf), x, std::chars_format::scientific);
-    if (result.ec != std::errc()) {
-        throw std::runtime_error("failed to format float");
+    // Match Python Decimal(str(float)): shortest scientific round-trip.
+    // libc++ floating std::to_chars is unavailable before macOS 13.3, and
+    // cibuildwheel's default deployment target is older than that. Classic
+    // locale iostreams keep this portable and thread-safe.
+    for (int digits = 1; digits <= 17; ++digits) {
+        std::ostringstream out;
+        out.imbue(std::locale::classic());
+        out << std::scientific << std::setprecision(digits - 1) << x;
+        const std::string text = out.str();
+        std::istringstream in(text);
+        in.imbue(std::locale::classic());
+        double parsed = 0.0;
+        in >> parsed;
+        if (in && parsed == x && std::signbit(parsed) == std::signbit(x)) {
+            return text;
+        }
     }
-    return std::string(buf, result.ptr);
+    throw std::runtime_error("failed to format float");
 }
 
 Rational mul_rat(const Rational& a, const Rational& b) {
