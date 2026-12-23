@@ -28,11 +28,14 @@ from m5.trace import as_cartesian_observer, trace_disc_hit
 
 FE_KA_REST_KEV = 6.4
 LAOR_LIMB_DARKENING = 2.06
-_PLANCK_NORM_ENERGY = 64.0
 _PLANCK_WIEN_SWITCH = 80.0
 # float64 exp(-x) underflows near x ≈ 745. Zero the occupation once the
 # Wien factor is already far below any representable spectral contribution.
 _PLANCK_WIEN_CUTOFF = 700.0
+# ∫_0^∞ x^3 / (e^x - 1) dx = π^4 / 15.
+_PLANCK_X_INTEGRAL = math.pi ** 4 / 15.0
+_PLANCK_CUMULATIVE_SWITCH = 2.0
+_PLANCK_GL_NODES, _PLANCK_GL_WEIGHTS = np.polynomial.legendre.leggauss(64)
 
 
 def _finite(*values: float) -> None:
@@ -156,6 +159,79 @@ def planck_energy_shape(energy, temperature):
     return out
 
 
+def _planck_x_shape(x):
+    """Dimensionless Planck shape ``x^3 / (e^x - 1)``."""
+    scaled = np.asarray(x, dtype=float)
+    out = np.zeros_like(scaled, dtype=float)
+    valid = (scaled > 0.0) & (scaled < _PLANCK_WIEN_CUTOFF)
+    if not np.any(valid):
+        return out
+    values = scaled[valid]
+    occupation_inv = np.empty_like(values)
+    moderate = values <= _PLANCK_WIEN_SWITCH
+    occupation_inv[moderate] = 1.0 / np.expm1(values[moderate])
+    decay = np.exp(-values[~moderate])
+    occupation_inv[~moderate] = decay / (1.0 - decay)
+    out[valid] = np.power(values, 3) * occupation_inv
+    return out
+
+
+def _planck_tail_integral(x: float) -> float:
+    """``∫_x^∞ t^3 / (e^t - 1) dt`` from the Bose–Einstein series."""
+    if x <= 0.0:
+        return _PLANCK_X_INTEGRAL
+    if x >= _PLANCK_WIEN_CUTOFF:
+        return 0.0
+    total = 0.0
+    n = 1
+    while n <= 256:
+        nx = n * x
+        if nx >= 745.0:
+            break
+        inv_n = 1.0 / n
+        term = math.exp(-nx) * (
+            x ** 3 * inv_n
+            + 3.0 * x ** 2 * inv_n ** 2
+            + 6.0 * x * inv_n ** 3
+            + 6.0 * inv_n ** 4
+        )
+        total += term
+        if n > 4 and term <= 1.0e-18 * max(total, 1.0e-30):
+            break
+        n += 1
+    return total
+
+
+def _planck_low_integral(x: float) -> float:
+    """``∫_0^x t^3 / (e^t - 1) dt`` by Gauss–Legendre quadrature."""
+    if x <= 0.0:
+        return 0.0
+    nodes = 0.5 * x * (_PLANCK_GL_NODES + 1.0)
+    return 0.5 * x * float(np.dot(_PLANCK_GL_WEIGHTS, _planck_x_shape(nodes)))
+
+
+def _planck_cumulative(x: float) -> float:
+    """``∫_0^x t^3 / (e^t - 1) dt``."""
+    if x <= 0.0:
+        return 0.0
+    if x >= _PLANCK_WIEN_CUTOFF:
+        return _PLANCK_X_INTEGRAL
+    if x < _PLANCK_CUMULATIVE_SWITCH:
+        return _planck_low_integral(x)
+    return _PLANCK_X_INTEGRAL - _planck_tail_integral(x)
+
+
+def planck_band_fraction(x_min: float, x_max: float) -> float:
+    """Fraction of the bolometric Planck integral inside ``[x_min, x_max]``."""
+    _finite(x_min, x_max)
+    lo = max(float(x_min), 0.0)
+    hi = min(float(x_max), _PLANCK_WIEN_CUTOFF)
+    if not hi > lo:
+        return 0.0
+    fraction = (_planck_cumulative(hi) - _planck_cumulative(lo)) / _PLANCK_X_INTEGRAL
+    return min(max(fraction, 0.0), 1.0)
+
+
 def planck_specific_intensity(energy, temperature, bolometric_intensity):
     """Blackbody ``I_E`` normalised so ``∫ I_E dE = I_bolo``."""
     temp = float(temperature)
@@ -163,11 +239,7 @@ def planck_specific_intensity(energy, temperature, bolometric_intensity):
     energy_arr = np.asarray(energy, dtype=float)
     if temp <= 0.0 or bolo == 0.0:
         return np.zeros_like(energy_arr, dtype=float)
-    grid = np.linspace(0.0, _PLANCK_NORM_ENERGY * temp, 2048)
-    shape = planck_energy_shape(grid, temp)
-    norm = np.trapezoid(shape, grid)
-    if norm <= 0.0:
-        return np.zeros_like(energy_arr, dtype=float)
+    norm = temp ** 4 * _PLANCK_X_INTEGRAL
     return bolo * planck_energy_shape(energy_arr, temp) / norm
 
 
@@ -439,7 +511,8 @@ def energy_band_map(
     """Per-pixel observed flux contribution inside ``[E_min, E_max]``.
 
     Line maps keep a pixel only when ``g E_rest`` lies in the band.
-    Continuum maps integrate the observed Planck intensity across the band.
+    Continuum maps integrate the observed Planck intensity in the
+    dimensionless variable ``x = E / (g T_emit)``.
     """
     _require_hit_map(hit_map)
     _finite(energy_min, energy_max, rest_energy, q, mdot, temperature_scale)
@@ -462,7 +535,8 @@ def energy_band_map(
         raise ValueError("continuum band maps require a disc")
     if energy_samples < 8:
         raise ValueError("continuum band maps require at least 8 energy samples")
-    grid = np.linspace(energy_min, energy_max, energy_samples)
+    # Continuum bands integrate in x = E / (g T); energy_samples is retained
+    # for call compatibility with the earlier linear-grid API.
     bolo = continuum_bolometric_intensity(hit_map, disc, mdot=mdot, angular_law=angular_law)
     temperature = np.zeros(hit_map.shape, dtype=float)
     if np.any(hit_map.hit):
@@ -473,10 +547,11 @@ def energy_band_map(
         if not hit_map.hit[j, i] or bolo[j, i] == 0.0:
             continue
         g = float(hit_map.g[j, i])
-        emit_bolo = bolo[j, i] / (g ** 4)
-        emitted = planck_specific_intensity(grid / g, float(temperature[j, i]), emit_bolo)
-        observed = liouville_specific_intensity(g, emitted)
-        contribution[j, i] = float(np.trapezoid(observed, grid)) * hit_map.delta_omega[j, i]
+        temp = float(temperature[j, i])
+        if g <= 0.0 or temp <= 0.0:
+            continue
+        fraction = planck_band_fraction(energy_min / (g * temp), energy_max / (g * temp))
+        contribution[j, i] = bolo[j, i] * fraction * hit_map.delta_omega[j, i]
     return contribution
 
 

@@ -1,9 +1,10 @@
 """Page–Thorne flux, Liouville transport and Fe Kα spectral observables."""
 
-from math import pi, radians
+from math import expm1, pi, radians
 
 import numpy as np
 import pytest
+from scipy.integrate import quad
 
 from m1.camera import pinhole_xy
 from m2.observer import Event
@@ -33,6 +34,7 @@ from m5.observables import (
     pinhole_grid,
     pinhole_spacing,
     pixel_solid_angle,
+    planck_band_fraction,
     planck_energy_shape,
     planck_specific_intensity,
     trace_disc_image,
@@ -244,6 +246,117 @@ def test_cold_continuum_band_does_not_exceed_bolometric_flux():
     assert spectrum.integrated_energy_flux <= bolo_flux
     assert np.all(band == pytest.approx(0.0, abs=1e-30))
     assert float(np.sum(band)) <= bolo_flux
+
+
+def _planck_x_shape(x):
+    if x <= 0.0:
+        return 0.0
+    if x <= 80.0:
+        return x ** 3 / expm1(x)
+    if x >= 700.0:
+        return 0.0
+    decay = np.exp(-x)
+    return x ** 3 * decay / (1.0 - decay)
+
+
+def _quad_band_fraction(x_min, x_max):
+    total = pi ** 4 / 15.0
+    lo = max(float(x_min), 0.0)
+    hi = min(float(x_max), 700.0)
+    if not hi > lo:
+        return 0.0
+    value, _ = quad(_planck_x_shape, lo, hi, epsabs=1e-14, limit=1000)
+    return value / total
+
+
+def _scaled_continuum_map(temperature, redshift=1.0, radius=10.0):
+    disc = ThinDisc(1.0, 0.5, 20.0)
+    hit_map = _synthetic_hit_map(
+        size=3,
+        radii=np.full((3, 3), radius),
+        redshifts=np.full((3, 3), redshift),
+        fov=pi / 6,
+    )
+    native = float(effective_temperature(disc.M, disc.a_star, radius))
+    scale = temperature / native
+    bolo = continuum_bolometric_intensity(hit_map, disc, angular_law="isotropic")
+    pixel_bolo = bolo * hit_map.delta_omega
+    return disc, hit_map, scale, pixel_bolo
+
+
+def test_continuum_band_resolves_thermal_peak():
+    temperature = 0.01
+    energy_min, energy_max = 0.02, 10.0
+    disc, hit_map, scale, pixel_bolo = _scaled_continuum_map(temperature, redshift=1.0)
+    band = energy_band_map(
+        hit_map,
+        energy_min,
+        energy_max,
+        disc=disc,
+        kind="continuum",
+        temperature_scale=scale,
+        angular_law="isotropic",
+    )
+    x_min = energy_min / temperature
+    x_max = energy_max / temperature
+    expected = _quad_band_fraction(x_min, x_max)
+    fraction = band / pixel_bolo
+    assert expected == pytest.approx(0.819, abs=5.0e-4)
+    assert planck_band_fraction(x_min, x_max) == pytest.approx(expected, rel=1e-12, abs=1e-14)
+    assert np.all(fraction == pytest.approx(expected, rel=1e-12, abs=1e-14))
+    assert np.all(fraction == pytest.approx(0.819, abs=5.0e-4))
+    assert np.all(band >= 0.0)
+    assert np.all(band <= pixel_bolo * (1.0 + 1e-12))
+    assert float(np.sum(band)) <= float(np.sum(pixel_bolo))
+
+
+def test_continuum_band_narrow_and_wide_limits():
+    temperature = 0.01
+    disc, hit_map, scale, pixel_bolo = _scaled_continuum_map(temperature, redshift=1.0)
+
+    narrow = energy_band_map(
+        hit_map,
+        0.028,
+        0.029,
+        disc=disc,
+        kind="continuum",
+        temperature_scale=scale,
+        angular_law="isotropic",
+    )
+    narrow_expected = _quad_band_fraction(0.028 / temperature, 0.029 / temperature)
+    assert np.all(narrow / pixel_bolo == pytest.approx(narrow_expected, rel=1e-10, abs=1e-14))
+    assert np.all(narrow < 0.05 * pixel_bolo)
+    assert np.all(narrow <= pixel_bolo * (1.0 + 1e-12))
+
+    wide = energy_band_map(
+        hit_map,
+        1.0e-6,
+        1.0e3,
+        disc=disc,
+        kind="continuum",
+        temperature_scale=scale,
+        angular_law="isotropic",
+    )
+    wide_expected = _quad_band_fraction(1.0e-6 / temperature, 1.0e3 / temperature)
+    assert wide_expected == pytest.approx(1.0, abs=1e-12)
+    assert np.all(wide / pixel_bolo == pytest.approx(wide_expected, rel=1e-12, abs=1e-14))
+    assert np.all(wide <= pixel_bolo * (1.0 + 1e-12))
+    assert float(np.sum(wide)) == pytest.approx(float(np.sum(pixel_bolo)), rel=1e-12)
+
+    redshifted = _scaled_continuum_map(temperature, redshift=0.8)
+    disc_g, hit_g, scale_g, pixel_g = redshifted
+    band_g = energy_band_map(
+        hit_g,
+        0.02,
+        10.0,
+        disc=disc_g,
+        kind="continuum",
+        temperature_scale=scale_g,
+        angular_law="isotropic",
+    )
+    expected_g = _quad_band_fraction(0.02 / (0.8 * temperature), 10.0 / (0.8 * temperature))
+    assert np.all(band_g / pixel_g == pytest.approx(expected_g, rel=1e-12, abs=1e-14))
+    assert np.all(band_g <= pixel_g * (1.0 + 1e-12))
 
 
 def test_line_band_map_selects_redshift_window():
