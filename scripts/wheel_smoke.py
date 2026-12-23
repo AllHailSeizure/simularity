@@ -62,7 +62,7 @@ def main() -> int:
         raise SystemExit(f"m3._native has unexpected suffix: {native_path}")
 
     camera = CartesianObserver.from_bl(Event(1.0, 0.9, 10.0), "static")
-    direction = np.array([-1.0, 0.0, 0.0])
+    direction = camera.pointing(outward=True)
     python_ray, python_g = trace(camera, direction, backend="python", rtol=1e-10, atol=1e-12)
     cpp_ray, cpp_g = trace(camera, direction, backend="cpp", rtol=1e-10, atol=1e-12)
     if python_ray.ray_class != "escaped" or cpp_ray.ray_class != "escaped":
