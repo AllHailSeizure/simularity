@@ -62,6 +62,8 @@ struct IntegrationResult {
     std::optional<std::string> event;
     std::optional<std::string> failure;
     std::optional<double> r;
+    std::vector<DenseSegment> interpolants;
+    std::vector<EventRoot> roots;
 };
 
 HamiltonianRhs hamiltonian_rhs(
@@ -99,6 +101,7 @@ struct IntegrateOptions {
     bool record_history = false;
     double lam0 = 0.0;
     bool emit_initial = true;
+    bool dense_output = false;
 };
 
 template <class Observer>

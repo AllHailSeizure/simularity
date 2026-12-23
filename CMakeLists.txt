@@ -32,6 +32,8 @@ add_library(simularity_core STATIC
     cpp/src/tail.cpp
     cpp/src/trace.cpp
     cpp/src/batch.cpp
+    cpp/src/disc.cpp
+    cpp/src/disc_trace.cpp
 )
 target_include_directories(simularity_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cpp/include>
@@ -57,6 +59,10 @@ if(SIMULARITY_BUILD_TESTS)
     add_executable(simularity_batch_tests cpp/tests/test_batch.cpp)
     target_link_libraries(simularity_batch_tests PRIVATE simularity_core)
     add_test(NAME simularity_batch_tests COMMAND simularity_batch_tests)
+
+    add_executable(simularity_disc_tests cpp/tests/test_disc.cpp)
+    target_link_libraries(simularity_disc_tests PRIVATE simularity_core)
+    add_test(NAME simularity_disc_tests COMMAND simularity_disc_tests)
 endif()
 
 option(SIMULARITY_BUILD_PYTHON "Build the pybind11 module m3._native" OFF)

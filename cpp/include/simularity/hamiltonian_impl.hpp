@@ -130,7 +130,7 @@ IntegrationResult integrate_hamiltonian(
     dop.t_bound = options.lam0 + options.lam_max;
     dop.max_step = options.max_step;
     dop.nfev_max = options.nfev_max;
-    dop.dense_output = options.record_history;
+    dop.dense_output = options.record_history || options.dense_output;
     dop.emit_initial = options.emit_initial;
 
     const std::vector<double> y0(packed.begin(), packed.end());
@@ -147,6 +147,8 @@ IntegrationResult integrate_hamiltonian(
     result.state = last;
     result.lam = integrated.t;
     result.r = safe_radius(geometry, last);
+    result.interpolants = integrated.interpolants;
+    result.roots = integrated.roots;
 
     if (!integrated.success) {
         result.success = false;

@@ -46,8 +46,11 @@ from m5.trace import (
     trace_disc_hit,
     trace_observer_hit,
 )
+from m3.backend import BACKEND_CPP, BACKEND_PYTHON
 
 __all__ = [
+    "BACKEND_CPP",
+    "BACKEND_PYTHON",
     "DiscHit",
     "DiscHitMap",
     "FE_KA_REST_KEV",

@@ -22,6 +22,7 @@ import numpy as np
 from m1.camera import pinhole_xy
 from m1.settings import VALIDATION_ATOL, VALIDATION_RTOL
 from m3.axial import pinhole_view
+from m3.backend import BACKEND_CPP, default_workers, native_module, native_observer, require_backend
 from m5.disc import ThinDisc
 from m5.flux import effective_temperature, radiative_flux
 from m5.trace import as_cartesian_observer, trace_disc_hit
@@ -310,8 +311,11 @@ def trace_disc_image(
     rtol: float = VALIDATION_RTOL,
     atol: float = VALIDATION_ATOL,
     handoff_r: float | None = None,
+    backend: str = "python",
+    workers: int | None = None,
 ) -> DiscHitMap:
     """Trace a pinhole image and return the M5.1 hit arrays."""
+    backend = require_backend(backend)
     camera = as_cartesian_observer(observer)
     xs, ys, omega = pinhole_grid(width, height, fov)
     hit = np.zeros((height, width), dtype=bool)
@@ -320,6 +324,31 @@ def trace_disc_image(
     redshift = np.full((height, width), np.nan)
     mu_em = np.full((height, width), np.nan)
     order = np.zeros((height, width), dtype=int)
+    if backend == BACKEND_CPP:
+        native = native_module()
+        directions = np.empty((height * width, 3), dtype=float)
+        index = 0
+        for j, i in np.ndindex(height, width):
+            directions[index] = pinhole_view(float(xs[j, i]), float(ys[j, i]))
+            index += 1
+        batch = native.trace_disc_batch(
+            native_observer(camera),
+            directions,
+            disc.M,
+            disc.a_star,
+            disc.r_out,
+            workers=default_workers(workers),
+            rtol=rtol,
+            atol=atol,
+            handoff_r=handoff_r,
+        )
+        hit = np.asarray(batch["hit"], dtype=bool).reshape(height, width)
+        radius = np.asarray(batch["r"], dtype=float).reshape(height, width)
+        phi = np.asarray(batch["phi"], dtype=float).reshape(height, width)
+        redshift = np.asarray(batch["g"], dtype=float).reshape(height, width)
+        mu_em = np.asarray(batch["mu_em"], dtype=float).reshape(height, width)
+        order = np.asarray(batch["order"], dtype=int).reshape(height, width)
+        return DiscHitMap(hit, radius, phi, redshift, mu_em, order, xs, ys, omega, float(fov))
     for j, i in np.ndindex(height, width):
         record = trace_disc_hit(
             camera,
@@ -328,6 +357,7 @@ def trace_disc_image(
             rtol=rtol,
             atol=atol,
             handoff_r=handoff_r,
+            backend=backend,
         )
         order[j, i] = record.order
         if not record.hit:
