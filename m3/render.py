@@ -33,7 +33,7 @@ from m3.backend import (
     trace_batch,
 )
 from m3.backend import trace_observer as backend_trace_observer
-from m3.camera import CartesianObserver
+from m3.camera import CartesianObserver, pinhole_view
 from m3.integrator import SCIPY_VERSION
 from m3.trace import (
     CHART_BOYER_LINDQUIST,
@@ -195,6 +195,7 @@ def render(
     *,
     chart: str = CHART_KERR_SCHILD,
     outward=False,
+    yaw: float = 0.0,
     rtol=VALIDATION_RTOL,
     atol=VALIDATION_ATOL,
     handoff_r: float | None = None,
@@ -211,14 +212,12 @@ def render(
     arrays = {k: np.full(shape, np.nan) for k in FIELDS}
     arrays["ray_class"] = np.empty(shape, dtype="U10")
     arrays["rgb"] = np.empty((*shape, 3), dtype=np.uint8)
-    sign = 1 if outward else -1
     if backend == "cpp" and chart == CHART_KERR_SCHILD:
         directions = np.empty((size * size, 3), dtype=float)
         index = 0
         for j, i in np.ndindex(shape):
             x, y = pinhole_xy(i, j, size, size, fov)
-            n = np.array([sign, -y, -sign * x], dtype=float)
-            directions[index] = n / np.linalg.norm(n)
+            directions[index] = pinhole_view(x, y, outward=outward, yaw=yaw)
             index += 1
         batch = trace_batch(
             camera,
@@ -260,10 +259,9 @@ def render(
         default_workers(workers)
     for j, i in np.ndindex(shape):
         x, y = pinhole_xy(i, j, size, size, fov)
-        n = np.array([sign, -y, -sign * x])
         ray, g = trace(
             camera,
-            n / np.linalg.norm(n),
+            pinhole_view(x, y, outward=outward, yaw=yaw),
             rtol,
             atol,
             chart=chart,

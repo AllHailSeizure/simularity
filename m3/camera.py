@@ -48,6 +48,18 @@ from m3.geometry import (
 MODELS = ("zamo", "static", "infall", "prograde", "retrograde", "boost")
 
 
+def pinhole_view(x: float, y: float, *, outward: bool = False, yaw: float = 0.0) -> np.ndarray:
+    """Unit source direction, with yaw in radians toward +e_phi about image +y."""
+    sign = 1.0 if outward else -1.0
+    radial, azimuthal = sign, -sign * x
+    if yaw:
+        angle = math.remainder(yaw, math.tau)
+        c, s = (-1.0, 0.0) if abs(angle) == math.pi else (math.cos(angle), math.sin(angle))
+        radial, azimuthal = c * radial + s * azimuthal, c * azimuthal - s * radial
+    direction = np.array([radial, -y, azimuthal], dtype=float)
+    return direction / np.linalg.norm(direction)
+
+
 @dataclass(frozen=True)
 class LocalLaunch:
     """Future photon at the camera, with ``-p · u_obs = 1``."""

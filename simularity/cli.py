@@ -1,0 +1,178 @@
+"""Command-line access to the Cartesian ray tracing engine."""
+
+import argparse
+import json
+import math
+from dataclasses import asdict
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+
+from m1.metric import check_exterior
+from m1.render_identity import package_version, source_commit
+from m1.settings import VALIDATION_ATOL, VALIDATION_RTOL
+from m2.observer import Event
+from m3.backend import BACKENDS
+from m3.camera import MODELS, CartesianObserver
+from m3.render import render
+
+SCHEMA_VERSION = 1
+DEFAULTS = {
+    "spin": 0.0, "charge": 0.0,
+    "r": 10.0, "theta": 90.0, "phi": 0.0, "observer": "zamo", "beta": None,
+    "size": 32, "fov": 60.0, "yaw": 0.0,
+    "disc": False, "disc_r_out": 20.0,
+    "backend": "cpp", "rtol": VALIDATION_RTOL, "atol": VALIDATION_ATOL, "workers": 1,
+}
+REAL_FIELDS = tuple(key for key, value in DEFAULTS.items() if type(value) is float)
+
+
+def _parser():
+    parser = argparse.ArgumentParser(prog="simularity")
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="trace a frame and save its physical fields")
+    run.add_argument("--config", type=Path, help="load a schema-versioned JSON configuration")
+    run.add_argument("--output-dir", type=Path, help="output directory (default: working directory)")
+    physics = run.add_argument_group("simulation settings")
+    physics.argument_default = argparse.SUPPRESS
+    settings = (
+        ("spin", float, "signed spin a/M", {}),
+        ("charge", float, "signed charge Q/M", {}),
+        ("r", float, "observer radius in M", {}),
+        ("theta", float, "observer polar angle in degrees", {}),
+        ("phi", float, "observer azimuth in degrees", {}),
+        ("observer", str, "observer model", {"choices": MODELS}),
+        ("beta", float, "boost velocity in the local ZAMO frame", {"nargs": 3, "metavar": ("BR", "BTHETA", "BPHI")}),
+        ("size", int, "square frame width in pixels", {}),
+        ("fov", float, "horizontal field of view in degrees", {}),
+        ("yaw", float, "turn from inward toward +e_phi in degrees", {}),
+        ("disc_r_out", float, "M5 thin-disc outer radius in M", {}),
+        ("backend", str, "integration backend", {"choices": BACKENDS}),
+        ("rtol", float, "relative solver tolerance", {}),
+        ("atol", float, "absolute solver tolerance", {}),
+        ("workers", int, "native worker count", {}),
+    )
+    for key, value_type, help_text, options in settings:
+        physics.add_argument(
+            "--" + key.replace("_", "-"), type=value_type, **options,
+            help=f"{help_text} (default: {DEFAULTS[key]})",
+        )
+    physics.add_argument(
+        "--disc", action=argparse.BooleanOptionalAction, help="enable M5 thin-disc tracing (default: off)"
+    )
+    return parser
+
+
+def _resolve(path, overrides):
+    config = DEFAULTS.copy()
+    if path is not None:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("config must be a JSON object")
+        version = data.pop("schema_version", None)
+        if type(version) is not int or version != SCHEMA_VERSION:
+            raise ValueError(f"config schema_version must be {SCHEMA_VERSION}")
+        data.pop("provenance", None)
+        unknown = data.keys() - DEFAULTS.keys()
+        if unknown:
+            raise ValueError(f"unknown config fields: {', '.join(sorted(unknown))}")
+        config.update(data)
+    config.update(overrides)
+    return config
+
+
+def _is_finite_real(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _validate(config):
+    for key in REAL_FIELDS:
+        if not _is_finite_real(config[key]):
+            raise ValueError(f"{key} must be a finite number")
+        config[key] = float(config[key])
+    for key in ("size", "workers"):
+        if type(config[key]) is not int or config[key] < 1:
+            raise ValueError(f"{key} must be a positive integer")
+    if type(config["disc"]) is not bool:
+        raise ValueError("disc must be a boolean")
+    for key, choices in (("observer", MODELS), ("backend", BACKENDS)):
+        if config[key] not in choices:
+            raise ValueError(f"{key} must be one of {', '.join(choices)}")
+    if abs(config["spin"]) >= 1:
+        raise ValueError("spin must satisfy |a/M| < 1")
+    if not 0 <= config["theta"] <= 180:
+        raise ValueError("theta must be between 0 and 180 degrees")
+    if not 0 < config["fov"] < 180:
+        raise ValueError("fov must be strictly between 0 and 180 degrees")
+    if min(config["rtol"], config["atol"]) <= 0:
+        raise ValueError("rtol and atol must be positive")
+    if config["disc_r_out"] <= 0:
+        raise ValueError("disc_r_out must be positive")
+    beta = config["beta"]
+    if config["observer"] == "boost":
+        if not isinstance(beta, list) or len(beta) != 3 or not all(map(_is_finite_real, beta)):
+            raise ValueError("boost observer requires three finite beta components")
+        if math.hypot(*beta) >= 1:
+            raise ValueError("beta must be subluminal")
+        config["beta"] = [float(component) for component in beta]
+    elif beta is not None:
+        raise ValueError("beta requires the boost observer")
+    check_exterior(1.0, config["spin"], config["r"], config["charge"])
+
+
+def _run(config, directory):
+    _validate(config)
+    disc = None
+    if config["disc"]:
+        if config["charge"] != 0:
+            raise ValueError("thin disc requires charge == 0")
+        try:
+            from m5.disc import ThinDisc
+            from m5.observables import trace_disc_image
+        except ModuleNotFoundError as exc:
+            if exc.name != "m5":
+                raise
+            raise ValueError("thin-disc tracing requires M5") from exc
+        disc = ThinDisc(1.0, config["spin"], config["disc_r_out"])
+
+    event = Event(
+        1.0, config["spin"], config["r"], math.radians(config["theta"]),
+        math.radians(config["phi"]), config["charge"],
+    )
+    camera = CartesianObserver.from_bl(event, config["observer"], config["beta"])
+    size = config["size"]
+    fov = math.radians(config["fov"])
+    options = {key: config[key] for key in ("backend", "rtol", "atol", "workers")}
+    options["yaw"] = math.radians(config["yaw"])
+    resolved = {
+        "schema_version": SCHEMA_VERSION,
+        **config,
+        "provenance": {"package": "simularity", "version": package_version(), "commit": source_commit()},
+    }
+    config_json = json.dumps(resolved, indent=2, allow_nan=False) + "\n"
+
+    directory.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=directory) as staging:
+        pending = Path(staging)
+        if disc is None:
+            fields = render(camera, size, fov, **options)
+        else:
+            fields = asdict(trace_disc_image(camera, disc, size, size, fov, **options))
+        np.savez_compressed(pending / "fields.npz", config_json=config_json, **fields)
+        (pending / "config.json").write_text(config_json, encoding="utf-8", newline="\n")
+        (pending / "fields.npz").replace(directory / "fields.npz")
+        (pending / "config.json").replace(directory / "config.json")
+
+
+def main(argv=None):
+    parser = _parser()
+    args = vars(parser.parse_args(argv))
+    args.pop("command")
+    config_path = args.pop("config")
+    directory = args.pop("output_dir")
+    try:
+        _run(_resolve(config_path, args), directory if directory is not None else Path.cwd())
+    except (ValueError, OSError, ImportError, RuntimeError, OverflowError) as exc:
+        parser.error(str(exc))
+    return 0
