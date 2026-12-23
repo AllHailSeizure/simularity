@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import subprocess
+import weakref
 from math import pi
 from pathlib import Path
 
@@ -370,3 +372,81 @@ def test_rescore_requires_both_rungs_for_recorded_views(tmp_path, monkeypatch):
     assert loaded == []
     assert result["passes"]["2"]["comparisons"] == []
     assert result["passes"]["2"]["passed"] is False
+
+
+def _comparison_stub(view) -> dict:
+    return {
+        "name": view["name"],
+        "passed": True,
+        "class_disagreements": 0,
+        "compared_after_exclusion": 1,
+        "max_sky_angle_rad": 0.0,
+        "n_over_ordinary_limit": 0,
+    }
+
+
+def test_single_pass_keeps_only_frame_metrics(monkeypatch):
+    from m2 import production
+
+    refs = {}
+
+    def fake_render(view, size, rung, *, workers, resume=True, root=None):
+        result = _fake_render_result(view, size, rung, unresolved=0)
+        refs[(view["name"], rung)] = weakref.ref(result["data"]["ray_class"])
+        if view["name"] == "D1":
+            gc.collect()
+            assert refs[("D0", "cheap")]() is None
+        return result
+
+    monkeypatch.setattr(production, "render_view", fake_render)
+    payload = production.run_production(
+        sizes=(2,),
+        rungs=("cheap",),
+        views=("D0", "D1"),
+        workers=1,
+        fields_only=True,
+        skip_issue_18=True,
+    )
+    gc.collect()
+    assert payload["passes"]["2"]["comparisons"] == []
+    assert [row["name"] for row in payload["passes"]["2"]["frames"]] == ["D0", "D1"]
+    assert all(ref() is None for ref in refs.values())
+
+
+def test_two_pass_compares_and_releases_each_view(monkeypatch):
+    from m2 import production
+
+    refs = {}
+    compared = []
+
+    def fake_render(view, size, rung, *, workers, resume=True, root=None):
+        result = _fake_render_result(view, size, rung, unresolved=0)
+        result["observer"] = production.camera_for(view)[1]
+        refs[(view["name"], rung)] = weakref.ref(result["data"]["ray_class"])
+        if view["name"] == "D1":
+            gc.collect()
+            assert refs[("D0", "cheap")]() is None
+            assert refs[("D0", "tight")]() is None
+        return result
+
+    def fake_compare(view, cheap, tight, bl):
+        compared.append(view["name"])
+        assert cheap["ray_class"] is refs[(view["name"], "cheap")]()
+        assert tight["ray_class"] is refs[(view["name"], "tight")]()
+        return _comparison_stub(view)
+
+    monkeypatch.setattr(production, "render_view", fake_render)
+    monkeypatch.setattr(production, "compare_passes", fake_compare)
+    payload = production.run_production(
+        sizes=(2,),
+        rungs=("cheap", "tight"),
+        views=("D0", "D1"),
+        workers=1,
+        fields_only=True,
+        skip_issue_18=True,
+    )
+    gc.collect()
+    assert compared == ["D0", "D1"]
+    assert [row["name"] for row in payload["passes"]["2"]["comparisons"]] == ["D0", "D1"]
+    assert payload["passes"]["2"]["passed"] is True
+    assert all(ref() is None for ref in refs.values())

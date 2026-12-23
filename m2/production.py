@@ -704,28 +704,25 @@ def run_production(
         if not payload["issue_18"]["passed"]:
             print("FAIL  #18 analytic checks", flush=True)
 
+    compare = "cheap" in rungs and "tight" in rungs
     for size in sizes:
         frames = []
-        rendered: dict[tuple[str, str], dict] = {}
-        observers = {}
+        comparisons = []
         for view in selected:
-            observers[view["name"]] = camera_for(view)[1]
+            pair: dict[str, dict] = {}
+            observer = None
             for rung in rungs:
                 print(f"render {size}² {view['name']} {rung} backend=cpp", flush=True)
                 result = render_view(
                     view, size, rung, workers=workers, resume=resume, root=output_root
                 )
                 frames.append(result["metrics"])
-                rendered[(view["name"], rung)] = result["data"]
-        comparisons = []
-        if "cheap" in rungs and "tight" in rungs:
-            for view in selected:
-                comparison = compare_passes(
-                    view,
-                    rendered[(view["name"], "cheap")],
-                    rendered[(view["name"], "tight")],
-                    observers[view["name"]],
-                )
+                if compare:
+                    pair[rung] = result["data"]
+                    observer = result["observer"]
+                del result
+            if compare:
+                comparison = compare_passes(view, pair["cheap"], pair["tight"], observer)
                 comparisons.append(comparison)
                 flag = "PASS" if comparison["passed"] else "FAIL"
                 print(
@@ -735,6 +732,7 @@ def run_production(
                     f"n>1e-8={comparison['n_over_ordinary_limit']}",
                     flush=True,
                 )
+                pair.clear()
         wall = sum(row["wall_seconds"] for row in frames)
         core = sum(row["core_seconds"] for row in frames)
         payload["passes"][str(size)] = {
