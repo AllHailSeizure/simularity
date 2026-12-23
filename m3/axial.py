@@ -33,7 +33,7 @@ from m1.settings import (
 )
 from m2.observer import Event
 from m3.backend import BACKEND_CPP, BACKEND_PYTHON, native_module, native_observer, require_backend, trace_launch
-from m3.camera import CartesianObserver
+from m3.camera import CartesianObserver, pinhole_view
 from m3.configs import AXIAL_CONFIGS, C7_AXIAL, C7_INCLINATION_SEQUENCE_DEG
 from m3.critical import AxialCriticalCurve, axial_curve_for_observer, axial_shadow_angle
 from m3.geometry import Geometry
@@ -90,13 +90,6 @@ def axial_observer(
     if not observer.on_axis:
         raise ValueError(f"{cfg.name} is not an axial camera")
     return observer
-
-
-def pinhole_view(x: float, y: float, *, outward: bool = False) -> np.ndarray:
-    """Unit viewing direction of an inward pinhole, matching ``m3.render``."""
-    sign = 1.0 if outward else -1.0
-    direction = np.array([sign, -y, -sign * x], dtype=float)
-    return direction / np.linalg.norm(direction)
 
 
 def trace_pinhole(

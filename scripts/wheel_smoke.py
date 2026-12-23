@@ -7,7 +7,10 @@ Run this from outside the source tree after ``pip install`` of a wheel:
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -86,6 +89,19 @@ def main() -> int:
         raise SystemExit("tiny C++/Python smoke renders must not leave unresolved rays")
     if not np.array_equal(python_frame["ray_class"], cpp_frame["ray_class"]):
         raise SystemExit("tiny C++ and Python class masks disagree")
+
+    command = shutil.which("simularity", path=str(Path(sys.executable).parent))
+    if command is None:
+        raise SystemExit("installed simularity console script was not found")
+    with tempfile.TemporaryDirectory(prefix="simularity-cli-") as output:
+        subprocess.run([command, "--help"], cwd=output, check=True)
+        subprocess.run([command, "run", "--size", "2"], cwd=output, check=True)
+        config = json.loads((Path(output) / "config.json").read_text(encoding="utf-8"))
+        if config["schema_version"] != 1 or config["backend"] != "cpp":
+            raise SystemExit("CLI smoke run did not record the expected configuration")
+        with np.load(Path(output) / "fields.npz", allow_pickle=False) as fields:
+            if fields["ray_class"].shape != (2, 2) or (fields["ray_class"] == "unresolved").any():
+                raise SystemExit("CLI smoke run did not produce a resolved 2² class mask")
 
     print("wheel smoke: backend=python and backend=cpp both ran from", native_path)
     return 0
