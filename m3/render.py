@@ -20,7 +20,7 @@ from PIL import Image
 from m1.board import sky_colour
 from m1.camera import pinhole_xy
 from m1.potentials import RayClass
-from m1.render_identity import repository_root, source_commit
+from m1.render_identity import cache_provenance, repository_root
 from m1.settings import VALIDATION_ATOL, VALIDATION_RTOL
 from m2.observer import Observer
 from m3.backend import (
@@ -163,9 +163,11 @@ def render_identity(
     handoff_r: float | None,
     backend: str = BACKEND_PYTHON,
 ) -> dict:
+    provenance = cache_provenance()
     identity = {
-        "schema": 1,
-        "commit": source_commit(),
+        "schema": 2,
+        "commit": provenance["commit"],
+        "version": provenance["version"],
         "code": _m3_code_identity(),
         "scipy": SCIPY_VERSION,
         "chart": chart,
@@ -308,7 +310,7 @@ def export(
     )
     key = json.dumps(identity, sort_keys=True)
     data = None
-    if resume and archive.exists() and identity["commit"]:
+    if resume and archive.exists():
         with np.load(archive, allow_pickle=False) as cached:
             if cached["identity"].item() == key and not np.any(cached["ray_class"] == "unresolved"):
                 data = {k: cached[k] for k in (*FIELDS, "rgb", "ray_class")}

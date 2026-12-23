@@ -8,3 +8,7 @@ dist/
 *.egg-info/
 *.so
 
+# Full-precision M2 field archives stay local; regenerate from the recorded cameras.
+renders/m2/**/*.npz
+renders/m2/**/*.npy
+

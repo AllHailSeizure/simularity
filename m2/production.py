@@ -1,0 +1,628 @@
+"""M2 production renders for issue #19.
+
+``python3 -m m2.production`` runs the frozen 17-view table with
+``backend="cpp"``: a 512² cheap-versus-tight validation pass, a 1024²
+publication pass, and the #18 analytic moving-observer checks. Full-precision
+float64 archives stay in ``renders/m2/`` locally and are not required in Git.
+
+Regenerate the float64 fields after ``pip install simularity``::
+
+    python3 -m m2.production --fields-only --size 1024 --pass cheap
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import platform
+import time
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from m1.camera import pinhole_xy
+from m1.render_identity import cache_provenance
+from m1.settings import V3_ANGLE
+from m2.configs import (
+    CHARGE,
+    CHEAP,
+    M2_FOV,
+    PHI_O,
+    TIGHT,
+    VIEW_ORDER,
+    configuration_record,
+    view_by_name,
+)
+from m2.critical import aberrate, shell
+from m2.observer import Event, Observer
+from m2.validate import validate as validate_m2
+from m3.backend import BACKEND_CPP, default_workers
+from m3.camera import CartesianObserver
+from m3.render import export
+
+ROOT = Path(__file__).resolve().parents[1]
+RENDERS = ROOT / "renders" / "m2"
+REPORTS = ROOT / "reports"
+LOGS = ROOT / "logs"
+NEAR_EDGE_DEG = 0.1
+SKY_LIMIT = V3_ANGLE
+PASSES = {"cheap": CHEAP, "tight": TIGHT}
+
+
+def _jsonable(value):
+    if isinstance(value, dict):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
+
+
+def camera_for(view: dict) -> tuple[CartesianObserver, Observer]:
+    """Cartesian production camera and the matching Boyer–Lindquist observer."""
+    event = Event(view["M"], view["a"], view["r"], view["theta"], PHI_O, CHARGE)
+    model = view["model"]
+    if view["M"] == 0.0 and model == "static":
+        model = "zamo"
+    beta = view["beta"]
+    bl = Observer(event, model, beta)
+    camera = CartesianObserver.from_bl(event, model, beta)
+    return camera, bl
+
+
+def frame_directory(size: int, name: str, rung: str) -> Path:
+    return RENDERS / f"{size}" / f"{name}_{rung}"
+
+
+def publication_stem(name: str, rung: str = "cheap") -> Path:
+    return RENDERS / "1024" / f"{name}_{rung}"
+
+
+def _counts(classes: np.ndarray) -> dict[str, int]:
+    return {
+        kind: int(np.sum(classes == kind))
+        for kind in ("escaped", "captured", "critical", "unresolved")
+    }
+
+
+def _edge_clipping(classes: np.ndarray) -> dict[str, bool | int]:
+    border = np.concatenate(
+        [classes[0, :], classes[-1, :], classes[1:-1, 0], classes[1:-1, -1]]
+    )
+    captured_edge = int(np.sum(border == "captured"))
+    escaped_edge = int(np.sum(border == "escaped"))
+    return {
+        "captured_edge_pixels": captured_edge,
+        "escaped_edge_pixels": escaped_edge,
+        "shadow_intersects_border": captured_edge > 0 and escaped_edge > 0,
+        "fully_captured": int(np.sum(classes == "captured")) == classes.size,
+        "fully_escaped": int(np.sum(classes == "escaped")) == classes.size,
+    }
+
+
+def _observer_beta(bl: Observer) -> list[float]:
+    return [float(component) for component in bl.beta]
+
+
+def render_view(
+    view: dict,
+    size: int,
+    rung: str,
+    *,
+    workers: int,
+    resume: bool = True,
+) -> dict:
+    """Export one view and return arrays plus timing."""
+    tolerances = PASSES[rung]
+    camera, bl = camera_for(view)
+    folder = frame_directory(size, view["name"], rung)
+    wall_started = time.perf_counter()
+    cpu_started = time.process_time()
+    data = export(
+        folder,
+        camera,
+        size,
+        M2_FOV,
+        outward=bool(view["outward"]),
+        rtol=tolerances["rtol"],
+        atol=tolerances["atol"],
+        resume=resume,
+        backend=BACKEND_CPP,
+        workers=workers,
+    )
+    wall = time.perf_counter() - wall_started
+    core = time.process_time() - cpu_started
+    classes = data["ray_class"]
+    counts = _counts(classes)
+    record = {
+        "name": view["name"],
+        "pass": rung,
+        "size": size,
+        "rtol": tolerances["rtol"],
+        "atol": tolerances["atol"],
+        "backend": BACKEND_CPP,
+        "workers": workers,
+        "wall_seconds": wall,
+        "core_seconds": core,
+        "core_hours": core / 3600.0,
+        "counts": counts,
+        "beta": _observer_beta(bl),
+        "clipping": _edge_clipping(classes),
+        "directory": str(folder.relative_to(ROOT)),
+        "g_range": _finite_range(data["g"]),
+    }
+    if size == 1024:
+        _write_publication_pngs(view["name"], rung, data)
+    return {"metrics": record, "data": data, "camera": camera, "observer": bl}
+
+
+def _finite_range(values: np.ndarray) -> list[float] | None:
+    mask = np.isfinite(values)
+    if not mask.any():
+        return None
+    return [float(values[mask].min()), float(values[mask].max())]
+
+
+def _write_publication_pngs(name: str, rung: str, data: dict) -> None:
+    """Copy the 1024² diagnostic images to stable publication filenames."""
+    dest = RENDERS / "1024"
+    dest.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(data["rgb"]).save(dest / f"{name}_{rung}.png")
+    for field in ("g", "g4", "temperature_ratio"):
+        source = frame_directory(1024, name, rung) / f"{field}.png"
+        if source.exists():
+            Image.open(source).save(dest / f"{name}_{rung}_{field}.png")
+
+
+def _pixel_directions(size: int, outward: bool) -> np.ndarray:
+    """Unit camera directions for every pixel, matching ``m3.render``."""
+    directions = np.empty((size * size, 3), dtype=float)
+    index = 0
+    sign = 1.0 if outward else -1.0
+    for j, i in np.ndindex((size, size)):
+        x, y = pinhole_xy(i, j, size, size, M2_FOV)
+        direction = np.array([sign, -y, -sign * x], dtype=float)
+        directions[index] = direction / np.linalg.norm(direction)
+        index += 1
+    return directions
+
+
+def _near_critical_mask(size: int, outward: bool, curve: np.ndarray, degrees: float = NEAR_EDGE_DEG) -> np.ndarray:
+    """True where a pixel lies within ``degrees`` of the critical curve.
+
+    Matches ``m2.critical.clear``: chord gap must be at least
+    ``2 sin(θ/2)`` plus one sample interval of padding.
+    """
+    directions = _pixel_directions(size, outward)
+    spacing = float(np.linalg.norm(curve - np.roll(curve, 1, axis=0), axis=1).max())
+    threshold = 2.0 * np.sin(np.deg2rad(degrees) / 2.0) + spacing
+    near = np.empty(directions.shape[0], dtype=bool)
+    chunk = 2048
+    for start in range(0, directions.shape[0], chunk):
+        stop = min(start + chunk, directions.shape[0])
+        delta = directions[start:stop, None, :] - curve[None, :, :]
+        gap = np.linalg.norm(delta, axis=2).min(axis=1)
+        near[start:stop] = gap < threshold
+    return near.reshape(size, size)
+
+
+def _sky_angles(cheap: dict, tight: dict, mask: np.ndarray) -> np.ndarray:
+    theta1 = cheap["theta"][mask]
+    phi1 = cheap["phi"][mask]
+    theta2 = tight["theta"][mask]
+    phi2 = tight["phi"][mask]
+    dth = theta2 - theta1
+    dph = phi2 - phi1
+    sin_dth = np.sin(0.5 * dth)
+    sin_dph = np.sin(0.5 * dph)
+    h = sin_dth * sin_dth + np.sin(theta1) * np.sin(theta2) * sin_dph * sin_dph
+    h = np.clip(h, 0.0, 1.0)
+    return 2.0 * np.arcsin(np.sqrt(h))
+
+
+def _critical_curve(view: dict, bl: Observer):
+    if view["M"] <= 0.0:
+        return None
+    zamo = Observer(bl.event, "zamo")
+    curve = shell(zamo)
+    if bl.model != "zamo" or np.any(bl.beta):
+        curve, _ = aberrate(curve, bl.beta)
+    return curve
+
+
+def compare_passes(view: dict, cheap: dict, tight: dict, bl: Observer) -> dict:
+    """Cheap-versus-tight integrator convergence for one view.
+
+    Frequency agreement is a plumbing check: both passes use ``g = 1 / p.E``
+    with the same launch energy. Sky angles on escaped rays carry the
+    integrator comparison, after a ≥ 0.1° exclusion from the critical curve.
+    """
+    cheap_class = cheap["ray_class"]
+    tight_class = tight["ray_class"]
+    size = cheap_class.shape[0]
+    class_mismatch = cheap_class != tight_class
+    both_escaped = (cheap_class == "escaped") & (tight_class == "escaped")
+    curve = _critical_curve(view, bl)
+    near_critical = np.zeros(cheap_class.shape, dtype=bool)
+    if curve is not None:
+        near_critical = _near_critical_mask(size, bool(view["outward"]), curve)
+    compared = both_escaped & ~near_critical
+    n_both_escaped = int(np.sum(both_escaped))
+    n_excluded = int(np.sum(both_escaped & near_critical))
+    n_compared = int(np.sum(compared))
+    max_angle = 0.0
+    if n_compared:
+        max_angle = float(_sky_angles(cheap, tight, compared).max())
+    g_rel = 0.0
+    if n_both_escaped:
+        g_cheap = cheap["g"][both_escaped]
+        g_tight = tight["g"][both_escaped]
+        g_rel = float(np.max(np.abs(g_cheap / g_tight - 1.0)))
+    unresolved_cheap = int(np.sum(cheap_class == "unresolved"))
+    unresolved_tight = int(np.sum(tight_class == "unresolved"))
+    passed = (
+        int(np.sum(class_mismatch)) == 0
+        and unresolved_cheap == 0
+        and unresolved_tight == 0
+        and (n_compared == 0 or max_angle <= SKY_LIMIT)
+        and (n_both_escaped == 0 or n_compared > 0 or n_excluded == n_both_escaped)
+    )
+    # A fully captured frame has an empty escaped population; that is allowed.
+    if n_both_escaped == 0:
+        passed = (
+            int(np.sum(class_mismatch)) == 0
+            and unresolved_cheap == 0
+            and unresolved_tight == 0
+        )
+    return {
+        "name": view["name"],
+        "size": size,
+        "class_disagreements": int(np.sum(class_mismatch)),
+        "unresolved_cheap": unresolved_cheap,
+        "unresolved_tight": unresolved_tight,
+        "escaped_intersection": n_both_escaped,
+        "excluded_near_critical": n_excluded,
+        "compared_after_exclusion": n_compared,
+        "near_edge_exclusion_deg": NEAR_EDGE_DEG,
+        "max_sky_angle_rad": max_angle,
+        "sky_limit_rad": SKY_LIMIT,
+        "g_plumbing_max_rel": g_rel,
+        "g_plumbing_note": (
+            "cheap/tight g agreement is a plumbing check because g = 1 / p.E "
+            "uses the same launch energy; frequency correctness is scored by "
+            "the #18 analytic Doppler checks"
+        ),
+        "passed": passed,
+    }
+
+
+def hardware_record(workers: int) -> dict:
+    return {
+        "cpu": platform.processor() or platform.machine(),
+        "logical_cores": os.cpu_count() or 1,
+        "workers": workers,
+        "os": platform.platform(),
+        "python": platform.python_version(),
+        "backend": BACKEND_CPP,
+        "provenance": cache_provenance(),
+    }
+
+
+def run_issue_18() -> dict:
+    """Analytic Doppler, aberration and ZAMO checks, plus the native #18 suite."""
+    from m3.native_validate import run_m2_native
+
+    bl_rows = validate_m2()
+    native_rows = run_m2_native()
+    rows = {}
+    for prefix, source in (("bl", bl_rows), ("cpp", native_rows)):
+        for name, (value, limit) in source.items():
+            rows[f"{prefix} {name}"] = {
+                "value": float(value),
+                "limit": float(limit),
+                "passed": bool(value <= limit),
+            }
+    return {
+        "passed": all(item["passed"] for item in rows.values()),
+        "checks": rows,
+    }
+
+
+def _markdown_table(record: dict) -> list[str]:
+    lines = [
+        "| ID | M | a/M | r/M | θ_o | charge | Observer | β (r, θ, φ) | Optical axis | Image axes | Boost vs camera | Stability | FOV clipping |",
+        "|---|---:|---:|---:|---:|---:|---|---|---|---|---|---|---|",
+    ]
+    for view in record["views"]:
+        a_over = "—" if view["a_over_M"] is None else f"{view['a_over_M']:g}"
+        r_over = f"{view['r']:g}" if view["r_over_M"] is None else f"{view['r_over_M']:g}"
+        beta = "named model" if view["beta"] is None else "(" + ", ".join(f"{c:g}" for c in view["beta"]) + ")"
+        lines.append(
+            "| {name} | {M:g} | {a} | {r} | {theta:.4g}° | {charge:g} | {observer} | {beta} | {axis} | {image} | {boost} | {stability} | {clip} |".format(
+                name=view["name"],
+                M=view["M"],
+                a=a_over,
+                r=r_over,
+                theta=view["theta_o_deg"],
+                charge=view["charge"],
+                observer=view["observer"],
+                beta=beta,
+                axis=view["optical_axis"],
+                image=view["image_axes"],
+                boost=view["boost_relative_to_camera"],
+                stability=view["stability"],
+                clip=view["fov_clipping"],
+            )
+        )
+    return lines
+
+
+def write_reports(payload: dict) -> None:
+    REPORTS.mkdir(parents=True, exist_ok=True)
+    LOGS.mkdir(parents=True, exist_ok=True)
+    record = configuration_record()
+    (REPORTS / "m2_configurations.json").write_text(json.dumps(_jsonable(record), indent=2) + "\n")
+    (REPORTS / "m2_production.json").write_text(json.dumps(_jsonable(payload), indent=2) + "\n")
+    (LOGS / "m2_production.json").write_text(json.dumps(_jsonable(payload), indent=2) + "\n")
+
+    hardware = payload["hardware"]
+    lines = [
+        "# M2 production report",
+        "",
+        "Validated 17-view moving-observer renders for issue #19, using the native C++20 Cartesian Kerr–Schild engine (`backend=\"cpp\"`).",
+        "",
+        "## Hardware and software",
+        "",
+        f"- CPU: {hardware['cpu']}",
+        f"- Logical cores: {hardware['logical_cores']}",
+        f"- Workers: {hardware['workers']}",
+        f"- OS: {hardware['os']}",
+        f"- Python: {hardware['python']}",
+        f"- Backend: `{hardware['backend']}`",
+        f"- Package version: {hardware['provenance']['version']}",
+        f"- Git revision: `{hardware['provenance']['commit']}`",
+        f"- Source digest: `{hardware['provenance']['code']}`",
+        "",
+        "## Frozen configuration",
+        "",
+        "Horizontal field of view 100°. Charge 0. Camera convention: inward optical axis `-e_(r)`, image `+x` along `+e_(φ)`, image `+y` along `-e_(θ)`. Outward companions use an exact 180° yaw. Cheap tolerance is the calibrated `mid` rung `rtol=1e-10`, `atol=1e-12`. Tight tolerance is `rtol=1e-13`, `atol=1e-14`.",
+        "",
+        "D4 sits on the Schwarzschild ISCO and is labeled marginally stable. FOV clipping on D4, D8, D10, D10_outward and D11 is accepted, matching Perturabo's audit. The three outward companions are retained so the escaping sky remains visible even when the shadow is outside the inward frame.",
+        "",
+    ]
+    lines.extend(_markdown_table(record))
+    lines.extend(
+        [
+            "",
+            "## Regenerating float64 fields",
+            "",
+            "Git stores the 1024² PNG diagnostics and this report. Full-precision archives are regenerated locally after `pip install simularity`:",
+            "",
+            "```bash",
+            "python3 -m m2.production --fields-only --size 1024 --pass cheap",
+            "python3 -m m2.production --fields-only --size 1024 --pass tight",
+            "```",
+            "",
+            "Python:",
+            "",
+            "```python",
+            "from m2.configs import M2_FOV, M2_VIEWS, CHEAP",
+            "from m2.production import camera_for, frame_directory",
+            "from m3.render import export",
+            "",
+            "for view in M2_VIEWS:",
+            "    camera, _ = camera_for(view)",
+            "    export(",
+            "        frame_directory(1024, view['name'], 'cheap'),",
+            "        camera,",
+            "        1024,",
+            "        M2_FOV,",
+            "        outward=view['outward'],",
+            "        rtol=CHEAP['rtol'],",
+            "        atol=CHEAP['atol'],",
+            "        backend='cpp',",
+            "    )",
+            "```",
+            "",
+            "Each export writes `fields.npz` with float64 `theta`, `phi`, `g`, `g4` and `temperature_ratio`, plus `ray_class` and the checkerboard.",
+            "",
+            "## #18 analytic validation",
+            "",
+        ]
+    )
+    issue18 = payload["issue_18"]
+    lines.append(f"- Result: {'PASS' if issue18['passed'] else 'FAIL'}")
+    lines.append("")
+    lines.append("| Check | Value | Limit | Result |")
+    lines.append("|---|---:|---:|---|")
+    for name, row in issue18["checks"].items():
+        lines.append(
+            f"| {name} | {row['value']:.6g} | {row['limit']:g} | {'PASS' if row['passed'] else 'FAIL'} |"
+        )
+
+    titles = {"512": "512² calibration / validation", "1024": "1024² publication"}
+    for size_key, block in payload["passes"].items():
+        title = titles.get(size_key, f"{size_key}² renders")
+        lines.extend(
+            [
+                "",
+                f"## {title}",
+                "",
+                f"- Wall time: {block['wall_seconds']:.3f} s ({block['wall_seconds'] / 3600.0:.4f} h)",
+                f"- Core-hours: {block['core_hours']:.5f}",
+                f"- Workers: {payload['hardware']['workers']}",
+                "",
+                "| View | Pass | Wall (s) | Core-hours | Escaped | Captured | Critical | Unresolved | g min | g max |",
+                "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+            ]
+        )
+        for row in block["frames"]:
+            g_range = row["g_range"] or [None, None]
+            g_min = "—" if g_range[0] is None else f"{g_range[0]:.6g}"
+            g_max = "—" if g_range[1] is None else f"{g_range[1]:.6g}"
+            counts = row["counts"]
+            lines.append(
+                f"| {row['name']} | {row['pass']} | {row['wall_seconds']:.3f} | {row['core_hours']:.5f} | "
+                f"{counts['escaped']} | {counts['captured']} | {counts['critical']} | {counts['unresolved']} | "
+                f"{g_min} | {g_max} |"
+            )
+        lines.extend(
+            [
+                "",
+                "### Cheap versus tight",
+                "",
+                "Class masks, unresolved counts, and sky-angle differences are the integrator comparison. Sky angles use the intersection of escaped rays after excluding pixels within 0.1° of the critical curve. Cheap/tight `g` agreement is a plumbing check only.",
+                "",
+                "| View | Class diffs | Unresolved cheap/tight | Escaped intersection | Excluded ≥0.1° | Compared | Max sky angle (rad) | g plumbing max rel | Result |",
+                "|---|---:|---:|---:|---:|---:|---:|---:|---|",
+            ]
+        )
+        for row in block["comparisons"]:
+            lines.append(
+                f"| {row['name']} | {row['class_disagreements']} | "
+                f"{row['unresolved_cheap']}/{row['unresolved_tight']} | "
+                f"{row['escaped_intersection']} | {row['excluded_near_critical']} | "
+                f"{row['compared_after_exclusion']} | {row['max_sky_angle_rad']:.3e} | "
+                f"{row['g_plumbing_max_rel']:.3e} | {'PASS' if row['passed'] else 'FAIL'} |"
+            )
+
+    totals = payload["totals"]
+    lines.extend(
+        [
+            "",
+            "## Totals",
+            "",
+            f"- Combined wall time: {totals['wall_seconds']:.3f} s ({totals['wall_hours']:.4f} h)",
+            f"- Combined core-hours: {totals['core_hours']:.5f}",
+            f"- 512² validation: {'PASS' if payload['passes']['512']['passed'] else 'FAIL'}",
+            f"- 1024² publication: {'PASS' if payload['passes']['1024']['passed'] else 'FAIL'}",
+            f"- #18 analytic checks: {'PASS' if payload['issue_18']['passed'] else 'FAIL'}",
+            "",
+            "## Publication images",
+            "",
+            "1024² cheap checkerboards and frequency-shift heatmaps:",
+            "",
+        ]
+    )
+    for name in VIEW_ORDER:
+        lines.append(
+            f"- `{name}`: `renders/m2/1024/{name}_cheap.png`, "
+            f"`renders/m2/1024/{name}_cheap_g.png`, "
+            f"`renders/m2/1024/{name}_cheap_g4.png`"
+        )
+    lines.append("")
+    (REPORTS / "m2_production.md").write_text("\n".join(lines) + "\n")
+
+
+def run_production(
+    *,
+    sizes: tuple[int, ...] = (512, 1024),
+    rungs: tuple[str, ...] = ("cheap", "tight"),
+    views: tuple[str, ...] | None = None,
+    workers: int | None = None,
+    resume: bool = True,
+    fields_only: bool = False,
+    skip_issue_18: bool = False,
+) -> dict:
+    workers = default_workers(workers)
+    selected = [view_by_name(name) for name in (views or VIEW_ORDER)]
+    payload = {
+        "hardware": hardware_record(workers),
+        "configuration": configuration_record(),
+        "issue_18": {"passed": True, "checks": {}},
+        "passes": {},
+        "totals": {},
+    }
+    wall_started = time.perf_counter()
+    cpu_started = time.process_time()
+    if not fields_only and not skip_issue_18:
+        print("running #18 analytic moving-observer checks", flush=True)
+        payload["issue_18"] = run_issue_18()
+        if not payload["issue_18"]["passed"]:
+            print("FAIL  #18 analytic checks", flush=True)
+
+    for size in sizes:
+        frames = []
+        rendered: dict[tuple[str, str], dict] = {}
+        observers = {}
+        for view in selected:
+            observers[view["name"]] = camera_for(view)[1]
+            for rung in rungs:
+                print(f"render {size}² {view['name']} {rung} backend=cpp", flush=True)
+                result = render_view(view, size, rung, workers=workers, resume=resume)
+                frames.append(result["metrics"])
+                rendered[(view["name"], rung)] = result["data"]
+        comparisons = []
+        if "cheap" in rungs and "tight" in rungs:
+            for view in selected:
+                comparison = compare_passes(
+                    view,
+                    rendered[(view["name"], "cheap")],
+                    rendered[(view["name"], "tight")],
+                    observers[view["name"]],
+                )
+                comparisons.append(comparison)
+                flag = "PASS" if comparison["passed"] else "FAIL"
+                print(
+                    f"{flag}  {size}² {view['name']} class={comparison['class_disagreements']} "
+                    f"compared={comparison['compared_after_exclusion']} "
+                    f"maxang={comparison['max_sky_angle_rad']:.3e}",
+                    flush=True,
+                )
+        wall = sum(row["wall_seconds"] for row in frames)
+        core = sum(row["core_seconds"] for row in frames)
+        payload["passes"][str(size)] = {
+            "frames": frames,
+            "comparisons": comparisons,
+            "wall_seconds": wall,
+            "core_seconds": core,
+            "core_hours": core / 3600.0,
+            "passed": all(row["passed"] for row in comparisons) if comparisons else True,
+        }
+
+    payload["totals"] = {
+        "wall_seconds": time.perf_counter() - wall_started,
+        "core_seconds": time.process_time() - cpu_started,
+        "wall_hours": (time.perf_counter() - wall_started) / 3600.0,
+        "core_hours": (time.process_time() - cpu_started) / 3600.0,
+    }
+    if not fields_only:
+        write_reports(payload)
+    return payload
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--size", type=int, action="append", dest="sizes")
+    parser.add_argument("--pass", dest="rungs", action="append", choices=("cheap", "tight"))
+    parser.add_argument("--view", dest="views", action="append")
+    parser.add_argument("--workers", type=int, default=None)
+    parser.add_argument("--no-resume", action="store_true")
+    parser.add_argument("--fields-only", action="store_true")
+    parser.add_argument("--skip-issue-18", action="store_true")
+    args = parser.parse_args(argv)
+    payload = run_production(
+        sizes=tuple(args.sizes) if args.sizes else (512, 1024),
+        rungs=tuple(args.rungs) if args.rungs else ("cheap", "tight"),
+        views=tuple(args.views) if args.views else None,
+        workers=args.workers,
+        resume=not args.no_resume,
+        fields_only=args.fields_only,
+        skip_issue_18=args.skip_issue_18,
+    )
+    ok = payload["issue_18"]["passed"] and all(
+        block["passed"] for block in payload["passes"].values()
+    )
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
