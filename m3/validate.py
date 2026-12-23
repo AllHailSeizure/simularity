@@ -24,8 +24,8 @@ from m1.tail import extend_to_infinity
 from m1.trace import trace_launch as bl_trace_launch
 from m2.critical import aberrate, clear, shell
 from m2.observer import Event, Observer
-from m3.axial import inclination_sequence, run_axial_checks
-from m3.backend import BACKEND_PYTHON, require_backend
+from m3.axial import classify_direction, inclination_sequence, run_axial_checks
+from m3.backend import BACKEND_CPP, BACKEND_PYTHON, require_backend
 from m3.backend import trace_launch as backend_trace_launch
 from m3.camera import CartesianObserver
 from m3.charts import BLEvent, bl_to_ks, jacobian_bl_to_ks, transform_covector_bl_to_ks
@@ -131,7 +131,9 @@ def _rel_gap(first: float, second: float) -> float:
     return abs(first - second) / scale
 
 
-def _classify_ks(observer: CartesianObserver, direction) -> str:
+def _classify_ks(observer: CartesianObserver, direction, *, backend: str = BACKEND_PYTHON) -> str:
+    if backend == BACKEND_CPP:
+        return classify_direction(observer, direction, backend=backend)
     launch = observer.launch(direction)
     constants = constants_from_ks(
         observer.geometry,
@@ -923,7 +925,7 @@ def _compare_camera(
         step = max(1, len(curve) // (16 if curve_samples <= 128 else 32))
         for point in curve[::step]:
             shadow_checked += 1
-            ks_class = _classify_ks(ks, point)
+            ks_class = _classify_ks(ks, point, backend=backend)
             bl_class = None if bl is None else _classify_bl(bl, point)
             if bl_class is not None and ks_class != bl_class:
                 shadow_mismatch += 1
@@ -1294,9 +1296,9 @@ def validate(
 
         observer = axial_observer(C7_AXIAL)
         axial_results = [
-            check_circular_shadow(observer, n_psi=8),
+            check_circular_shadow(observer, n_psi=8, backend=backend),
             check_v3(observer, south=False, dps=20, backend=backend),
-            check_v5(observer),
+            check_v5(observer, backend=backend),
         ]
         sequence = inclination_sequence(n_psi=4, backend=backend)
     else:

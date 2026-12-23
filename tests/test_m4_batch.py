@@ -313,6 +313,49 @@ def test_fast_native_validate_backend_cpp():
     assert report.worst.get("direction", 0.0) <= 1e-8
 
 
+def test_axial_v12_cpp_catches_wrong_native_classes(monkeypatch):
+    """Axial V12 must score native classes inside and outside the shadow."""
+    from m1.camera import alpha_of
+    from m1.settings import V5_ANGLE
+    from m3.axial import axial_observer, check_v12
+    from m3.configs import C7_AXIAL
+    from m3.critical import axial_curve_for_observer
+    import m3.axial as axial
+
+    observer = axial_observer(C7_AXIAL)
+    curve = axial_curve_for_observer(observer)
+    passed = check_v12(observer, C7_AXIAL, size=16, backend="cpp")
+    assert passed.passed, passed.detail
+
+    original = axial.trace_pinhole
+
+    def wrong_inside(observer, x, y, **kwargs):
+        ray = original(observer, x, y, **kwargs)
+        if alpha_of(x, y) < curve.alpha - V5_ANGLE:
+            ray.ray_class = "escaped"
+            ray.failure = None
+        return ray
+
+    monkeypatch.setattr(axial, "trace_pinhole", wrong_inside)
+    inside = check_v12(observer, C7_AXIAL, size=16, backend="cpp")
+    assert not inside.passed, inside.detail
+    assert "disagree=" in inside.detail
+    assert "disagree=0" not in inside.detail
+
+    def wrong_outside(observer, x, y, **kwargs):
+        ray = original(observer, x, y, **kwargs)
+        if alpha_of(x, y) > curve.alpha + V5_ANGLE:
+            ray.ray_class = "captured"
+            ray.failure = None
+        return ray
+
+    monkeypatch.setattr(axial, "trace_pinhole", wrong_outside)
+    outside = check_v12(observer, C7_AXIAL, size=16, backend="cpp")
+    assert not outside.passed, outside.detail
+    assert "disagree=" in outside.detail
+    assert "disagree=0" not in outside.detail
+
+
 def test_native_v6_fails_when_horizontal_sign_reversed(monkeypatch):
     """Schwarzschild V5 is even in L, so V6 must score signed native L/E."""
     from m1.configs import CONFIGS
