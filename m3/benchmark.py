@@ -37,9 +37,11 @@ from m1.render_identity import source_commit
 from m1.settings import V3_ANGLE, VALIDATION_ATOL, VALIDATION_RTOL
 from m1.trace import trace_pinhole
 from m2.observer import Event
+from m3.backend import BACKEND_PYTHON, require_backend
 from m3.camera import CartesianObserver
 from m3.geometry import inverse_metric_and_derivatives, kerr_radius
 from m3.integrator import hamiltonian_rhs
+from m3.render import render as ks_render
 from m3.render import trace as ks_trace
 from m3.trace import constants_from_ks, trace_launch
 import m3.integrator as ks_integrator
@@ -256,7 +258,12 @@ def render_band(payload: dict) -> dict:
             else:
                 direction = local_direction(i, j, size, payload["fov"], outward=payload.get("outward", False))
                 result, _g = ks_trace(
-                    camera, direction, payload["rtol"], payload["atol"], chart="kerr-schild",
+                    camera,
+                    direction,
+                    payload["rtol"],
+                    payload["atol"],
+                    chart="kerr-schild",
+                    backend=payload.get("backend", BACKEND_PYTHON),
                 )
                 failure = result.failure
             if result is None or failure or result.ray_class == "unresolved":
@@ -310,10 +317,12 @@ def render_frame(
     beta=None,
     outward: bool = False,
     band_rows: int = 8,
+    backend: str = BACKEND_PYTHON,
 ) -> dict:
     """Render one square frame and return arrays plus timing metrics."""
     if chart not in ("kerr-schild", "boyer-lindquist"):
         raise ValueError("chart must be 'kerr-schild' or 'boyer-lindquist'")
+    backend = require_backend(backend)
     if size < 1:
         raise ValueError("size must be positive")
     bands = []
@@ -333,6 +342,7 @@ def render_frame(
             "model": model,
             "beta": beta,
             "outward": outward,
+            "backend": backend,
             "j0": j0,
             "j1": min(size, j0 + band_rows),
         })
@@ -342,6 +352,61 @@ def render_frame(
     phi = np.full((size, size), np.nan)
     totals = _empty_totals()
     wall_started = time.perf_counter()
+    if backend == "cpp" and chart == "kerr-schild":
+        event = Event(M, a, r_o, theta_o, phi_o, charge)
+        camera = CartesianObserver.from_bl(event, model, beta)
+        data = ks_render(
+            camera,
+            size,
+            fov,
+            chart="kerr-schild",
+            outward=outward,
+            rtol=rtol,
+            atol=atol,
+            backend="cpp",
+            workers=workers,
+        )
+        wall = time.perf_counter() - wall_started
+        pixels = size * size
+        classes = data["ray_class"]
+        n_escaped = int(np.sum(classes == "escaped"))
+        n_captured = int(np.sum(classes == "captured"))
+        n_critical = int(np.sum(classes == "critical"))
+        n_unresolved = int(np.sum(classes == "unresolved"))
+        unresolved = [(int(i), int(j)) for j, i in np.argwhere(classes == "unresolved")]
+        return {
+            "chart": chart,
+            "backend": backend,
+            "size": size,
+            "rtol": rtol,
+            "atol": atol,
+            "workers": workers,
+            "rgb": data["rgb"],
+            "mask": np.array([[class_value(kind) for kind in row] for row in classes], dtype=np.uint8),
+            "theta": data["theta"],
+            "phi": data["phi"],
+            "wall_seconds": wall,
+            "core_seconds": wall * workers,
+            "core_hours": core_hours(wall * workers),
+            "n_pixels": pixels,
+            "n_captured": n_captured,
+            "n_critical": n_critical,
+            "n_escaped": n_escaped,
+            "n_unresolved": n_unresolved,
+            "n_steps": 0,
+            "n_eval": 0,
+            "seconds_per_pixel_wall": per_pixel(wall, pixels),
+            "seconds_per_pixel_core": per_pixel(wall * workers, pixels),
+            "seconds_per_escaped_wall": per_escaped(wall, n_escaped),
+            "seconds_per_escaped_core": per_escaped(wall * workers, n_escaped),
+            "unresolved": unresolved,
+            "ray_mix": {
+                "escaped": n_escaped,
+                "captured": n_captured,
+                "critical": n_critical,
+                "unresolved": n_unresolved,
+            },
+        }
     if workers == 1:
         iterator = (render_band(band) for band in bands)
         pool = None
@@ -368,6 +433,7 @@ def render_frame(
     n_escaped = totals["n_escaped"]
     return {
         "chart": chart,
+        "backend": backend,
         "size": size,
         "rtol": rtol,
         "atol": atol,
@@ -400,7 +466,15 @@ def render_frame(
     }
 
 
-def render_configuration_frame(cfg: Configuration, size: int, rtol: float, atol: float, workers: int, chart: str) -> dict:
+def render_configuration_frame(
+    cfg: Configuration,
+    size: int,
+    rtol: float,
+    atol: float,
+    workers: int,
+    chart: str,
+    backend: str = BACKEND_PYTHON,
+) -> dict:
     frame = render_frame(
         chart=chart,
         size=size,
@@ -415,6 +489,7 @@ def render_configuration_frame(cfg: Configuration, size: int, rtol: float, atol:
         phi_o=cfg.phi_o,
         charge=cfg.charge,
         model=_camera_model(cfg),
+        backend=backend,
     )
     frame["name"] = cfg.name
     return frame
@@ -507,12 +582,15 @@ def calibrate_cheap(
     workers: int,
     configs: tuple[str, ...] = CALIBRATION_CONFIGS,
     candidates: tuple[dict, ...] = CHEAP_CANDIDATES,
+    backend: str = BACKEND_PYTHON,
 ) -> dict:
     """Sweep Cartesian cheap candidates against the Cartesian tight reference."""
     tight_frames = {}
     tight_metrics = {}
     for name in configs:
-        frame = render_configuration_frame(CONFIGS[name], size, TIGHT["rtol"], TIGHT["atol"], workers, "kerr-schild")
+        frame = render_configuration_frame(
+            CONFIGS[name], size, TIGHT["rtol"], TIGHT["atol"], workers, "kerr-schild", backend
+        )
         tight_frames[name] = frame
         tight_metrics[name] = public_metrics(frame)
     rows = []
@@ -523,7 +601,7 @@ def calibrate_cheap(
         core = 0.0
         for name in configs:
             cheap = render_configuration_frame(
-                CONFIGS[name], size, candidate["rtol"], candidate["atol"], workers, "kerr-schild",
+                CONFIGS[name], size, candidate["rtol"], candidate["atol"], workers, "kerr-schild", backend
             )
             comparison = compare_frames(cheap, tight_frames[name])
             comparisons[name] = {
@@ -569,11 +647,12 @@ def matched_runs(
     rtol: float,
     atol: float,
     configs: tuple[str, ...] = CONFIG_ORDER,
+    backend: str = BACKEND_PYTHON,
 ) -> dict:
     rows = []
     for name in configs:
         cfg = CONFIGS[name]
-        ks = render_configuration_frame(cfg, size, rtol, atol, workers, "kerr-schild")
+        ks = render_configuration_frame(cfg, size, rtol, atol, workers, "kerr-schild", backend)
         bl = render_configuration_frame(cfg, size, rtol, atol, workers, "boyer-lindquist")
         comparison = compare_frames(ks, bl)
         rows.append({
@@ -943,7 +1022,9 @@ def _m2_view(name: str) -> dict:
     raise KeyError(name)
 
 
-def render_m2_view(view: dict, size: int, rtol: float, atol: float, workers: int) -> dict:
+def render_m2_view(
+    view: dict, size: int, rtol: float, atol: float, workers: int, backend: str = BACKEND_PYTHON
+) -> dict:
     frame = render_frame(
         chart="kerr-schild",
         size=size,
@@ -951,6 +1032,7 @@ def render_m2_view(view: dict, size: int, rtol: float, atol: float, workers: int
         rtol=rtol,
         atol=atol,
         workers=workers,
+        backend=backend,
         M=view["M"],
         a=view["a"],
         r_o=view["r"],
@@ -973,14 +1055,15 @@ def estimate_m2_production(
     tight: dict,
     sample_names: tuple[str, ...] = M2_SAMPLE_NAMES,
     full_size: int = 1024,
+    backend: str = BACKEND_PYTHON,
 ) -> dict:
     """Estimate the 17-view #19 production cost from a representative sample."""
     cheap_rows = []
     tight_rows = []
     for name in sample_names:
         view = _m2_view(name)
-        cheap_frame = render_m2_view(view, size, cheap["rtol"], cheap["atol"], workers)
-        tight_frame = render_m2_view(view, size, tight["rtol"], tight["atol"], workers)
+        cheap_frame = render_m2_view(view, size, cheap["rtol"], cheap["atol"], workers, backend)
+        tight_frame = render_m2_view(view, size, tight["rtol"], tight["atol"], workers, backend)
         cheap_rows.append(public_metrics(cheap_frame) | {"note": view["note"], "outward": view["outward"]})
         tight_rows.append(public_metrics(tight_frame) | {"note": view["note"], "outward": view["outward"]})
     scale = (full_size / size) ** 2
@@ -1258,7 +1341,9 @@ def run_benchmark(
     full_config: str = "C0",
     m2_size: int | None = None,
     skip_1024: bool = False,
+    backend: str = BACKEND_PYTHON,
 ) -> dict:
+    backend = require_backend(backend)
     workers = default_workers(workers)
     cache_state = (
         "cold process start; no field-archive resume; frames rendered in memory only"
@@ -1290,6 +1375,7 @@ def run_benchmark(
         workers=workers,
         configs=calibration_configs,
         candidates=candidates,
+        backend=backend,
     )
     if calibration["chosen"] is None:
         cheap = {"name": "tight-fallback", "rtol": TIGHT["rtol"], "atol": TIGHT["atol"]}
@@ -1311,6 +1397,7 @@ def run_benchmark(
         rtol=cheap["rtol"],
         atol=cheap["atol"],
         configs=configs,
+        backend=backend,
     )
     matched["calibration_tight_core_seconds"] = tight_core
 
@@ -1318,7 +1405,7 @@ def run_benchmark(
     if not skip_1024:
         print(f"rendering measured {full_size}² {full_config}", file=sys.stderr, flush=True)
         cfg = CONFIGS[full_config]
-        ks = render_configuration_frame(cfg, full_size, cheap["rtol"], cheap["atol"], workers, "kerr-schild")
+        ks = render_configuration_frame(cfg, full_size, cheap["rtol"], cheap["atol"], workers, "kerr-schild", backend)
         bl = render_configuration_frame(cfg, full_size, cheap["rtol"], cheap["atol"], workers, "boyer-lindquist")
         measured_full = {
             "name": full_config,
@@ -1346,6 +1433,7 @@ def run_benchmark(
         tight=TIGHT,
         sample_names=sample_names,
         full_size=full_size,
+        backend=backend,
     )
     ks_slower = []
     for row in matched["configs"]:
@@ -1368,6 +1456,7 @@ def run_benchmark(
         assessment += f" Mean KS/BL wall-time ratio on the short matched runs is {ratio:.3f}."
     payload = {
         "issue": 35,
+        "backend": backend,
         "hardware": hardware,
         "calibration": calibration,
         "cheap": cheap,
@@ -1422,6 +1511,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--full-size", type=int, default=1024)
     parser.add_argument("--full-config", default="C0")
     parser.add_argument("--skip-1024", action="store_true")
+    parser.add_argument("--backend", choices=("python", "cpp"), default="python")
     parser.add_argument("--output", type=Path, default=ROOT / "reports" / "m3_timing.md")
     parser.add_argument("--json", type=Path, default=ROOT / "reports" / "m3_timing.json")
     args = parser.parse_args(argv)
@@ -1434,6 +1524,7 @@ def main(argv: list[str] | None = None) -> int:
         full_config=args.full_config,
         m2_size=args.m2_size,
         skip_1024=args.skip_1024,
+        backend=args.backend,
     )
     write_reports(payload, args.output, args.json)
     print(write_markdown(payload), end="")

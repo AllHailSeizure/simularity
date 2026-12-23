@@ -23,6 +23,8 @@ from m1.potentials import RayClass
 from m1.render_identity import repository_root, source_commit
 from m1.settings import VALIDATION_ATOL, VALIDATION_RTOL
 from m2.observer import Observer
+from m3.backend import BACKEND_PYTHON, default_workers, require_backend, results_from_batch, trace_batch
+from m3.backend import trace_observer as backend_trace_observer
 from m3.camera import CartesianObserver
 from m3.integrator import SCIPY_VERSION
 from m3.trace import (
@@ -31,7 +33,6 @@ from m3.trace import (
     CHARTS,
     CartesianTraceResult,
     _as_cartesian_observer,
-    trace_observer,
 )
 
 FIELDS = ("theta", "phi", "g", "g4", "temperature_ratio")
@@ -61,12 +62,14 @@ def trace(
     handoff_r: float | None = None,
     sample_captured: bool = False,
     nfev_max: int = 250_000,
+    backend: str = BACKEND_PYTHON,
 ):
     """Trace one camera ray. Returns ``(result, g)`` with ``g`` masked unless escaped."""
     if chart not in CHARTS:
         raise ValueError("chart must be 'kerr-schild' or 'boyer-lindquist'")
+    backend = require_backend(backend)
     try:
-        result = trace_observer(
+        result = backend_trace_observer(
             observer,
             direction,
             chart=chart,
@@ -75,6 +78,7 @@ def trace(
             handoff_r=handoff_r,
             sample_captured=sample_captured,
             nfev_max=nfev_max,
+            backend=backend,
         )
     except (ArithmeticError, RuntimeError, ValueError, np.linalg.LinAlgError) as err:
         result = CartesianTraceResult("unresolved", failure=str(err), chart=chart)
@@ -132,6 +136,7 @@ def render_identity(
     rtol: float,
     atol: float,
     handoff_r: float | None,
+    backend: str = BACKEND_PYTHON,
 ) -> dict:
     return {
         "schema": 1,
@@ -139,6 +144,7 @@ def render_identity(
         "code": _m3_code_identity(),
         "scipy": SCIPY_VERSION,
         "chart": chart,
+        "backend": backend,
         "camera": _camera_identity(observer),
         "size": size,
         "fov": fov,
@@ -162,17 +168,62 @@ def render(
     rtol=VALIDATION_RTOL,
     atol=VALIDATION_ATOL,
     handoff_r: float | None = None,
+    backend: str = BACKEND_PYTHON,
+    workers: int | None = None,
 ):
     if not 0 < fov < pi or size < 1:
         raise ValueError("expected a positive size and 0 < fov < pi")
     if chart not in CHARTS:
         raise ValueError("chart must be 'kerr-schild' or 'boyer-lindquist'")
+    backend = require_backend(backend)
     camera = observer if chart == CHART_BOYER_LINDQUIST else _as_cartesian_observer(observer)
     shape = (size, size)
     arrays = {k: np.full(shape, np.nan) for k in FIELDS}
     arrays["ray_class"] = np.empty(shape, dtype="U10")
     arrays["rgb"] = np.empty((*shape, 3), dtype=np.uint8)
     sign = 1 if outward else -1
+    if backend == "cpp" and chart == CHART_KERR_SCHILD:
+        directions = np.empty((size * size, 3), dtype=float)
+        index = 0
+        for j, i in np.ndindex(shape):
+            x, y = pinhole_xy(i, j, size, size, fov)
+            n = np.array([sign, -y, -sign * x], dtype=float)
+            directions[index] = n / np.linalg.norm(n)
+            index += 1
+        batch = trace_batch(
+            camera,
+            directions,
+            workers=default_workers(workers),
+            rtol=rtol,
+            atol=atol,
+            handoff_r=handoff_r,
+            backend=backend,
+        )
+        rays = results_from_batch(batch)
+        index = 0
+        for j, i in np.ndindex(shape):
+            ray = rays[index]
+            g = 1.0 / ray.E if ray.ray_class == "escaped" and ray.E else np.nan
+            if ray.failure or (
+                ray.ray_class == "escaped"
+                and (
+                    ray.theta is None
+                    or ray.phi is None
+                    or ray.E <= 0.0
+                    or not np.isfinite([ray.theta, ray.phi, ray.E]).all()
+                )
+            ):
+                ray.ray_class = "unresolved"
+                g = np.nan
+            arrays["ray_class"][j, i] = ray.ray_class
+            arrays["rgb"][j, i] = sky_colour(ray.theta, ray.phi, ray.ray_class)
+            if ray.ray_class == "escaped":
+                for key, value in zip(FIELDS, (ray.theta, ray.phi, g, g**4, g)):
+                    arrays[key][j, i] = value
+            index += 1
+        return arrays
+    if workers is not None:
+        default_workers(workers)
     for j, i in np.ndindex(shape):
         x, y = pinhole_xy(i, j, size, size, fov)
         n = np.array([sign, -y, -sign * x])
@@ -183,6 +234,7 @@ def render(
             atol,
             chart=chart,
             handoff_r=handoff_r,
+            backend=backend,
         )
         arrays["ray_class"][j, i] = ray.ray_class
         arrays["rgb"][j, i] = sky_colour(ray.theta, ray.phi, ray.ray_class)
@@ -204,6 +256,8 @@ def export(
     atol=VALIDATION_ATOL,
     handoff_r: float | None = None,
     resume=True,
+    backend: str = BACKEND_PYTHON,
+    workers: int | None = None,
 ):
     """Write a masked float64 archive whose identity includes chart and charge."""
     folder = Path(directory)
@@ -218,6 +272,7 @@ def export(
         rtol=rtol,
         atol=atol,
         handoff_r=handoff_r,
+        backend=backend,
     )
     key = json.dumps(identity, sort_keys=True)
     data = None
@@ -235,6 +290,8 @@ def export(
             rtol=rtol,
             atol=atol,
             handoff_r=handoff_r,
+            backend=backend,
+            workers=workers,
         )
         temp = folder / "pending.npz"
         np.savez_compressed(temp, identity=key, **data)

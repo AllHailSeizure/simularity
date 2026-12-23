@@ -32,11 +32,12 @@ from m1.settings import (
     VALIDATION_RTOL,
 )
 from m2.observer import Event
+from m3.backend import BACKEND_PYTHON, require_backend, trace_launch
 from m3.camera import CartesianObserver
 from m3.configs import AXIAL_CONFIGS, C7_AXIAL, C7_INCLINATION_SEQUENCE_DEG
 from m3.critical import AxialCriticalCurve, axial_curve_for_observer, axial_shadow_angle
 from m3.geometry import Geometry
-from m3.trace import constants_from_ks, trace_launch
+from m3.trace import constants_from_ks
 from reference.kerr import sky_axial_pinhole
 
 # Modest samples keep the unit tests inside the pull-request budget.
@@ -98,10 +99,19 @@ def pinhole_view(x: float, y: float, *, outward: bool = False) -> np.ndarray:
     return direction / np.linalg.norm(direction)
 
 
-def trace_pinhole(observer: CartesianObserver, x: float, y: float, *, rtol: float, atol: float, handoff_r: float | None = None):
+def trace_pinhole(
+    observer: CartesianObserver,
+    x: float,
+    y: float,
+    *,
+    rtol: float,
+    atol: float,
+    handoff_r: float | None = None,
+    backend: str = BACKEND_PYTHON,
+):
     launch = observer.launch(pinhole_view(x, y))
     return trace_launch(
-        observer, launch.p_cov, rtol=rtol, atol=atol, handoff_r=handoff_r
+        observer, launch.p_cov, rtol=rtol, atol=atol, handoff_r=handoff_r, backend=backend
     )
 
 
@@ -222,7 +232,9 @@ def _unrolled_pixel(observer: CartesianObserver, x: float, y: float) -> tuple[fl
     return x * cosine - y * sine, x * sine + y * cosine
 
 
-def check_v3(observer: CartesianObserver, *, south: bool, dps: int = 25) -> CheckResult:
+def check_v3(
+    observer: CartesianObserver, *, south: bool, dps: int = 25, backend: str = BACKEND_PYTHON
+) -> CheckResult:
     """Escaped axial rays against the independent axial quadrature."""
     worst = 0.0
     failures = []
@@ -230,7 +242,7 @@ def check_v3(observer: CartesianObserver, *, south: bool, dps: int = 25) -> Chec
     south = _observer_is_south(observer, south)
     for x, y in V3_PIXELS:
         ray = trace_pinhole(
-            observer, x, y, rtol=VALIDATION_RTOL, atol=VALIDATION_ATOL
+            observer, x, y, rtol=VALIDATION_RTOL, atol=VALIDATION_ATOL, backend=backend
         )
         x_ref, y_ref = _unrolled_pixel(observer, x, y)
         reference = sky_axial_pinhole(
@@ -257,7 +269,9 @@ def check_v3(observer: CartesianObserver, *, south: bool, dps: int = 25) -> Chec
     return CheckResult("V3", passed, detail)
 
 
-def check_v4(observer: CartesianObserver, *, south: bool, dps: int = 25) -> CheckResult:
+def check_v4(
+    observer: CartesianObserver, *, south: bool, dps: int = 25, backend: str = BACKEND_PYTHON
+) -> CheckResult:
     """Near-edge sky error at the loose and tight validation tolerances."""
     curve = axial_curve_for_observer(observer)
     geometry = observer.geometry
@@ -282,8 +296,12 @@ def check_v4(observer: CartesianObserver, *, south: bool, dps: int = 25) -> Chec
                 south=south,
                 charge=geometry.charge,
             )
-            loose = trace_pinhole(observer, x, y, rtol=V4_RTOL_LOOSE, atol=VALIDATION_ATOL)
-            tight = trace_pinhole(observer, x, y, rtol=V4_RTOL_TIGHT, atol=VALIDATION_ATOL)
+            loose = trace_pinhole(
+                observer, x, y, rtol=V4_RTOL_LOOSE, atol=VALIDATION_ATOL, backend=backend
+            )
+            tight = trace_pinhole(
+                observer, x, y, rtol=V4_RTOL_TIGHT, atol=VALIDATION_ATOL, backend=backend
+            )
             checked += 1
             bound = V4_ANGLE_AT_0_1_DEG * (0.1 / delta_deg)
             if (
@@ -340,7 +358,9 @@ def _constraint_measures(observer: CartesianObserver, ray) -> tuple[float, float
     return k_rel, k_abs / scale, abs(ray.K) / scale, ray.diagnostics.null_max / (energy * energy)
 
 
-def check_v10_v11(observer: CartesianObserver) -> tuple[CheckResult, CheckResult]:
+def check_v10_v11(
+    observer: CartesianObserver, *, backend: str = BACKEND_PYTHON
+) -> tuple[CheckResult, CheckResult]:
     """Carter and null residuals on the V3 sample, at the M1 thresholds."""
     k_bad = 0
     h_bad = 0
@@ -348,7 +368,9 @@ def check_v10_v11(observer: CartesianObserver) -> tuple[CheckResult, CheckResult
     worst_note = ""
     n = 0
     for x, y in V3_PIXELS:
-        ray = trace_pinhole(observer, x, y, rtol=VALIDATION_RTOL, atol=VALIDATION_ATOL)
+        ray = trace_pinhole(
+            observer, x, y, rtol=VALIDATION_RTOL, atol=VALIDATION_ATOL, backend=backend
+        )
         if ray.ray_class != "escaped":
             k_bad += 1
             h_bad += 1
@@ -386,6 +408,7 @@ def check_v12(
     *,
     rtol: float = 1e-10,
     atol: float = 1e-12,
+    backend: str = BACKEND_PYTHON,
 ) -> CheckResult:
     """Class mask against the circular curve, plus the unresolved-population rule."""
     curve = axial_curve_for_observer(observer)
@@ -404,7 +427,7 @@ def check_v12(
                 disagree += 1
             if classified == RayClass.CAPTURED.value:
                 continue
-            ray = trace_pinhole(observer, x, y, rtol=rtol, atol=atol)
+            ray = trace_pinhole(observer, x, y, rtol=rtol, atol=atol, backend=backend)
             if ray.ray_class == "unresolved" or ray.failure:
                 unresolved.append((i, j, alpha))
     pixels = size * size
@@ -424,6 +447,7 @@ def inclination_sequence(
     rtol: float = 1e-12,
     atol: float = 1e-13,
     n_psi: int = 8,
+    backend: str = BACKEND_PYTHON,
 ) -> list[dict]:
     """Compare near-axis C7 cameras with the exact axial view.
 
@@ -434,7 +458,7 @@ def inclination_sequence(
     axial = axial_observer(C7_AXIAL)
     axial_curve = axial_shadow_angle(C7_AXIAL.M, C7_AXIAL.a, C7_AXIAL.r_o, C7_AXIAL.charge)
     axial_rays = {
-        pixel: trace_pinhole(axial, pixel[0], pixel[1], rtol=rtol, atol=atol)
+        pixel: trace_pinhole(axial, pixel[0], pixel[1], rtol=rtol, atol=atol, backend=backend)
         for pixel in CONVERGENCE_PIXELS
     }
     rows = []
@@ -460,7 +484,9 @@ def inclination_sequence(
             radii = shadow_radii(observer, n_psi)
             sky_gap = 0.0
             for pixel, axial_ray in axial_rays.items():
-                ray = trace_pinhole(observer, pixel[0], pixel[1], rtol=rtol, atol=atol)
+                ray = trace_pinhole(
+                    observer, pixel[0], pixel[1], rtol=rtol, atol=atol, backend=backend
+                )
                 if (
                     ray.ray_class != "escaped"
                     or axial_ray.ray_class != "escaped"
@@ -499,18 +525,19 @@ def format_inclination_sequence(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def run_axial_checks(cfg: Configuration = C7_AXIAL) -> list[CheckResult]:
+def run_axial_checks(cfg: Configuration = C7_AXIAL, *, backend: str = BACKEND_PYTHON) -> list[CheckResult]:
     """Score the exact axial view with the milestone-1 V3–V5 and V10–V12 limits."""
+    backend = require_backend(backend)
     observer = axial_observer(cfg)
     south = cfg.theta_o == math.pi
     results = [
         check_circular_shadow(observer),
-        check_v3(observer, south=south),
-        check_v4(observer, south=south),
+        check_v3(observer, south=south, backend=backend),
+        check_v4(observer, south=south, backend=backend),
         check_v5(observer),
     ]
-    results.extend(check_v10_v11(observer))
-    results.append(check_v12(observer, cfg))
+    results.extend(check_v10_v11(observer, backend=backend))
+    results.append(check_v12(observer, cfg, backend=backend))
     return results
 
 
