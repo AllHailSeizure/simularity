@@ -35,6 +35,7 @@ _PLANCK_WIEN_CUTOFF = 700.0
 # ∫_0^∞ x^3 / (e^x - 1) dx = π^4 / 15.
 _PLANCK_X_INTEGRAL = math.pi ** 4 / 15.0
 _PLANCK_CUMULATIVE_SWITCH = 2.0
+_PLANCK_NARROW_WIDTH = 1.0
 _PLANCK_GL_NODES, _PLANCK_GL_WEIGHTS = np.polynomial.legendre.leggauss(64)
 
 
@@ -202,12 +203,21 @@ def _planck_tail_integral(x: float) -> float:
     return total
 
 
+def _planck_interval_integral(lo: float, hi: float) -> float:
+    """``∫_lo^hi t^3 / (e^t - 1) dt`` by Gauss–Legendre quadrature."""
+    if not hi > lo:
+        return 0.0
+    mid = 0.5 * (hi + lo)
+    half = 0.5 * (hi - lo)
+    nodes = mid + half * _PLANCK_GL_NODES
+    return half * float(np.dot(_PLANCK_GL_WEIGHTS, _planck_x_shape(nodes)))
+
+
 def _planck_low_integral(x: float) -> float:
     """``∫_0^x t^3 / (e^t - 1) dt`` by Gauss–Legendre quadrature."""
     if x <= 0.0:
         return 0.0
-    nodes = 0.5 * x * (_PLANCK_GL_NODES + 1.0)
-    return 0.5 * x * float(np.dot(_PLANCK_GL_WEIGHTS, _planck_x_shape(nodes)))
+    return _planck_interval_integral(0.0, x)
 
 
 def _planck_cumulative(x: float) -> float:
@@ -228,7 +238,18 @@ def planck_band_fraction(x_min: float, x_max: float) -> float:
     hi = min(float(x_max), _PLANCK_WIEN_CUTOFF)
     if not hi > lo:
         return 0.0
-    fraction = (_planck_cumulative(hi) - _planck_cumulative(lo)) / _PLANCK_X_INTEGRAL
+    if hi - lo <= _PLANCK_NARROW_WIDTH:
+        # A narrow interval, including a short Wien-tail slice, is integrated
+        # directly so subtracting two nearly equal tail values cannot cancel.
+        integral = _planck_interval_integral(lo, hi)
+    elif lo >= _PLANCK_CUMULATIVE_SWITCH:
+        # Both bounds sit in the Wien tail, where the cumulative integrals
+        # have already rounded to the bolometric total. Subtract the tails
+        # directly so a representable band fraction is not cancelled away.
+        integral = _planck_tail_integral(lo) - _planck_tail_integral(hi)
+    else:
+        integral = _planck_cumulative(hi) - _planck_cumulative(lo)
+    fraction = integral / _PLANCK_X_INTEGRAL
     return min(max(fraction, 0.0), 1.0)
 
 

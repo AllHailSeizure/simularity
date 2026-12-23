@@ -265,7 +265,7 @@ def _quad_band_fraction(x_min, x_max):
     hi = min(float(x_max), 700.0)
     if not hi > lo:
         return 0.0
-    value, _ = quad(_planck_x_shape, lo, hi, epsabs=1e-14, limit=1000)
+    value, _ = quad(_planck_x_shape, lo, hi, epsabs=0.0, epsrel=1e-12, limit=1000)
     return value / total
 
 
@@ -357,6 +357,39 @@ def test_continuum_band_narrow_and_wide_limits():
     expected_g = _quad_band_fraction(0.02 / (0.8 * temperature), 10.0 / (0.8 * temperature))
     assert np.all(band_g / pixel_g == pytest.approx(expected_g, rel=1e-12, abs=1e-14))
     assert np.all(band_g <= pixel_g * (1.0 + 1e-12))
+
+
+def test_wien_tail_band_fraction_avoids_cumulative_cancellation():
+    far = planck_band_fraction(50.0, 100.0)
+    far_expected = _quad_band_fraction(50.0, 100.0)
+    assert far_expected == pytest.approx(3.94444e-18, rel=1e-5)
+    assert far == pytest.approx(far_expected, rel=1e-10, abs=0.0)
+    assert far > 0.0
+
+    near = planck_band_fraction(45.0, 46.0)
+    near_expected = _quad_band_fraction(45.0, 46.0)
+    assert near == pytest.approx(near_expected, rel=1e-10, abs=0.0)
+
+    close = planck_band_fraction(50.0, 50.0 + 1.0e-8)
+    close_expected = _quad_band_fraction(50.0, 50.0 + 1.0e-8)
+    assert close == pytest.approx(close_expected, rel=1e-10, abs=0.0)
+    assert close > 0.0
+
+    temperature = 0.01
+    disc, hit_map, scale, pixel_bolo = _scaled_continuum_map(temperature, redshift=1.0)
+    # x = E / T = 50–100 for this cold continuum band.
+    band = energy_band_map(
+        hit_map,
+        0.50,
+        1.00,
+        disc=disc,
+        kind="continuum",
+        temperature_scale=scale,
+        angular_law="isotropic",
+    )
+    assert np.all(band / pixel_bolo == pytest.approx(far_expected, rel=1e-10, abs=0.0))
+    assert np.all(band > 0.0)
+    assert np.all(band <= pixel_bolo * (1.0 + 1e-12))
 
 
 def test_line_band_map_selects_redshift_window():
