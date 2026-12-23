@@ -91,6 +91,7 @@ class CartesianDiagnostics:
     e0: float = 0.0
     l0: float = 0.0
     q0: float = 0.0
+    r_min: float = math.inf
 
 
 @dataclass
@@ -219,6 +220,10 @@ def _sample_conservation(
     diag.null_max = max(diag.null_max, abs(null))
     diag.e_max_abs = max(diag.e_max_abs, abs(energy - diag.e0))
     diag.l_max_abs = max(diag.l_max_abs, abs(angular - diag.l0))
+    try:
+        diag.r_min = min(diag.r_min, kerr_radius_of(geometry, state))
+    except ValueError:
+        pass
     if q_of_state is not None:
         try:
             q_now = float(q_of_state(state))

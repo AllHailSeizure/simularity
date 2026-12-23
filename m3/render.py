@@ -23,7 +23,15 @@ from m1.potentials import RayClass
 from m1.render_identity import repository_root, source_commit
 from m1.settings import VALIDATION_ATOL, VALIDATION_RTOL
 from m2.observer import Observer
-from m3.backend import BACKEND_PYTHON, default_workers, require_backend, results_from_batch, trace_batch
+from m3.backend import (
+    BACKEND_CPP,
+    BACKEND_PYTHON,
+    default_workers,
+    native_module,
+    require_backend,
+    results_from_batch,
+    trace_batch,
+)
 from m3.backend import trace_observer as backend_trace_observer
 from m3.camera import CartesianObserver
 from m3.integrator import SCIPY_VERSION
@@ -49,6 +57,23 @@ def _m3_code_identity() -> str:
         digest.update(b"\0")
         digest.update(path.read_bytes())
         digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _native_engine_identity() -> str:
+    """Hash the loaded native extension so a rebuilt C++ engine invalidates caches."""
+    import hashlib
+
+    native = native_module()
+    path = getattr(native, "__file__", None)
+    if not path:
+        raise RuntimeError("backend='cpp' requires a loadable m3._native extension")
+    digest = hashlib.sha256()
+    digest.update(Path(path).name.encode())
+    digest.update(b"\0")
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
     return digest.hexdigest()
 
 
@@ -138,7 +163,7 @@ def render_identity(
     handoff_r: float | None,
     backend: str = BACKEND_PYTHON,
 ) -> dict:
-    return {
+    identity = {
         "schema": 1,
         "commit": source_commit(),
         "code": _m3_code_identity(),
@@ -156,6 +181,9 @@ def render_identity(
         "intensity_inf": 1.0,
         "temperature_inf": 1.0,
     }
+    if backend == BACKEND_CPP:
+        identity["native"] = _native_engine_identity()
+    return identity
 
 
 def render(

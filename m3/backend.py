@@ -105,6 +105,7 @@ def result_from_native(payload: dict, *, chart: str = CHART_KERR_SCHILD) -> Cart
             e0=float(raw["e0"]),
             l0=float(raw["l0"]),
             q0=float(raw["q0"]),
+            r_min=float(raw["r_min"]) if "r_min" in raw else math.inf,
         )
     turn = _optional_float(payload.get("turn"))
     return CartesianTraceResult(
@@ -127,6 +128,7 @@ def result_from_native(payload: dict, *, chart: str = CHART_KERR_SCHILD) -> Cart
         sample_state=None
         if payload.get("sample_state") is None
         else np.asarray(payload["sample_state"], dtype=float),
+        r_min=_optional_float(payload.get("r_min")),
     )
 
 
@@ -155,7 +157,10 @@ def _result_from_batch_row(batch: dict, index: int) -> CartesianTraceResult:
                 e_max_abs=float(_batch_value(batch, "e_max_abs", index, 0.0)),
                 l_max_abs=float(_batch_value(batch, "l_max_abs", index, 0.0)),
                 q_max_abs=float(_batch_value(batch, "q_max_abs", index, 0.0)),
+                r_min=float(_batch_value(batch, "r_min", index, math.inf)),
             )
+            if not math.isfinite(diagnostics.r_min):
+                diagnostics.r_min = math.inf
     failure = _batch_value(batch, "failure", index, None)
     if failure is not None:
         failure = str(failure)
@@ -172,6 +177,7 @@ def _result_from_batch_row(batch: dict, index: int) -> CartesianTraceResult:
         Q=float(_batch_value(batch, "Q", index, 0.0)),
         K=float(_batch_value(batch, "K", index, 0.0)),
         chart=CHART_KERR_SCHILD,
+        r_min=_optional_float(_batch_value(batch, "r_min", index, None)),
     )
 
 
@@ -311,7 +317,7 @@ def trace_batch(
                 dtype=float,
             ),
             "r_min": np.array(
-                [nan if ray.turn is None else ray.turn for ray in rays],
+                [nan if ray.r_min is None else ray.r_min for ray in rays],
                 dtype=float,
             ),
             "turn": np.array([nan if ray.turn is None else ray.turn for ray in rays], dtype=float),

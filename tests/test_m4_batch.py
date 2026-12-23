@@ -144,6 +144,104 @@ def test_cpp_render_matches_python_classes_on_a_tiny_frame():
         assert great_circle(python["theta"][j, i], python["phi"][j, i], cpp["theta"][j, i], cpp["phi"][j, i]) < V3_ANGLE
 
 
+def _unit(direction):
+    packed = np.asarray(direction, dtype=float)
+    return packed / np.linalg.norm(packed)
+
+
+def _assert_optional_close(left, right, *, abs_tol):
+    if np.isnan(left) or np.isnan(right):
+        assert np.isnan(left) and np.isnan(right)
+        return
+    assert left == pytest.approx(right, abs=abs_tol, rel=0.0)
+
+
+@pytest.mark.parametrize(
+    "label,camera_factory,direction,sample_captured",
+    [
+        ("outward-curved", _camera, [1.0, 0.0, 0.0], False),
+        ("inward-turning-curved", _camera, [-0.35, 0.45, 0.8215838362577492], False),
+        ("captured", _camera, [-1.0, 0.0, 0.0], False),
+        ("captured-sampled", _camera, [-1.0, 0.0, 0.0], True),
+        (
+            "flat-space",
+            lambda: CartesianObserver.from_bl(Event(0.0, 0.0, 50.0), "zamo"),
+            [1.0, 0.0, 0.0],
+            False,
+        ),
+    ],
+)
+def test_python_and_cpp_batches_share_r_min_and_turn(label, camera_factory, direction, sample_captured):
+    camera = camera_factory()
+    packed = _unit(direction)
+    python = trace_batch(
+        camera,
+        packed,
+        backend="python",
+        sample_captured=sample_captured,
+        rtol=1e-10,
+        atol=1e-12,
+    )
+    cpp = trace_batch(
+        camera,
+        packed,
+        backend="cpp",
+        workers=1,
+        sample_captured=sample_captured,
+        rtol=1e-10,
+        atol=1e-12,
+    )
+    assert python["ray_class"][0] == cpp["ray_class"][0]
+    _assert_optional_close(python["turn"][0], cpp["turn"][0], abs_tol=1e-10)
+    _assert_optional_close(python["r_min"][0], cpp["r_min"][0], abs_tol=1e-8)
+    if label == "outward-curved":
+        assert python["ray_class"][0] == "escaped"
+        assert np.isnan(python["turn"][0]) and np.isnan(cpp["turn"][0])
+        assert python["r_min"][0] == pytest.approx(camera.r, abs=1e-12)
+        assert cpp["r_min"][0] == pytest.approx(camera.r, abs=1e-12)
+    elif label == "inward-turning-curved":
+        assert python["ray_class"][0] == "escaped"
+        assert np.isfinite(python["turn"][0]) and np.isfinite(cpp["turn"][0])
+        assert np.isfinite(python["r_min"][0]) and np.isfinite(cpp["r_min"][0])
+        assert python["r_min"][0] == pytest.approx(python["turn"][0], abs=1e-8)
+    elif label == "captured":
+        assert python["ray_class"][0] == "captured"
+        assert np.isnan(python["turn"][0]) and np.isnan(cpp["turn"][0])
+        assert np.isnan(python["r_min"][0]) and np.isnan(cpp["r_min"][0])
+    elif label == "captured-sampled":
+        assert python["ray_class"][0] == "captured"
+        assert np.isnan(python["turn"][0]) and np.isnan(cpp["turn"][0])
+        assert np.isfinite(python["r_min"][0]) and np.isfinite(cpp["r_min"][0])
+    elif label == "flat-space":
+        assert python["ray_class"][0] == "escaped"
+        assert np.isnan(python["turn"][0]) and np.isnan(cpp["turn"][0])
+        assert python["r_min"][0] == pytest.approx(camera.r, abs=1e-12)
+        assert cpp["r_min"][0] == pytest.approx(camera.r, abs=1e-12)
+
+
+def test_cpp_render_identity_changes_with_native_fingerprint(monkeypatch):
+    from m3.render import render_identity
+
+    camera = _camera()
+    kwargs = dict(
+        chart="kerr-schild",
+        outward=False,
+        rtol=1e-10,
+        atol=1e-12,
+        handoff_r=None,
+    )
+    python_identity = render_identity(camera, 4, math.pi / 2, backend="python", **kwargs)
+    assert "native" not in python_identity
+    cpp_identity = render_identity(camera, 4, math.pi / 2, backend="cpp", **kwargs)
+    assert isinstance(cpp_identity["native"], str) and len(cpp_identity["native"]) == 64
+    monkeypatch.setattr("m3.render._native_engine_identity", lambda: "0" * 64)
+    changed = render_identity(camera, 4, math.pi / 2, backend="cpp", **kwargs)
+    assert changed["native"] == "0" * 64
+    assert changed != cpp_identity
+    unchanged_python = render_identity(camera, 4, math.pi / 2, backend="python", **kwargs)
+    assert unchanged_python == python_identity
+
+
 def test_python_backend_batch_stays_independent():
     camera = _camera()
     batch = trace_batch(camera, _directions(), backend="python", rtol=1e-10, atol=1e-12)
