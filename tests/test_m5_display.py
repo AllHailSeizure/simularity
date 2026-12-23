@@ -21,6 +21,7 @@ from m5.display import (
     mosaic,
     observed_temperature_map,
     order_map,
+    peak_dimensionless_temperature,
     png_is_valid,
     redshift_map,
     resolve_temperature_scale,
@@ -29,6 +30,7 @@ from m5.display import (
     xyz_to_linear_srgb,
     xyz_to_srgb,
 )
+from m5.flux import effective_temperature
 from m5.observables import DiscHitMap, pinhole_grid
 
 
@@ -109,6 +111,26 @@ def test_fiducial_tmax_sets_peak_observed_temperature_near_g_times_tmax():
         temperature_scale=scaling["scale"],
     )
     assert np.mean(hotter) > np.mean(cooler)
+
+
+def test_temperature_peak_is_independent_of_outer_radius():
+    compact = ThinDisc(1.0, 0.0, 20.0)
+    extended = ThinDisc(1.0, 0.0, 10000.0)
+    compact_peak = peak_dimensionless_temperature(compact)
+    extended_peak = peak_dimensionless_temperature(extended)
+    assert extended_peak == pytest.approx(compact_peak, rel=1e-8)
+    compact_scale = resolve_temperature_scale(compact, t_max=6500.0)
+    extended_scale = resolve_temperature_scale(extended, t_max=6500.0)
+    inner_radius = 9.55
+    compact_inner = compact_scale["scale"] * float(
+        effective_temperature(compact.M, compact.a_star, inner_radius)
+    )
+    extended_inner = extended_scale["scale"] * float(
+        effective_temperature(extended.M, extended.a_star, inner_radius)
+    )
+    assert compact_inner == pytest.approx(6500.0, rel=2e-3)
+    assert extended_inner == pytest.approx(compact_inner, rel=1e-8)
+    assert extended_inner == pytest.approx(6500.0, rel=2e-3)
 
 
 def test_hdr_auto_and_manual_exposure():

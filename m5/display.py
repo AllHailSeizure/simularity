@@ -23,6 +23,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image
+from scipy.optimize import minimize_scalar
 
 from m5.disc import ThinDisc
 from m5.flux import effective_temperature
@@ -270,14 +271,41 @@ def d65_white_srgb() -> np.ndarray:
 
 
 def peak_dimensionless_temperature(disc: ThinDisc, *, mdot: float = 1.0, samples: int = 256) -> float:
-    """Maximum dimensionless ``T_emit ~ F^{1/4}`` on the radiating disc."""
+    """Maximum dimensionless ``T_emit ~ F^{1/4}`` on the radiating disc.
+
+    A logarithmic grid keeps samples dense near ``r_ISCO`` even when
+    ``r_out`` is large. The sampled maximum is then refined with a
+    bounded scalar search on the neighbouring interval.
+    """
     _require_positive("mdot", mdot)
     if samples < 8:
         raise ValueError("temperature peak search requires at least 8 samples")
-    inner = disc.r_isco * (1.0 + 1.0e-6)
-    radii = np.linspace(inner, disc.r_out, samples)
+    outer = float(disc.r_out)
+    inner = min(disc.r_isco * (1.0 + 1.0e-6), outer)
+    if not outer > inner:
+        temperature = float(effective_temperature(disc.M, disc.a_star, outer, mdot=mdot))
+        if temperature <= 0.0:
+            raise ValueError("disc has no positive emission temperature")
+        return temperature
+    radii = np.geomspace(inner, outer, samples)
     temperature = np.asarray(effective_temperature(disc.M, disc.a_star, radii, mdot=mdot), dtype=float)
-    peak = float(np.max(temperature))
+    index = int(np.argmax(temperature))
+    peak = float(temperature[index])
+    left = float(radii[max(index - 1, 0)])
+    right = float(radii[min(index + 1, samples - 1)])
+    if right > left:
+        def _negative_temperature(radius: float) -> float:
+            return -float(effective_temperature(disc.M, disc.a_star, float(radius), mdot=mdot))
+
+        refined = minimize_scalar(
+            _negative_temperature,
+            bounds=(left, right),
+            method="bounded",
+            options={"xatol": 1.0e-12},
+        )
+        candidate = -float(refined.fun)
+        if math.isfinite(candidate):
+            peak = max(peak, candidate)
     if peak <= 0.0:
         raise ValueError("disc has no positive emission temperature")
     return peak
