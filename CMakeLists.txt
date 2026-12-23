@@ -7,8 +7,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # Strict IEEE-754 binary64. Never enable fast-math or flushed contractions.
+# MSVC /fp:strict is the counterpart of GCC/Clang -fno-fast-math with
+# contractions disabled; /fp:precise would still allow some reassociation.
 if(MSVC)
-    add_compile_options(/fp:strict /utf-8)
+    add_compile_options(/fp:strict /utf-8 /EHsc)
+    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _USE_MATH_DEFINES)
 else()
     add_compile_options(-fno-fast-math -ffp-contract=off)
 endif()

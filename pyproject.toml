@@ -33,4 +33,21 @@ cmake.build-type = "Release"
 wheel.packages = ["m1", "m2", "m3", "reference"]
 
 [tool.scikit-build.cmake.define]
-SIMULARITY_BUILD_TESTS = "ON"
+# Wheel builds skip the C++ test binaries; CI still builds them with CTest.
+SIMULARITY_BUILD_TESTS = "OFF"
+
+[tool.cibuildwheel]
+build = "cp311-* cp312-* cp313-*"
+# NumPy/SciPy wheels cover CPython 3.11+ on manylinux, macOS and Windows.
+# Skip musllinux, 32-bit, PyPy and free-threaded interpreters.
+skip = "*-musllinux_* *-win32 *-manylinux_i686 pp* cp3??t-*"
+test-command = "python {project}/scripts/wheel_smoke.py"
+
+[tool.cibuildwheel.linux]
+archs = ["x86_64"]
+
+[tool.cibuildwheel.macos]
+archs = ["native"]
+
+[tool.cibuildwheel.windows]
+archs = ["AMD64"]
