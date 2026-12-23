@@ -171,6 +171,90 @@ def _git_rev(name: str) -> str | None:
     return value or None
 
 
+def logical_cpu_count() -> int:
+    return os.cpu_count() or 1
+
+
+def physical_cpu_count() -> int:
+    """Best-effort physical core count. Falls back to the logical count."""
+    logical = logical_cpu_count()
+    try:
+        cores: set[tuple[str, str]] = set()
+        physical_id = core_id = None
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            lowered = line.lower()
+            if lowered.startswith("physical id"):
+                physical_id = line.split(":", 1)[1].strip()
+            elif lowered.startswith("core id"):
+                core_id = line.split(":", 1)[1].strip()
+            elif not line.strip():
+                if physical_id is not None and core_id is not None:
+                    cores.add((physical_id, core_id))
+                physical_id = core_id = None
+        if physical_id is not None and core_id is not None:
+            cores.add((physical_id, core_id))
+        if cores:
+            return len(cores)
+    except OSError:
+        pass
+    if sys.platform == "darwin":
+        try:
+            value = subprocess.check_output(
+                ["sysctl", "-n", "hw.physicalcpu"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+            ).strip()
+            if value:
+                return max(int(value), 1)
+        except (OSError, subprocess.CalledProcessError, ValueError):
+            pass
+    if sys.platform == "win32":
+        try:
+            value = subprocess.check_output(
+                ["wmic", "cpu", "get", "NumberOfCores"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+            )
+            counts = [int(part) for part in value.split() if part.isdigit()]
+            if counts:
+                return max(sum(counts), 1)
+        except (OSError, subprocess.CalledProcessError, ValueError):
+            pass
+    return logical
+
+
+def compiler_record() -> dict:
+    """Record the C++ compiler used for the native engine, when available."""
+    candidates: list[str] = []
+    env_cxx = os.environ.get("CXX")
+    if env_cxx:
+        candidates.append(env_cxx)
+    candidates.extend(["g++", "clang++", "c++", "cl"])
+    seen: set[str] = set()
+    for command in candidates:
+        if command in seen:
+            continue
+        seen.add(command)
+        version_args = [command] if command == "cl" or command.endswith("\\cl.exe") else [command, "--version"]
+        try:
+            output = subprocess.check_output(
+                version_args,
+                text=True,
+                stderr=subprocess.STDOUT,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            continue
+        lines = [line.strip() for line in output.splitlines() if line.strip()]
+        if not lines:
+            continue
+        return {
+            "command": command,
+            "version": lines[0],
+            "detail": "\n".join(lines[:4]),
+        }
+    return {"command": None, "version": None, "detail": None}
+
+
 def hardware_record(workers: int, cache_state: str) -> dict:
     cpu_model = platform.processor() or ""
     try:
@@ -180,19 +264,42 @@ def hardware_record(workers: int, cache_state: str) -> dict:
                 break
     except OSError:
         pass
+    logical = logical_cpu_count()
+    physical = physical_cpu_count()
+    compiler = compiler_record()
     return {
         "cpu_model": cpu_model,
-        "cpu_count": os.cpu_count() or 1,
+        "cpu_count": logical,
+        "logical_cores": logical,
+        "physical_cores": physical,
         "workers": workers,
         "platform": platform.platform(),
+        "os": platform.system(),
+        "os_release": platform.release(),
         "python": sys.version.split()[0],
         "numpy": NUMPY_VERSION,
         "scipy": SCIPY_VERSION,
+        "compiler": compiler,
         "git_revision": source_commit(),
         "master_commit": _git_rev("origin/master") or _git_rev("master"),
         "cache_state": cache_state,
         "hostname": platform.node(),
     }
+
+
+def rays_per_second(n_rays: int, wall_seconds: float) -> float | None:
+    if n_rays <= 0 or wall_seconds <= 0.0:
+        return None
+    return float(n_rays) / float(wall_seconds)
+
+
+def speedup_factor(baseline: float | None, candidate: float | None) -> float | None:
+    """Return baseline/candidate, or None when either timing is missing."""
+    if baseline is None or candidate is None:
+        return None
+    if candidate <= 0.0:
+        return None
+    return float(baseline) / float(candidate)
 
 
 def _camera_model(cfg: Configuration) -> str:
@@ -241,6 +348,7 @@ def _empty_totals() -> dict:
 def render_band(payload: dict) -> dict:
     """Trace one horizontal band on the requested chart."""
     started = time.perf_counter()
+    cpu_started = time.process_time()
     size = payload["size"]
     j0 = payload["j0"]
     j1 = payload["j1"]
@@ -314,6 +422,7 @@ def render_band(payload: dict) -> dict:
         "theta": theta,
         "phi": phi,
         "seconds": time.perf_counter() - started,
+        "cpu_seconds": time.process_time() - cpu_started,
     })
     return totals
 
@@ -426,6 +535,8 @@ def render_frame(
             "seconds_per_pixel_core": per_pixel(core, pixels),
             "seconds_per_escaped_wall": per_escaped(wall, n_escaped),
             "seconds_per_escaped_core": per_escaped(core, n_escaped),
+            "rays_per_second": rays_per_second(pixels, wall),
+            "core_seconds_method": "process_time of the parent process, including C++ worker threads",
             "unresolved": unresolved,
             "ray_mix": {
                 "escaped": n_escaped,
@@ -434,6 +545,7 @@ def render_frame(
                 "unresolved": n_unresolved,
             },
         }
+    worker_cpu = 0.0
     if workers == 1:
         iterator = (render_band(band) for band in bands)
         pool = None
@@ -450,12 +562,17 @@ def render_frame(
             phi[j0:j0 + rows] = band["phi"]
             for key in ("n_captured", "n_critical", "n_escaped", "n_unresolved", "n_steps", "n_eval"):
                 totals[key] += band[key]
-            totals["core_seconds"] += band["seconds"]
+            worker_cpu += float(band.get("cpu_seconds", band["seconds"]))
             totals["unresolved"].extend(band["unresolved"])
     finally:
         if pool is not None:
             pool.shutdown(wait=True)
     wall = time.perf_counter() - wall_started
+    parent_cpu = time.process_time() - cpu_started
+    # workers=1 runs bands in the parent, so parent process_time already
+    # includes the ray loop. workers>1 adds worker process CPU to parent
+    # orchestration CPU and does not charge idle cores as wall * workers.
+    core = parent_cpu if workers == 1 else parent_cpu + worker_cpu
     pixels = size * size
     n_escaped = totals["n_escaped"]
     return {
@@ -470,8 +587,8 @@ def render_frame(
         "theta": theta,
         "phi": phi,
         "wall_seconds": wall,
-        "core_seconds": totals["core_seconds"],
-        "core_hours": core_hours(totals["core_seconds"]),
+        "core_seconds": core,
+        "core_hours": core_hours(core),
         "n_pixels": pixels,
         "n_captured": totals["n_captured"],
         "n_critical": totals["n_critical"],
@@ -480,9 +597,15 @@ def render_frame(
         "n_steps": totals["n_steps"],
         "n_eval": totals["n_eval"],
         "seconds_per_pixel_wall": per_pixel(wall, pixels),
-        "seconds_per_pixel_core": per_pixel(totals["core_seconds"], pixels),
+        "seconds_per_pixel_core": per_pixel(core, pixels),
         "seconds_per_escaped_wall": per_escaped(wall, n_escaped),
-        "seconds_per_escaped_core": per_escaped(totals["core_seconds"], n_escaped),
+        "seconds_per_escaped_core": per_escaped(core, n_escaped),
+        "rays_per_second": rays_per_second(pixels, wall),
+        "core_seconds_method": (
+            "parent process_time"
+            if workers == 1
+            else "parent process_time plus worker process_time"
+        ),
         "unresolved": totals["unresolved"],
         "ray_mix": {
             "escaped": n_escaped,
@@ -570,11 +693,12 @@ def compare_frames(frame_a: dict, frame_b: dict) -> dict:
 def public_metrics(frame: dict) -> dict:
     """JSON-safe metrics without image arrays."""
     keys = (
-        "name", "chart", "size", "rtol", "atol", "workers", "wall_seconds",
+        "name", "chart", "backend", "size", "rtol", "atol", "workers", "wall_seconds",
         "core_seconds", "core_hours", "n_pixels", "n_captured", "n_critical",
         "n_escaped", "n_unresolved", "n_steps", "n_eval",
         "seconds_per_pixel_wall", "seconds_per_pixel_core",
-        "seconds_per_escaped_wall", "seconds_per_escaped_core", "ray_mix",
+        "seconds_per_escaped_wall", "seconds_per_escaped_core",
+        "rays_per_second", "core_seconds_method", "ray_mix",
     )
     return {key: frame[key] for key in keys if key in frame}
 
@@ -719,19 +843,32 @@ def project_full_batch(
             "projected_ks_wall_seconds": ks["wall_seconds"] * scale,
             "projected_bl_core_seconds": bl["core_seconds"] * scale,
         })
-    # Tight/cheap ratio from calibration if available; otherwise 2× as a bound.
+    # Tight/cheap ratios from calibration if available; otherwise 2× as a bound.
     cheap_tight_ratio = 2.0
+    cheap_tight_wall_ratio = 2.0
     ratio_source = "default factor 2 when calibration timings are missing"
+    wall_ratio_source = ratio_source
     if cheap.get("core_seconds") and matched.get("calibration_tight_core_seconds"):
         cheap_core = cheap["core_seconds"]
         tight_core = matched["calibration_tight_core_seconds"]
         if cheap_core > 0.0:
             cheap_tight_ratio = tight_core / cheap_core
             ratio_source = "calibration tight/cheap core-second ratio on the representative subset"
+    if cheap.get("wall_seconds") and matched.get("calibration_tight_wall_seconds"):
+        cheap_wall = cheap["wall_seconds"]
+        tight_wall = matched["calibration_tight_wall_seconds"]
+        if cheap_wall > 0.0:
+            cheap_tight_wall_ratio = tight_wall / cheap_wall
+            wall_ratio_source = "calibration tight/cheap wall-time ratio on the representative subset"
+    else:
+        cheap_tight_wall_ratio = cheap_tight_ratio
+        wall_ratio_source = ratio_source
     one_pass_cheap_core = ks_core
     one_pass_tight_core = ks_core * cheap_tight_ratio
     two_pass_core = one_pass_cheap_core + one_pass_tight_core
-    two_pass_wall = two_pass_core / max(workers, 1)
+    one_pass_cheap_wall = ks_wall
+    one_pass_tight_wall = ks_wall * cheap_tight_wall_ratio
+    two_pass_wall = one_pass_cheap_wall + one_pass_tight_wall
     historical = HISTORICAL_M1["wall_seconds"]
     departure = two_pass_wall - historical
     multi_hour = two_pass_wall >= 2.0 * 3600.0
@@ -758,9 +895,13 @@ def project_full_batch(
         "cheap": cheap,
         "tight": tight,
         "cheap_tight_ratio": cheap_tight_ratio,
+        "cheap_tight_wall_ratio": cheap_tight_wall_ratio,
         "ratio_source": ratio_source,
+        "wall_ratio_source": wall_ratio_source,
         "projected_cheap_pass_core_seconds": one_pass_cheap_core,
         "projected_tight_pass_core_seconds": one_pass_tight_core,
+        "projected_cheap_pass_wall_seconds": one_pass_cheap_wall,
+        "projected_tight_pass_wall_seconds": one_pass_tight_wall,
         "projected_two_pass_core_seconds": two_pass_core,
         "projected_two_pass_core_hours": core_hours(two_pass_core),
         "projected_two_pass_wall_seconds": two_pass_wall,
@@ -777,6 +918,9 @@ def project_full_batch(
         "assumptions": [
             f"pixel cost scales with resolution as ({full_size}/{size})² from the short matched cheap runs",
             ratio_source,
+            wall_ratio_source,
+            "wall time is projected from observed wall time at the same worker count, not from core-seconds divided by workers",
+            "core-hours are projected from observed process CPU time",
             "captured pixels remain cheap because classification happens before integration",
             "the same worker count is used for the projection",
             "this projection is not a substitute for a measured full batch",
@@ -1254,18 +1398,31 @@ def estimate_m2_production(
     scale = (full_size / size) ** 2
     cheap_core_sample = sum(row["core_seconds"] for row in cheap_rows)
     tight_core_sample = sum(row["core_seconds"] for row in tight_rows)
+    cheap_wall_sample = sum(row["wall_seconds"] for row in cheap_rows)
+    tight_wall_sample = sum(row["wall_seconds"] for row in tight_rows)
     n_sample = max(len(sample_names), 1)
     n_views = len(M2_VIEWS)
     # Scale sample mean to 17 views, then to 1024², then both passes.
     cheap_mean = cheap_core_sample / n_sample
     tight_mean = tight_core_sample / n_sample
+    cheap_wall_mean = cheap_wall_sample / n_sample
+    tight_wall_mean = tight_wall_sample / n_sample
     cheap_min = min(row["core_seconds"] for row in cheap_rows)
     cheap_max = max(row["core_seconds"] for row in cheap_rows)
+    cheap_wall_min = min(row["wall_seconds"] for row in cheap_rows)
+    cheap_wall_max = max(row["wall_seconds"] for row in cheap_rows)
     projected_cheap = cheap_mean * n_views * scale
     projected_tight = tight_mean * n_views * scale
     projected_two = projected_cheap + projected_tight
-    low = (cheap_min * n_views * scale) * (1.0 + (tight_core_sample / max(cheap_core_sample, 1e-30)))
-    high = (cheap_max * n_views * scale) * (1.0 + (tight_core_sample / max(cheap_core_sample, 1e-30)))
+    projected_cheap_wall = cheap_wall_mean * n_views * scale
+    projected_tight_wall = tight_wall_mean * n_views * scale
+    projected_two_wall = projected_cheap_wall + projected_tight_wall
+    tight_cheap_core = tight_core_sample / max(cheap_core_sample, 1e-30)
+    tight_cheap_wall = tight_wall_sample / max(cheap_wall_sample, 1e-30)
+    low = (cheap_min * n_views * scale) * (1.0 + tight_cheap_core)
+    high = (cheap_max * n_views * scale) * (1.0 + tight_cheap_core)
+    low_wall = (cheap_wall_min * n_views * scale) * (1.0 + tight_cheap_wall)
+    high_wall = (cheap_wall_max * n_views * scale) * (1.0 + tight_cheap_wall)
     return {
         "sample_size": size,
         "full_size": full_size,
@@ -1281,16 +1438,19 @@ def estimate_m2_production(
         "projected_tight_core_seconds": projected_tight,
         "projected_two_pass_core_seconds": projected_two,
         "projected_two_pass_core_hours": core_hours(projected_two),
-        "projected_two_pass_wall_seconds": projected_two / max(workers, 1),
-        "projected_two_pass_wall_hours": projected_two / max(workers, 1) / 3600.0,
+        "projected_cheap_wall_seconds": projected_cheap_wall,
+        "projected_tight_wall_seconds": projected_tight_wall,
+        "projected_two_pass_wall_seconds": projected_two_wall,
+        "projected_two_pass_wall_hours": projected_two_wall / 3600.0,
         "range_core_hours": [core_hours(low), core_hours(high)],
-        "range_wall_hours": [low / max(workers, 1) / 3600.0, high / max(workers, 1) / 3600.0],
+        "range_wall_hours": [low_wall / 3600.0, high_wall / 3600.0],
         "workers": workers,
         "assumptions": [
             "m2/ has no frozen D0–D11 table; views follow issue #19 plus the audit additions that make 17 frames",
             "flat controls use r_o = 10, matching m2.validate Minkowski cameras",
             "production resolution is 1024² with cheap and tight passes, matching the #19 plan",
-            f"sample mean core-seconds at {size}² scales by ({full_size}/{size})²",
+            f"sample mean core-seconds and wall seconds at {size}² scale by ({full_size}/{size})²",
+            "wall time is projected from observed wall time, not from core-seconds divided by workers",
             "the range uses the cheapest and dearest sampled views as per-view bounds",
             "D10 inward is capture-dominated; D10_outward and D11 carry the escaped near-horizon cost",
             "this estimate does not start the #19 production batch",
@@ -1367,13 +1527,15 @@ def write_markdown(payload: dict) -> str:
         "## Hardware and software",
         "",
         f"- CPU: {hw['cpu_model']}",
-        f"- Cores: {hw['cpu_count']}",
+        f"- Logical cores: {hw.get('logical_cores', hw['cpu_count'])}",
+        f"- Physical cores: {hw.get('physical_cores', hw['cpu_count'])}",
         f"- Workers: {hw['workers']}",
         f"- Git revision: `{hw['git_revision']}`",
         f"- Master commit: `{hw.get('master_commit')}`",
         f"- Python: {hw['python']}",
         f"- NumPy: {hw['numpy']}",
         f"- SciPy: {hw['scipy']}",
+        f"- Compiler: {(hw.get('compiler') or {}).get('version') or 'n/a'}",
         f"- Backend: {payload.get('backend', BACKEND_PYTHON)}",
         f"- Cache state: {hw['cache_state']}",
         f"- Platform: {hw['platform']}",
@@ -1630,6 +1792,9 @@ def run_benchmark(
     tight_core = sum(
         calibration["tight_metrics"][name]["core_seconds"] for name in calibration_configs
     )
+    tight_wall = sum(
+        calibration["tight_metrics"][name]["wall_seconds"] for name in calibration_configs
+    )
     cheap_core = None
     if calibration["chosen"] is not None:
         chosen_row = next(row for row in calibration["candidates"] if row["name"] == calibration["chosen"]["name"])
@@ -1646,6 +1811,7 @@ def run_benchmark(
         backend=backend,
     )
     matched["calibration_tight_core_seconds"] = tight_core
+    matched["calibration_tight_wall_seconds"] = tight_wall
 
     measured_full = None
     if not skip_1024:

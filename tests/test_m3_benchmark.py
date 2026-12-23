@@ -121,12 +121,15 @@ def test_worker_and_cache_reporting():
     record = hardware_record(3, "cold process start; no field-archive resume")
     assert record["workers"] == 3
     assert record["cpu_count"] >= 1
+    assert record["logical_cores"] == record["cpu_count"]
+    assert record["physical_cores"] >= 1
     assert record["cache_state"].startswith("cold")
     assert "master_commit" in record
     assert record["python"]
     assert record["numpy"]
     assert record["scipy"]
     assert "git_revision" in record
+    assert "compiler" in record
 
 
 def test_choose_cheap_picks_the_loosest_passing_candidate():

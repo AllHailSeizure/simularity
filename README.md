@@ -160,10 +160,11 @@ python -m m2.validate     # moving-observer checks, writes reports/m2.md
 python -m m3.validate     # Boyer–Lindquist / Kerr–Schild comparison, writes reports/m3.md
 python -m m3.validate --backend cpp  # same comparison on the native C++20 tracer
 python -m m3.benchmark    # short matched M3 timing, writes reports/m3_timing.md
+python -m m3.native_benchmark  # C++ vs Python head-to-head, writes reports/m4_native_benchmark.md
 python -m m3.native_validate  # native R1–R5, V1–V13, #18 and #34
 ```
 
-Each command prints pass or fail per check and exits with status 1 on failure. `python -m m1` also renders the 512² calibration images, which can take hours. `python -m m3.validate --fast` runs the CI-sized cross-chart sample. `python -m m3.benchmark --fast` runs the CI-sized timing smoke path. `--backend python` and `--backend cpp` select the Cartesian integrator. Results are in [`reports/`](https://github.com/AllHailSeizure/simularity/tree/master/reports).
+Each command prints pass or fail per check and exits with status 1 on failure. `python -m m1` also renders the 512² calibration images, which can take hours. `python -m m3.validate --fast` runs the CI-sized cross-chart sample. `python -m m3.benchmark --fast` runs the CI-sized timing smoke path. `python -m m3.native_benchmark --fast` runs the CI-sized C++ versus Python timing smoke path. `--backend python` and `--backend cpp` select the Cartesian integrator. Results are in [`reports/`](https://github.com/AllHailSeizure/simularity/tree/master/reports). Prebuilt wheels for Linux, macOS and Windows are produced by the `Wheels` workflow.
 
 ## License
 
