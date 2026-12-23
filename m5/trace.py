@@ -10,10 +10,12 @@ the integration continues, so lensed underside and photon-ring hits remain
 available. The observer's own equatorial plane is not a hit: a ``λ = 0``
 root is ignored, and exact-equatorial rays are resolved by a radial hit.
 
-The inner stop sits strictly between ``r₊`` and ``r_ISCO``, so a ray that
-falls through the central gap never reaches the past-horizon ``1/Δ``
-singularity of the ingoing Kerr–Schild chart. The outer stop sits past
-``max(r_handoff, r_out)`` on the final outward leg.
+The inner stop sits just outside ``r₊`` and strictly below the innermost
+photon orbit, hence below every escaping ray's radial turning point. A ray
+that falls through the central gap therefore never reaches the past-horizon
+``1/Δ`` singularity of the ingoing Kerr–Schild chart, while a scattered ray
+that turns inside the plunging gap can still return to the disc. The outer
+stop sits past ``max(r_handoff, r_out)`` on the final outward leg.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ import numpy as np
 from scipy.integrate import solve_ivp
 from scipy.optimize import brentq
 
+from m1.critical import equatorial_photon_radius
 from m1.settings import VALIDATION_ATOL, VALIDATION_RTOL
 from m1.trace import default_handoff
 from m2.observer import Observer
@@ -76,13 +79,27 @@ def as_cartesian_observer(observer) -> CartesianObserver:
 
 
 def inner_stop_radius(disc: ThinDisc) -> float:
-    """Radius strictly between ``r₊`` and ``r_ISCO``."""
+    """Pre-horizon stop below every escaping turning point and outside ``r₊``.
+
+    Escaping rays turn outside the photon shell. The stop therefore lies
+    strictly below the innermost equatorial photon orbit and strictly outside
+    the outer horizon, so a plunging miss cannot reach the past-horizon
+    singularity and a scattered ray can still return from inside the gap.
+    """
     geometry = disc.geometry()
     r_plus = geometry.outer_horizon()
-    gap = disc.r_isco - r_plus
-    if gap <= 0.0:
-        raise ValueError("ISCO must lie outside the outer horizon")
-    return r_plus + 0.5 * gap
+    r_photon = min(
+        equatorial_photon_radius(disc.M, disc.a, True),
+        equatorial_photon_radius(disc.M, disc.a, False),
+    )
+    photon_gap = r_photon - r_plus
+    if photon_gap <= 0.0 or disc.r_isco <= r_plus:
+        raise ValueError("photon orbit and ISCO must lie outside the outer horizon")
+    horizon_gap = min(0.05 * disc.M, 0.25 * photon_gap)
+    stop = r_plus + horizon_gap
+    if not r_plus < stop < r_photon:
+        raise RuntimeError("inner stop must lie between the horizon and the photon orbit")
+    return stop
 
 
 def outer_stop_radius(disc: ThinDisc, r_o: float, handoff_r: float | None = None) -> float:
@@ -104,14 +121,29 @@ def _require_disc_observer(observer: CartesianObserver, disc: ThinDisc) -> Geome
 
 
 def _max_step(geometry: Geometry, state: np.ndarray) -> float:
-    """Cap the DOP853 step near the photon shell so double crossings are rare."""
+    """Cap the DOP853 step near the photon shell and the outer horizon."""
     radius = kerr_radius_of(geometry, state)
     mass = geometry.M
-    if radius < 12.0 * mass:
-        return 0.08 * mass
-    if radius < 40.0 * mass:
-        return 0.25 * mass
-    return min(1.0 * mass, 0.05 * radius)
+    gap = radius - geometry.outer_horizon()
+    if gap < 0.2 * mass:
+        return max(1.0e-4 * mass, 0.2 * gap)
+    if radius < 6.0 * mass:
+        return 0.04 * mass
+    if radius < 20.0 * mass:
+        return 0.1 * mass
+    return min(0.4 * mass, 0.02 * radius)
+
+
+def _chunk_span(geometry: Geometry, state: np.ndarray) -> float:
+    """Affine window that lets ``max_step`` refresh as the radius changes."""
+    radius = kerr_radius_of(geometry, state)
+    mass = geometry.M
+    gap = radius - geometry.outer_horizon()
+    if gap < 0.2 * mass:
+        return max(0.02 * mass, 2.0 * gap)
+    if radius < 8.0 * mass:
+        return 1.0 * mass
+    return 4.0 * mass
 
 
 def _rhs_backward(geometry: Geometry):
@@ -159,17 +191,43 @@ def _integrate_segment(
     rtol: float,
     atol: float,
 ):
-    return solve_ivp(
+    """Integrate until an event, refreshing the step cap as ``r`` changes."""
+    current = np.array(state, dtype=float)
+    time = float(lam)
+    solution = solve_ivp(
         _rhs_backward(geometry),
-        (lam, lam_max),
-        state,
+        (time, time),
+        current,
         method="DOP853",
         rtol=rtol,
         atol=atol,
-        events=events,
         dense_output=True,
-        max_step=_max_step(geometry, state),
     )
+    while time < lam_max - 1e-15:
+        chunk_end = min(float(lam_max), time + _chunk_span(geometry, current))
+        solution = solve_ivp(
+            _rhs_backward(geometry),
+            (time, chunk_end),
+            current,
+            method="DOP853",
+            rtol=rtol,
+            atol=atol,
+            events=events,
+            dense_output=True,
+            max_step=_max_step(geometry, current),
+        )
+        if solution.status < 0:
+            return solution
+        if solution.t_events and any(len(times) for times in solution.t_events):
+            return solution
+        if solution.y.size == 0:
+            return solution
+        next_time = float(solution.t[-1])
+        if next_time <= time + 1e-15:
+            return solution
+        current = np.array(solution.y[:, -1], dtype=float)
+        time = next_time
+    return solution
 
 
 def _dense_equator_crossings(sol, lam0: float, lam1: float) -> list[tuple[float, np.ndarray]]:
@@ -401,7 +459,7 @@ def trace_disc_hit(
             return _miss(order)
 
         lam_end = float(sol.t[-1]) if len(sol.t) else lam
-        extra = _dense_equator_crossings(sol, lam, lam_end)
+        extra = _dense_equator_crossings(sol, float(sol.t[0]), lam_end)
         event_name = None
         event_state = np.array(sol.y[:, -1], dtype=float) if sol.y.size else state
         event_lam = lam_end

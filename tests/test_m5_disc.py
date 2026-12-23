@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from scipy.integrate import solve_ivp
 
+from m1.critical import equatorial_photon_radius
 from m1.hamiltonian import POLE_EPSILON, backward_field
 from m1.metric import horizon_discriminant, outer_horizon
 from m1.potentials import classify_radial, radial_offset
@@ -71,8 +72,7 @@ def _bl_disc_hit(observer, direction, disc, *, rtol=RTOL, atol=ATOL):
     state = np.array([event.r - mass, chi, event.phi, launch.p_r, p_chi], dtype=float)
     disc_h = horizon_discriminant(mass, spin, 0.0)
     offset = radial_offset(mass, spin, launch.E, launch.L)
-    r_plus = outer_horizon(mass, spin, 0.0)
-    r_inner = r_plus + 0.5 * (disc.r_isco - r_plus)
+    r_inner = inner_stop_radius(disc)
     r_outer = max(200.0, 4.0 * event.r, disc.r_out) + mass
     order = 0
     lam = 0.0
@@ -199,11 +199,17 @@ def test_charge_and_spin_domain():
         trace_disc_hit(camera, camera.pointing(), ThinDisc(1.0, 0.0, 20.0), rtol=RTOL, atol=ATOL)
 
 
-def test_inner_and_outer_stops():
-    disc = ThinDisc(1.0, 0.6, 18.0)
+@pytest.mark.parametrize("a_star", [0.0, 0.6, 0.9, -0.9, 0.99, -0.99])
+def test_inner_and_outer_stops(a_star):
+    disc = ThinDisc(1.0, a_star, 18.0)
     geometry = disc.geometry()
     inner = inner_stop_radius(disc)
-    assert geometry.outer_horizon() < inner < disc.r_isco
+    r_photon = min(
+        equatorial_photon_radius(disc.M, disc.a, True),
+        equatorial_photon_radius(disc.M, disc.a, False),
+    )
+    assert geometry.outer_horizon() < inner < r_photon
+    assert inner < disc.r_isco
     outer = outer_stop_radius(disc, 40.0)
     assert outer > max(200.0, disc.r_out)
 
@@ -291,6 +297,60 @@ def test_equatorial_observer_edge_cases():
     assert hit.hit
     assert disc.r_isco <= hit.r <= disc.r_out
     assert hit.order == 0
+
+
+def test_schwarzschild_turning_point_inside_gap_hits_disc():
+    disc = ThinDisc(1.0, 0.0, 15.0)
+    observer = Observer(Event(1.0, 0.0, 40.0, radians(75.0), 0.0), "static")
+    direction = np.array([-cos(0.129), -sin(0.129), 0.0])
+    camera = CartesianObserver.from_bl(observer.event, "static")
+    launch = camera.launch(direction)
+    constants = constants_from_ks(
+        camera.geometry, camera.event.x, camera.event.y, camera.event.z, launch.p_cov
+    )
+    kind, turn = classify_radial(
+        1.0, 0.0, constants.r, constants.p_r, constants.E, constants.L, constants.Q, 0.0
+    )
+    assert kind.value == "escaped"
+    assert turn is not None and 3.0 < turn < 4.0
+    hit = trace_disc_hit(observer, direction, disc, rtol=RTOL, atol=ATOL)
+    assert hit.hit
+    assert hit.order == 1
+    assert hit.r == pytest.approx(7.51, abs=0.02)
+
+
+@pytest.mark.parametrize(
+    "a_star, direction, r_hit",
+    [
+        (0.5, [-0.99334238, -0.10303753, -0.05151876], 4.322),
+        (-0.9, [-0.9926567, 0.05409747, 0.10819493], 8.815),
+    ],
+)
+def test_kerr_turning_point_inside_gap_hits_disc(a_star, direction, r_hit):
+    disc = ThinDisc(1.0, a_star, 15.0)
+    observer = Observer(Event(1.0, a_star, 40.0, radians(75.0), 0.0), "static")
+    direction = _unit(direction)
+    camera = CartesianObserver.from_bl(observer.event, "static")
+    launch = camera.launch(direction)
+    constants = constants_from_ks(
+        camera.geometry, camera.event.x, camera.event.y, camera.event.z, launch.p_cov
+    )
+    kind, turn = classify_radial(
+        camera.geometry.M,
+        camera.geometry.a,
+        constants.r,
+        constants.p_r,
+        constants.E,
+        constants.L,
+        constants.Q,
+        0.0,
+    )
+    assert kind.value == "escaped"
+    assert turn is not None and turn < disc.r_isco
+    hit = trace_disc_hit(observer, direction, disc, rtol=RTOL, atol=ATOL)
+    assert hit.hit
+    assert hit.order >= 1
+    assert hit.r == pytest.approx(r_hit, abs=0.02)
 
 
 def test_higher_order_lensed_hit():
