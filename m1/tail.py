@@ -163,8 +163,22 @@ def extend_to_infinity(
             speed = abs(p_chi_s) if abs(p_chi_s) > 1e-30 else 1e-30
             # s-time to go in and back out. u, w barely move; advance them linearly.
             ds = 2.0 * POLE_EPSILON / speed
-            rates = rhs(lam, y)
-            y = y + ds * np.asarray(rates, dtype=float)
+            rates = np.asarray(rhs(lam, y), dtype=float)
+            u = float(y[0])
+            du = float(rates[0])
+            # The nudge is not an ODE event. If u = 0 falls inside that step,
+            # keep the infinity endpoint and the polar sky.
+            if u <= 0.0 or (du < 0.0 and u + ds * du <= 0.0):
+                ds_inf = (-u / du) if (u > 0.0 and du < 0.0) else 0.0
+                y = y + ds_inf * rates
+                y[0] = 0.0
+                y[2] = 0.0
+                lam += ds_inf
+                reached = True
+                w_final = float(y[1])
+                crossings += 1
+                break
+            y = y + ds * rates
             y[2] = POLE_EPSILON
             y[3] = -p_chi_s
             y[4] = float(y[4]) + math.pi
