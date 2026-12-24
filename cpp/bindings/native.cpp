@@ -6,18 +6,25 @@
 #include "simularity/disc.hpp"
 #include "simularity/disc_trace.hpp"
 #include "simularity/exact.hpp"
+#include "simularity/fluid.hpp"
 #include "simularity/geometry.hpp"
+#include "simularity/gold2020.hpp"
 #include "simularity/hamiltonian.hpp"
+#include "simularity/riaf.hpp"
+#include "simularity/synchrotron.hpp"
 #include "simularity/tail.hpp"
 #include "simularity/trace.hpp"
+#include "simularity/transfer.hpp"
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -196,6 +203,61 @@ std::vector<Vec4> numpy_to_launches(const py::array& array) {
     }
     return launches;
 }
+
+class PyTransferMedium : public TransferMedium {
+public:
+    explicit PyTransferMedium(py::object medium) : medium_(std::move(medium)) {
+        if (py::hasattr(medium_, "r_max")) {
+            py::object value = medium_.attr("r_max");
+            if (!value.is_none()) {
+                r_max_ = py::cast<double>(value);
+            }
+        }
+    }
+
+    FluidState fluid_state(double x, double y, double z) const override {
+        py::gil_scoped_acquire gil;
+        py::object sample = medium_.attr("fluid_state")(x, y, z);
+        FluidState fluid;
+        fluid.x = x;
+        fluid.y = y;
+        fluid.z = z;
+        fluid.u_up = numpy_to_vec4(py::cast<py::array>(sample.attr("u_up")));
+        fluid.n_e = py::cast<double>(sample.attr("n_e"));
+        if (py::hasattr(sample, "theta_e")) {
+            fluid.theta_e = py::cast<double>(sample.attr("theta_e"));
+        }
+        if (py::hasattr(sample, "b_up")) {
+            fluid.b_up = numpy_to_vec4(py::cast<py::array>(sample.attr("b_up")));
+        }
+        return fluid;
+    }
+
+    TransferCoefficients coefficients(
+        const FluidState& fluid, const Vec4& k_cov, double nu_hz
+    ) const override {
+        py::gil_scoped_acquire gil;
+        py::object sample = py::module_::import("simularity.transfer.fluid").attr("FluidState")(
+            fluid.x,
+            fluid.y,
+            fluid.z,
+            vec4_to_numpy(fluid.u_up),
+            fluid.n_e,
+            fluid.theta_e,
+            vec4_to_numpy(fluid.b_up)
+        );
+        py::object coeffs = medium_.attr("coefficients")(sample, vec4_to_numpy(k_cov), nu_hz);
+        return TransferCoefficients{
+            py::cast<double>(coeffs.attr("j_nu")), py::cast<double>(coeffs.attr("alpha_nu"))
+        };
+    }
+
+    std::optional<double> r_max() const override { return r_max_; }
+
+private:
+    py::object medium_;
+    std::optional<double> r_max_;
+};
 
 py::dict disc_hit_to_dict(const DiscHit& hit) {
     py::dict out;
@@ -994,5 +1056,262 @@ PYBIND11_MODULE(_native, m) {
         py::arg("handoff_r") = py::none(),
         py::arg("lam_max") = 1.0e6,
         py::arg("nfev_max") = 250000
+    );
+
+    m.def("scaled_bessel_k2", &scaled_bessel_k2, py::arg("x"));
+    m.def(
+        "thermal_synchrotron_emissivity",
+        &thermal_synchrotron_emissivity,
+        py::arg("nu_hz"),
+        py::arg("n_e"),
+        py::arg("theta_e"),
+        py::arg("b_gauss"),
+        py::arg("sin_theta_b")
+    );
+    m.def(
+        "thermal_synchrotron_absorptivity",
+        &thermal_synchrotron_absorptivity,
+        py::arg("nu_hz"),
+        py::arg("n_e"),
+        py::arg("theta_e"),
+        py::arg("b_gauss"),
+        py::arg("sin_theta_b")
+    );
+    m.def(
+        "pitch_angle_sine",
+        [](const Geometry& geometry,
+           double x,
+           double y,
+           double z,
+           const py::array& k_cov,
+           const py::array& u_up,
+           const py::array& b_up) {
+            return pitch_angle_sine(
+                geometry, x, y, z, numpy_to_vec4(k_cov), numpy_to_vec4(u_up), numpy_to_vec4(b_up)
+            );
+        },
+        py::arg("geometry"),
+        py::arg("x"),
+        py::arg("y"),
+        py::arg("z"),
+        py::arg("k_cov"),
+        py::arg("u_up"),
+        py::arg("b_up")
+    );
+    m.def(
+        "accumulate_invariant_step",
+        [](double intensity, double tau, double j_inv, double alpha_inv, double dlam_phys) {
+            const auto next = accumulate_invariant_step(intensity, tau, j_inv, alpha_inv, dlam_phys);
+            return py::make_tuple(next.first, next.second);
+        },
+        py::arg("intensity"),
+        py::arg("tau"),
+        py::arg("j_inv"),
+        py::arg("alpha_inv"),
+        py::arg("dlam_phys")
+    );
+    m.def(
+        "integrate_constant_slab",
+        [](double j_nu, double alpha_nu, double nu_hz, double path_cm, double tau_cut, int n_steps) {
+            const auto next = integrate_constant_slab(j_nu, alpha_nu, nu_hz, path_cm, tau_cut, n_steps);
+            return py::make_tuple(next.first, next.second);
+        },
+        py::arg("j_nu"),
+        py::arg("alpha_nu"),
+        py::arg("nu_hz"),
+        py::arg("path_cm"),
+        py::arg("tau_cut") = kDefaultTauCut,
+        py::arg("n_steps") = 64
+    );
+
+    py::class_<TransferMedium, std::shared_ptr<TransferMedium>>(m, "TransferMedium");
+    py::class_<PyTransferMedium, TransferMedium, std::shared_ptr<PyTransferMedium>>(m, "PyTransferMedium")
+        .def(py::init<py::object>(), py::arg("medium"));
+
+    py::class_<GoldAnalyticMedium, TransferMedium, std::shared_ptr<GoldAnalyticMedium>>(
+        m, "GoldAnalyticMedium"
+    )
+        .def(
+            py::init([](int index, double r_max) {
+                return std::make_shared<GoldAnalyticMedium>(gold_medium(index, r_max));
+            }),
+            py::arg("index"),
+            py::arg("r_max") = kGoldRMaxM
+        );
+
+    py::class_<RiafPlasma>(m, "RiafPlasma")
+        .def(py::init<Geometry>(), py::arg("geometry"))
+        .def_readwrite("n_e0", &RiafPlasma::n_e0)
+        .def_readwrite("n_index", &RiafPlasma::n_index)
+        .def_readwrite("theta_e0", &RiafPlasma::theta_e0)
+        .def_readwrite("theta_index", &RiafPlasma::theta_index)
+        .def_readwrite("scale_height", &RiafPlasma::scale_height)
+        .def_readwrite("r_ref", &RiafPlasma::r_ref)
+        .def_readwrite("r_max", &RiafPlasma::r_max)
+        .def_readwrite("kappa_k", &RiafPlasma::kappa_k)
+        .def_readwrite("kappa_ff", &RiafPlasma::kappa_ff)
+        .def_readwrite("b_geometry", &RiafPlasma::b_geometry)
+        .def_readwrite("b_norm", &RiafPlasma::b_norm)
+        .def_readwrite("b0", &RiafPlasma::b0)
+        .def_readwrite("b_index", &RiafPlasma::b_index)
+        .def_readwrite("plasma_beta", &RiafPlasma::plasma_beta)
+        .def_readwrite("ion_temperature_ratio", &RiafPlasma::ion_temperature_ratio)
+        .def_readwrite("helical_pitch", &RiafPlasma::helical_pitch)
+        .def_readwrite("horizon_gap", &RiafPlasma::horizon_gap)
+        .def("validate", &RiafPlasma::validate)
+        .def("fluid_state", [](const RiafPlasma& plasma, double x, double y, double z) {
+            const FluidState fluid = plasma.fluid_state(x, y, z);
+            py::dict out;
+            out["u_up"] = vec4_to_numpy(fluid.u_up);
+            out["b_up"] = vec4_to_numpy(fluid.b_up);
+            out["n_e"] = fluid.n_e;
+            out["theta_e"] = fluid.theta_e;
+            return out;
+        });
+
+    py::class_<RiafMedium, TransferMedium, std::shared_ptr<RiafMedium>>(m, "RiafMedium")
+        .def(
+            py::init([](const RiafPlasma& plasma) {
+                RiafPlasma copy = plasma;
+                copy.validate();
+                return std::make_shared<RiafMedium>(copy);
+            }),
+            py::arg("plasma")
+        );
+
+    m.def(
+        "integrate_transfer_ray",
+        [](const CartesianObserver& observer,
+           const py::array& state0,
+           const TransferMedium& medium,
+           double r_g_cm,
+           double nu_obs_hz,
+           double r_obs,
+           double r_stop,
+           const py::object& r_escape,
+           double tau_cut,
+           double rtol,
+           double atol,
+           double lam_max,
+           int n_sub,
+           const py::object& r_emit) {
+            TransferOptions options;
+            options.r_g_cm = r_g_cm;
+            options.nu_obs_hz = nu_obs_hz;
+            options.r_obs = r_obs;
+            options.r_stop = r_stop;
+            if (!r_escape.is_none()) {
+                options.r_escape = py::cast<double>(r_escape);
+            }
+            options.tau_cut = tau_cut;
+            options.rtol = rtol;
+            options.atol = atol;
+            options.lam_max = lam_max;
+            options.n_sub = n_sub;
+            if (!r_emit.is_none()) {
+                options.r_emit = py::cast<double>(r_emit);
+            }
+            const auto packed = numpy_to_state(state0);
+            const HamiltonianState state = HamiltonianState::from_array(packed.data());
+            RayTransferResult ray;
+            {
+                py::gil_scoped_release release;
+                ray = integrate_ray(observer.geometry, state, observer.u, medium, options);
+            }
+            py::dict out;
+            out["intensity_invariant"] = ray.intensity_invariant;
+            out["optical_depth"] = ray.optical_depth;
+            out["intensity_nu"] = ray.intensity_nu;
+            out["stop"] = ray.stop;
+            out["n_steps"] = ray.n_steps;
+            out["r_min"] = ray.r_min;
+            return out;
+        },
+        py::arg("observer"),
+        py::arg("state0"),
+        py::arg("medium"),
+        py::arg("r_g_cm"),
+        py::arg("nu_obs_hz"),
+        py::arg("r_obs"),
+        py::arg("r_stop"),
+        py::arg("r_escape") = py::none(),
+        py::arg("tau_cut") = kDefaultTauCut,
+        py::arg("rtol") = kDefaultTransferRtol,
+        py::arg("atol") = kDefaultTransferAtol,
+        py::arg("lam_max") = 2.0e4,
+        py::arg("n_sub") = 1,
+        py::arg("r_emit") = py::none()
+    );
+
+    m.def(
+        "render_transfer_batch",
+        [](const CartesianObserver& observer,
+           const py::array& xs,
+           const py::array& ys,
+           const TransferMedium& medium,
+           double r_g_cm,
+           double nu_obs_hz,
+           double tau_cut,
+           double rtol,
+           double atol,
+           int workers,
+           double r_stop,
+           const py::object& r_emit) {
+            const ContiguousArray xarr = as_contiguous(xs);
+            const ContiguousArray yarr = as_contiguous(ys);
+            auto xbuf = xarr.request();
+            auto ybuf = yarr.request();
+            if (xbuf.size != ybuf.size) {
+                throw std::invalid_argument("pixel coordinate arrays must have the same size");
+            }
+            const auto* xptr = static_cast<const double*>(xbuf.ptr);
+            const auto* yptr = static_cast<const double*>(ybuf.ptr);
+            std::vector<std::pair<double, double>> pixels(static_cast<size_t>(xbuf.size));
+            for (py::ssize_t i = 0; i < xbuf.size; ++i) {
+                pixels[static_cast<size_t>(i)] = {xptr[i], yptr[i]};
+            }
+            TransferOptions options;
+            options.r_g_cm = r_g_cm;
+            options.nu_obs_hz = nu_obs_hz;
+            options.r_obs = observer.r;
+            options.r_stop = r_stop;
+            options.r_escape = observer.r;
+            options.tau_cut = tau_cut;
+            options.rtol = rtol;
+            options.atol = atol;
+            options.lam_max = std::max(2.0e4, 4.0 * observer.r);
+            if (!r_emit.is_none()) {
+                options.r_emit = py::cast<double>(r_emit);
+            }
+            TransferBatchResult batch;
+            {
+                py::gil_scoped_release release;
+                batch = integrate_camera_batch(observer, pixels, medium, options, workers);
+            }
+            py::array_t<double> intensity(static_cast<py::ssize_t>(batch.intensity_nu.size()));
+            py::array_t<double> tau(static_cast<py::ssize_t>(batch.optical_depth.size()));
+            auto iout = intensity.mutable_unchecked<1>();
+            auto tout = tau.mutable_unchecked<1>();
+            for (py::ssize_t i = 0; i < iout.shape(0); ++i) {
+                iout(i) = batch.intensity_nu[static_cast<size_t>(i)];
+                tout(i) = batch.optical_depth[static_cast<size_t>(i)];
+            }
+            py::dict out;
+            out["intensity_nu"] = intensity;
+            out["optical_depth"] = tau;
+            return out;
+        },
+        py::arg("observer"),
+        py::arg("xs"),
+        py::arg("ys"),
+        py::arg("medium"),
+        py::arg("r_g_cm"),
+        py::arg("nu_obs_hz"),
+        py::arg("tau_cut") = kDefaultTauCut,
+        py::arg("rtol") = kDefaultTransferRtol,
+        py::arg("atol") = kDefaultTransferAtol,
+        py::arg("workers") = 1,
+        py::arg("r_stop") = 0.0,
+        py::arg("r_emit") = py::none()
     );
 }

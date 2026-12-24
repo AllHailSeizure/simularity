@@ -20,6 +20,13 @@ from simularity.bl.observer.observer import Event
 from simularity.disc.observables import pixel_solid_angle
 from simularity.ks.camera import CartesianObserver, pinhole_view
 from simularity.ks.geometry import Geometry
+from simularity.ks.backend import default_workers, native_module
+from simularity.transfer.backend import (
+    BACKEND_CPP,
+    native_camera,
+    native_medium,
+    require_backend,
+)
 from simularity.transfer.gold2020 import (
     GOLD_CAMERA_RADIUS_M,
     GOLD_FAR_CAMERA_RADIUS_M,
@@ -137,6 +144,7 @@ def _trace_pixel(payload):
         atol=atol,
         lam_max=lam_max,
         r_emit=r_emit,
+        backend="python",
     )
     if ray.stop in {"affine_limit", "solver_failure"}:
         raise RuntimeError(
@@ -158,33 +166,60 @@ def render_medium_image(
     rtol: float = DEFAULT_RTOL,
     atol: float = DEFAULT_ATOL,
     workers: int | None = None,
+    backend: str | None = None,
 ) -> TransferImage:
     """Render Stokes I and integrate ``F_ν = Σ I_ν ΔΩ``."""
     if distance_cm <= 0.0:
         raise ValueError("distance must be positive")
+    backend = require_backend(backend)
     geometry = observer.geometry
     camera_radius = observer.r
     xs, ys, omega_local, _dx, _dy = impact_parameter_grid(size, fov_m, camera_radius)
     intensity = np.zeros((size, size), dtype=float)
     tau = np.zeros((size, size), dtype=float)
-    jobs = [
-        (observer, medium, float(xs[j, i]), float(ys[j, i]), r_g_cm, nu_obs_hz, tau_cut, rtol, atol)
-        for j in range(size)
-        for i in range(size)
-    ]
-    if workers is None:
-        workers = max(1, os.cpu_count() or 1)
-    if workers < 1:
-        raise ValueError("workers must be positive")
-    if workers == 1 or len(jobs) == 1:
-        results = [_trace_pixel(job) for job in jobs]
+    if backend == BACKEND_CPP:
+        workers = default_workers(workers)
+        r_stop = 0.0 if geometry.flat else geometry.outer_horizon() + GOLD_HORIZON_GAP_M * geometry.M
+        r_emit = getattr(medium, "r_max", None)
+        mass_geom = geometry.M if geometry.M > 0.0 else 1.0
+        if r_emit is not None:
+            r_emit = float(r_emit) * mass_geom
+        native = native_module()
+        payload = native.render_transfer_batch(
+            native_camera(observer),
+            np.ascontiguousarray(xs.reshape(-1), dtype=float),
+            np.ascontiguousarray(ys.reshape(-1), dtype=float),
+            native_medium(medium),
+            r_g_cm=r_g_cm,
+            nu_obs_hz=nu_obs_hz,
+            tau_cut=tau_cut,
+            rtol=rtol,
+            atol=atol,
+            workers=workers,
+            r_stop=r_stop,
+            r_emit=r_emit,
+        )
+        intensity = np.asarray(payload["intensity_nu"], dtype=float).reshape(size, size)
+        tau = np.asarray(payload["optical_depth"], dtype=float).reshape(size, size)
     else:
-        with ProcessPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(_trace_pixel, jobs, chunksize=1))
-    for index, (intensity_nu, optical_depth) in enumerate(results):
-        j, i = divmod(index, size)
-        intensity[j, i] = intensity_nu
-        tau[j, i] = optical_depth
+        jobs = [
+            (observer, medium, float(xs[j, i]), float(ys[j, i]), r_g_cm, nu_obs_hz, tau_cut, rtol, atol)
+            for j in range(size)
+            for i in range(size)
+        ]
+        if workers is None:
+            workers = max(1, os.cpu_count() or 1)
+        if workers < 1:
+            raise ValueError("workers must be positive")
+        if workers == 1 or len(jobs) == 1:
+            results = [_trace_pixel(job) for job in jobs]
+        else:
+            with ProcessPoolExecutor(max_workers=workers) as pool:
+                results = list(pool.map(_trace_pixel, jobs, chunksize=1))
+        for index, (intensity_nu, optical_depth) in enumerate(results):
+            j, i = divmod(index, size)
+            intensity[j, i] = intensity_nu
+            tau[j, i] = optical_depth
     # The finite camera records local solid angles ΔΩ. The sky solid angle
     # of the same pixel at distance D is ΔΩ × ((r_o / M) r_g / D)².
     # Flat space uses the same unit geometric mass as the affine conversion.
@@ -213,6 +248,7 @@ def render_gold_test(
     rtol: float = DEFAULT_RTOL,
     atol: float = DEFAULT_ATOL,
     workers: int | None = None,
+    backend: str | None = None,
 ) -> TransferImage:
     """Render one Gold analytic test at the published mass, distance and frequency.
 
@@ -236,6 +272,7 @@ def render_gold_test(
         rtol=rtol,
         atol=atol,
         workers=workers,
+        backend=backend,
     )
 
 
@@ -306,6 +343,7 @@ def render_riaf_230ghz(
     atol: float = DEFAULT_ATOL,
     workers: int | None = None,
     plasma_kwargs: dict | None = None,
+    backend: str | None = None,
 ) -> CalibratedTransferImage:
     """Calibrated 230 GHz RIAF map at the M87* mass, distance and frequency.
 
@@ -337,6 +375,7 @@ def render_riaf_230ghz(
         rtol=rtol,
         atol=atol,
         workers=workers,
+        backend=backend,
     )
     return calibrate_transfer_image(
         image,
