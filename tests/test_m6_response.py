@@ -203,3 +203,76 @@ def test_epicpn_grid_validation(epic):
             arf=epic.arf,
             rmf=epic.rmf,
         )
+
+
+def _toy_arf(rmf, n=8):
+    return Arf(
+        energ_lo=rmf.energ_lo.copy(),
+        energ_hi=rmf.energ_hi.copy(),
+        specresp=np.full(n, 100.0),
+    )
+
+
+def test_epicpn_accepts_matching_grid_values():
+    rmf = _diagonal_rmf(8)
+    epic = EpicPn(
+        source=_pha(np.full(8, 5), exposure=10.0),
+        background=_pha(np.full(8, 1), exposure=10.0),
+        arf=_toy_arf(rmf),
+        rmf=rmf,
+    )
+    assert epic.source.channel.size == 8
+
+
+def test_epicpn_rejects_mismatched_arf_energy_grid():
+    """Equal-length but shifted ARF energy boundaries must raise."""
+    from dataclasses import replace
+
+    rmf = _diagonal_rmf(8)
+    source = _pha(np.full(8, 5), exposure=10.0)
+    background = _pha(np.full(8, 1), exposure=10.0)
+    arf = _toy_arf(rmf)
+    shifted_lo = arf.energ_lo.copy()
+    shifted_lo[3] += 0.05
+    with pytest.raises(ValueError, match="energy bin boundaries"):
+        EpicPn(
+            source=source,
+            background=background,
+            arf=replace(arf, energ_lo=shifted_lo),
+            rmf=rmf,
+        )
+    shifted_hi = arf.energ_hi.copy()
+    shifted_hi[5] -= 0.05
+    with pytest.raises(ValueError, match="energy bin boundaries"):
+        EpicPn(
+            source=source,
+            background=background,
+            arf=replace(arf, energ_hi=shifted_hi),
+            rmf=rmf,
+        )
+
+
+def test_epicpn_rejects_mismatched_channel_identifiers():
+    """Equal-length but different PHA channel identifiers must raise."""
+    from dataclasses import replace
+
+    rmf = _diagonal_rmf(8)
+    arf = _toy_arf(rmf)
+    source = _pha(np.full(8, 5), exposure=10.0)
+    background = _pha(np.full(8, 1), exposure=10.0)
+    # Source channels 2..9 against RMF ebounds 1..8.
+    with pytest.raises(ValueError, match="channel identifiers"):
+        EpicPn(
+            source=replace(source, channel=source.channel + 1),
+            background=background,
+            arf=arf,
+            rmf=rmf,
+        )
+    # Background channels 0..7 against source 1..8.
+    with pytest.raises(ValueError, match="channel identifiers"):
+        EpicPn(
+            source=source,
+            background=replace(background, channel=background.channel - 1),
+            arf=arf,
+            rmf=rmf,
+        )

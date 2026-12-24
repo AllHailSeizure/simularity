@@ -22,7 +22,7 @@ import numpy as np
 from simularity.disc.observables import DiscHitMap
 from simularity.xmm.response import EpicPn
 from simularity.xmm.source import SourceModel, SourceParameters
-from simularity.xmm.units import FE_KA_REST_KEV, PhysicalBridge
+from simularity.xmm.units import PhysicalBridge
 
 RED_WING_BAND_KEV = (4.0, 5.5)
 BLUE_HORN_BAND_KEV = (6.0, 6.6)
@@ -63,15 +63,19 @@ def band_attribution_map(
     params: SourceParameters,
     *,
     response_matrix=None,
-    rest_energy: float = FE_KA_REST_KEV,
+    rest_energy: float | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Per-pixel folded Fe Kα counts in the observed detector band.
 
     Returns ``(counts_map, band_channels)``: ``counts_map`` has the hit
     map's image shape and holds each pixel's expected detector counts in
     the band, including per-hit absorption and the pixel's physical solid
-    angle. Non-hit pixels are zero.
+    angle. Non-hit pixels are zero. ``rest_energy`` defaults to the
+    model's own line rest energy so attribution stays consistent with
+    ``folded_line_band_counts``.
     """
+    if rest_energy is None:
+        rest_energy = model.rest_energy
     bridge: PhysicalBridge = model.bridge
     hit_map: DiscHitMap = model.hit_map
     channels = band_channel_mask(epic, band)

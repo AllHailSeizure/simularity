@@ -172,3 +172,22 @@ def test_attribution_conservation_with_channel_varying_areascal(epic, model):
         # The scaling genuinely bit: unit-AREASCAL folding differs.
         unit_total = folded_line_band_counts(model, epic, band, params, response_matrix=matrix)
         assert abs(total - unit_total) / unit_total > 1e-3
+
+
+def test_attribution_conservation_with_model_rest_energy(epic, model):
+    """A non-default ``model.rest_energy`` must attribute what folding counts.
+
+    ``band_attribution_map`` resolves ``rest_energy=None`` to
+    ``model.rest_energy``, so a 6.97 keV Fe XXVI Ly-alpha model conserves
+    the attribution sum exactly against ``folded_line_band_counts``.
+    """
+    from dataclasses import replace
+
+    fe26 = replace(model, rest_energy=6.97)
+    params = SourceParameters(q=3.0, k_line=2.0e-4, n_h=4.0e20)
+    matrix = epic.response_matrix()
+    for band in (RED_WING_BAND_KEV, BLUE_HORN_BAND_KEV):
+        counts_map, _ = band_attribution_map(fe26, epic, band, params, response_matrix=matrix)
+        total = folded_line_band_counts(fe26, epic, band, params, response_matrix=matrix)
+        assert total > 0.0
+        assert np.sum(counts_map) == pytest.approx(total, rel=1e-12)

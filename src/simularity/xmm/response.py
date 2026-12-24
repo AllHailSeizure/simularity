@@ -199,10 +199,19 @@ class EpicPn:
     def __post_init__(self) -> None:
         if self.source.channel.shape != self.rmf.ebounds_channel.shape:
             raise ValueError("source PHA and RMF must share the channel grid")
+        if not np.array_equal(self.source.channel, self.rmf.ebounds_channel):
+            raise ValueError("source PHA and RMF channel identifiers differ")
         if self.background.channel.shape != self.source.channel.shape:
             raise ValueError("source and background PHA must share the channel grid")
+        if not np.array_equal(self.background.channel, self.source.channel):
+            raise ValueError("source and background PHA channel identifiers differ")
         if self.arf.energ_lo.shape != self.rmf.energ_lo.shape:
             raise ValueError("ARF and RMF must share the energy grid")
+        if not (
+            np.allclose(self.arf.energ_lo, self.rmf.energ_lo, rtol=1e-6, atol=1e-8)
+            and np.allclose(self.arf.energ_hi, self.rmf.energ_hi, rtol=1e-6, atol=1e-8)
+        ):
+            raise ValueError("ARF and RMF energy bin boundaries differ")
         _finite(self.energy_min, self.energy_max)
         if not 0.0 < self.energy_min < self.energy_max:
             raise ValueError("energy band requires 0 < E_min < E_max")
