@@ -142,3 +142,33 @@ def test_compare_fits_requires_identical_masks():
     fit_c = _fit_result(100.0, 5, "abc", n_channels=24)
     with pytest.raises(ValueError, match="masked channel count"):
         compare_fits(fit_a, fit_c)
+
+
+def test_attribution_conservation_with_channel_varying_areascal(epic, model):
+    """Non-unit, channel-varying AREASCAL must conserve the attribution sum.
+
+    ``fold_counts`` scales each detector channel by the source AREASCAL;
+    the attribution response must apply the same per-channel factor or
+    the per-pixel sum no longer reproduces the folded band counts.
+    """
+    from dataclasses import replace
+
+    n_channels = epic.source.channel.size
+    areascal = 0.6 + 0.8 * np.linspace(0.0, 1.0, n_channels)
+    assert not np.allclose(areascal, 1.0)
+    scaled = EpicPn(
+        source=replace(epic.source, areascal=areascal),
+        background=epic.background,
+        arf=epic.arf,
+        rmf=epic.rmf,
+    )
+    params = SourceParameters(q=3.0, k_line=2.0e-4, n_h=4.0e20)
+    matrix = scaled.response_matrix()
+    for band in (RED_WING_BAND_KEV, BLUE_HORN_BAND_KEV):
+        counts_map, _ = band_attribution_map(model, scaled, band, params, response_matrix=matrix)
+        total = folded_line_band_counts(model, scaled, band, params, response_matrix=matrix)
+        assert total > 0.0
+        assert np.sum(counts_map) == pytest.approx(total, rel=1e-12)
+        # The scaling genuinely bit: unit-AREASCAL folding differs.
+        unit_total = folded_line_band_counts(model, epic, band, params, response_matrix=matrix)
+        assert abs(total - unit_total) / unit_total > 1e-3

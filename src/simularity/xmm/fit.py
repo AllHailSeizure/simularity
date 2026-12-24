@@ -28,6 +28,10 @@ from simularity.xmm.source import SourceModel, SourceParameters
 
 _DEFAULT_CACHE = Path("data") / "hitmap_cache"
 
+# Parameters fitted in log10 space (normalizations and columns); their
+# Hessian errors are in dex, not linear units.
+LOG10_PARAMS = ("k_line", "k_cont", "k_narrow", "n_h", "n_h_pc")
+
 
 def _finite(*values: float) -> None:
     if not all(math.isfinite(v) for v in values):
@@ -161,7 +165,7 @@ def _pack(params: SourceParameters, free: tuple[str, ...]) -> np.ndarray:
     values = []
     for name in free:
         value = getattr(params, name)
-        if name in ("k_line", "k_cont", "k_narrow", "n_h", "n_h_pc"):
+        if name in LOG10_PARAMS:
             value = math.log10(max(value, 1.0e-30))
         values.append(value)
     return np.asarray(values, dtype=float)
@@ -170,7 +174,7 @@ def _pack(params: SourceParameters, free: tuple[str, ...]) -> np.ndarray:
 def _unpack(vector, free: tuple[str, ...], base: SourceParameters) -> SourceParameters:
     updates = {}
     for name, value in zip(free, vector):
-        if name in ("k_line", "k_cont", "k_narrow", "n_h", "n_h_pc"):
+        if name in LOG10_PARAMS:
             value = 10.0 ** float(value)
         updates[name] = float(value)
     return SourceParameters(**{**params_as_dict(base), **updates})
@@ -272,7 +276,7 @@ def fit_source(
         options={"maxiter": 500, "ftol": 1.0e-6, "gtol": 1.0e-5},
     )
     best = _unpack(result.x, free, initial)
-    errors = _hessian_errors(objective, result.x, free)
+    errors = _hessian_errors(objective, result.x, free, bounds=list(zip(lower, upper)))
     return FitResult(
         params=best,
         wstat=float(result.fun),
@@ -285,31 +289,72 @@ def fit_source(
     )
 
 
-def _hessian_errors(objective, x: np.ndarray, free: tuple[str, ...]) -> dict:
-    """Diagonal ``1σ`` errors from a central-difference Hessian of ``W``."""
+def _hessian_errors(objective, x: np.ndarray, free: tuple[str, ...], bounds=None) -> dict:
+    """Diagonal ``1σ`` errors from a finite-difference Hessian of ``W``.
+
+    Bound-aware: a parameter sitting on (or within one step of) a fit
+    bound uses a one-sided stencil, so no objective evaluation leaves the
+    parameter domain — e.g. ``f_cover`` below 0 or above 1 raises in
+    ``partial_covering_transmission``. A non-positive curvature still
+    reports ``NaN``.
+    """
     n = x.size
+    if bounds is None:
+        bounds = [(-math.inf, math.inf)] * n
     hessian = np.empty((n, n), dtype=float)
     steps = np.array([max(1.0e-3, 1.0e-3 * abs(v)) for v in x])
-    f0 = objective(x)
-    f_plus = np.empty(n)
-    f_minus = np.empty(n)
+    for i, (lo, hi) in enumerate(bounds):
+        if math.isfinite(lo) and math.isfinite(hi):
+            # One-sided stencils reach 2h into the interval.
+            steps[i] = min(steps[i], 0.25 * (hi - lo))
+    # Stencil direction per parameter: 0 central, +1 forward, -1 backward.
+    direction = np.zeros(n, dtype=int)
     for i in range(n):
-        step = np.zeros(n)
-        step[i] = steps[i]
-        f_plus[i] = objective(x + step)
-        f_minus[i] = objective(x - step)
-        hessian[i, i] = (f_plus[i] - 2.0 * f0 + f_minus[i]) / steps[i] ** 2
+        lo, hi = bounds[i]
+        if x[i] - steps[i] < lo:
+            direction[i] = 1
+        elif x[i] + steps[i] > hi:
+            direction[i] = -1
+    f0 = objective(x)
+
+    def at(i: int, di: float, j: int | None = None, dj: float = 0.0) -> float:
+        point = x.copy()
+        point[i] += di
+        if j is not None:
+            point[j] += dj
+        return objective(point)
+
+    for i in range(n):
+        h = steps[i]
+        if direction[i] == 0:
+            hessian[i, i] = (at(i, h) - 2.0 * f0 + at(i, -h)) / h**2
+        elif direction[i] == 1:
+            hessian[i, i] = (at(i, 2.0 * h) - 2.0 * at(i, h) + f0) / h**2
+        else:
+            hessian[i, i] = (f0 - 2.0 * at(i, -h) + at(i, -2.0 * h)) / h**2
     for i in range(n):
         for j in range(i + 1, n):
-            step_i = np.zeros(n)
-            step_j = np.zeros(n)
-            step_i[i] = steps[i]
-            step_j[j] = steps[j]
-            fpp = objective(x + step_i + step_j)
-            fpm = objective(x + step_i - step_j)
-            fmp = objective(x - step_i + step_j)
-            fmm = objective(x - step_i - step_j)
-            hessian[i, j] = hessian[j, i] = (fpp - fpm - fmp + fmm) / (4.0 * steps[i] * steps[j])
+            h_i, h_j = steps[i], steps[j]
+            if direction[i] == 0 and direction[j] == 0:
+                value = (
+                    at(i, h_i, j, h_j) - at(i, h_i, j, -h_j) - at(i, -h_i, j, h_j) + at(i, -h_i, j, -h_j)
+                ) / (4.0 * h_i * h_j)
+            elif direction[i] == 0:
+                s = float(direction[j])
+                value = (
+                    at(i, h_i, j, s * h_j) - at(i, -h_i, j, s * h_j) - at(i, h_i) + at(i, -h_i)
+                ) / (2.0 * h_i * s * h_j)
+            elif direction[j] == 0:
+                s = float(direction[i])
+                value = (
+                    at(i, s * h_i, j, h_j) - at(i, s * h_i, j, -h_j) - at(j, h_j) + at(j, -h_j)
+                ) / (2.0 * s * h_i * h_j)
+            else:
+                s_i, s_j = float(direction[i]), float(direction[j])
+                value = (
+                    at(i, s_i * h_i, j, s_j * h_j) - at(i, s_i * h_i) - at(j, s_j * h_j) + f0
+                ) / (s_i * s_j * h_i * h_j)
+            hessian[i, j] = hessian[j, i] = value
     try:
         covariance = 2.0 * np.linalg.inv(hessian)
         variances = np.diag(covariance)

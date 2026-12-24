@@ -48,10 +48,11 @@ def band_channel_mask(epic: EpicPn, band: tuple[float, float]) -> np.ndarray:
 def _row_band_response(epic: EpicPn, response_matrix: np.ndarray, channels: np.ndarray) -> np.ndarray:
     """Per-energy-row detected-counts response into the band channels.
 
-    ``band_response[j] = T_exp × ARF(E_j) × Σ_{i ∈ band} R(i | E_j)``.
+    ``band_response[j] = T_exp × ARF(E_j) × Σ_{i ∈ band} AREASCAL_i R(i | E_j)``,
+    matching the per-channel ``AREASCAL`` factor ``fold_counts`` applies.
     """
     matrix = np.asarray(response_matrix, dtype=float)
-    band_matrix = matrix[channels, :]
+    band_matrix = matrix[channels, :] * epic.source.areascal[channels, np.newaxis]
     return epic.source.exposure * epic.arf.specresp * band_matrix.sum(axis=0)
 
 

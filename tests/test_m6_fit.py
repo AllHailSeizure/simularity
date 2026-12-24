@@ -8,7 +8,7 @@ import pytest
 
 from simularity.ks.backend import BACKEND_CPP
 from simularity.disc.observables import DiscHitMap
-from simularity.xmm.fit import FitResult, HitMapCache, fit_source
+from simularity.xmm.fit import FitResult, HitMapCache, _hessian_errors, fit_source
 from simularity.xmm.ogip import read_arf, read_pha, read_rmf
 from simularity.xmm.response import EpicPn
 from simularity.xmm.source import SourceModel, SourceParameters
@@ -151,3 +151,64 @@ def test_fit_rejects_unknown_free_parameter(epic):
     )
     with pytest.raises(ValueError, match="no default bounds"):
         fit_source(model, epic, SourceParameters(), free=("sigma_narrow",))
+
+
+def test_hessian_errors_stay_in_domain_at_bounds():
+    """Bound-aware differences never evaluate outside the parameter domain.
+
+    The quadratic below has Hessian diagonal 2 in both directions, so
+    ``cov = 2 H^-1`` is the identity and both 1-sigma errors are 1 — at
+    either ``f_cover`` bound and in the interior.
+    """
+    for centre in (0.0, 1.0):
+
+        def objective(x, centre=centre):
+            if not 0.0 <= x[0] <= 1.0:
+                raise ValueError("outside the covering-fraction domain")
+            return (x[0] - centre) ** 2 + (x[1] - 2.0) ** 2
+
+        errors = _hessian_errors(
+            objective,
+            np.array([centre, 2.0]),
+            ("f_cover", "q"),
+            bounds=[(0.0, 1.0), (1.0, 6.0)],
+        )
+        assert errors["f_cover"] == pytest.approx(1.0, rel=1e-6)
+        assert errors["q"] == pytest.approx(1.0, rel=1e-6)
+
+
+def test_boundary_f_cover_fit_still_estimates_errors(epic, truth):
+    """A fit converging to the ``f_cover = 0`` bound must not raise.
+
+    The continuum is fixed at half the injected normalization, so the
+    model underpredicts every channel and any covering strictly worsens
+    W: the minimum sits exactly on ``f_cover = 0``. Central differences
+    would then evaluate ``f_cover < 0`` and raise in
+    ``partial_covering_transmission``.
+    """
+    model = SourceModel(
+        bridge=PhysicalBridge(3.0e6, 33.0, 0.00775),
+        hit_map=_toy_hit_map(),
+        use_narrow=True,
+        use_partial_covering=True,
+    )
+    initial = SourceParameters(
+        q=3.0,
+        k_line=0.0,
+        gamma=truth["gamma"],
+        k_cont=0.5 * truth["k_cont"],
+        n_h=truth["n_h"],
+        k_narrow=truth["k_narrow"],
+        sigma_narrow=truth["line_sigma_kev"],
+        n_h_pc=5.0e22,
+        f_cover=0.5,
+    )
+    result = fit_source(
+        model,
+        epic,
+        initial,
+        free=("f_cover",),
+        response_matrix=epic.response_matrix(),
+    )
+    assert result.params.f_cover == pytest.approx(0.0, abs=1.0e-3)
+    assert "f_cover" in result.errors

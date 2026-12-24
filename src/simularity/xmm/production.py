@@ -43,7 +43,7 @@ from simularity.xmm.attribution import (
     compare_fits,
     folded_line_band_counts,
 )
-from simularity.xmm.fit import HitMapCache, fit_source
+from simularity.xmm.fit import LOG10_PARAMS, HitMapCache, fit_source
 from simularity.xmm.ogip import read_arf, read_pha, read_rmf
 from simularity.xmm.response import EpicPn
 from simularity.xmm.source import SourceModel, SourceParameters
@@ -388,6 +388,7 @@ def run_pipeline(
             "note": "For the power-law line emissivity (M, D_L) cancel into "
             "the fitted K_line; only the profile shape constrains (a*, theta_o, q).",
         },
+        "log10_params": list(LOG10_PARAMS),
         "grid": [
             {
                 "a_star": entry["a_star"],
@@ -456,6 +457,16 @@ def _fmt(value, digits=4):
     if isinstance(value, float):
         return f"{value:.{digits}g}"
     return str(value)
+
+
+def _fmt_error(name, error):
+    """1σ table cell; log10-fitted parameters are explicitly labelled in dex."""
+    if error is None:
+        return "fixed"
+    if isinstance(error, float) and not math.isfinite(error):
+        return "n/a"
+    suffix = " dex" if name in LOG10_PARAMS else ""
+    return f"± {_fmt(error)}{suffix}"
 
 
 def _render_markdown(summary: dict, spectrum_png: Path, attribution_png: Path) -> str:
@@ -540,10 +551,14 @@ def _render_markdown(summary: dict, spectrum_png: Path, attribution_png: Path) -
         "|---|---|---|",
     ]
     for name, value in best["params"].items():
-        error = best["errors"].get(name)
-        lines.append(
-            f"| {name} | {_fmt(value)} | {_fmt(error) if error is not None else 'fixed'} |"
-        )
+        lines.append(f"| {name} | {_fmt(value)} | {_fmt_error(name, best['errors'].get(name))} |")
+    lines.append("")
+    lines.append(
+        "Normalizations and columns ("
+        + ", ".join(f"`{name}`" for name in LOG10_PARAMS)
+        + ") are fitted in log10 space: their 1σ uncertainties are in dex "
+        "(multiplicative, ×/÷ 10^σ); all other errors are linear."
+    )
     lines += [
         "",
         f"![observed vs folded spectrum]({spectrum_png.name})",
