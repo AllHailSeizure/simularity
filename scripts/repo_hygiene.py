@@ -9,7 +9,15 @@ Fails on:
    figures must have at least ``512^2`` pixels of area. The legacy
    ``renders/m5/`` set is allowlisted explicitly below.
 
-Usage: ``python3 scripts/repo_hygiene.py [--root PATH]`` (exit 1 on violations).
+With ``--diff-base <sha>`` (PR CI), one more governance gate applies to
+the files changed between the merge base and ``HEAD``:
+
+4. A change set that edits a top-level ``*.md`` file (``README.md``,
+   ``AGENTS.md``, ...) must edit only top-level ``*.md`` files —
+   documentation governance edits never ride along with code changes.
+
+Usage: ``python3 scripts/repo_hygiene.py [--root PATH] [--diff-base SHA]``
+(exit 1 on violations).
 """
 
 from __future__ import annotations
@@ -93,21 +101,65 @@ def find_undersized_renders(root: Path, tracked: list[str]) -> list[str]:
     return violations
 
 
-def run_checks(root: Path) -> list[str]:
+def is_top_level_md(rel: str) -> bool:
+    """A Markdown file at the repository root (no directory component)."""
+    return "/" not in rel and rel.lower().endswith(".md")
+
+
+def _changed_files(root: Path, diff_base: str) -> list[str]:
+    """Files changed between the merge base of ``diff_base`` and ``HEAD``."""
+    merge_base = subprocess.run(
+        ["git", "-C", str(root), "merge-base", diff_base, "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    result = subprocess.run(
+        ["git", "-C", str(root), "diff", "--name-only", "-z", merge_base, "HEAD"],
+        check=True,
+        capture_output=True,
+    )
+    return [path for path in result.stdout.decode().split("\0") if path]
+
+
+def find_governance_violations(root: Path, diff_base: str) -> list[str]:
+    """Top-level ``*.md`` edits mixed with any non-top-level-markdown edit."""
+    changed = _changed_files(root, diff_base)
+    top_md = sorted(path for path in changed if is_top_level_md(path))
+    if not top_md:
+        return []
+    mixed = sorted(path for path in changed if not is_top_level_md(path))
+    if not mixed:
+        return []
+    return [
+        f"top-level markdown edited alongside other files: {', '.join(top_md)} "
+        f"must ship alone (also changed: {', '.join(mixed)})"
+    ]
+
+
+def run_checks(root: Path, diff_base: str | None = None) -> list[str]:
     """All hygiene violations under ``root`` as human-readable strings."""
     root = Path(root)
     problems = [f"top-level milestone directory: {name}/" for name in find_milestone_dirs(root)]
     tracked = _tracked_files(root)
     problems += [f"tracked .npz archive: {rel}" for rel in find_tracked_npz(tracked)]
     problems += [f"render below 512x512: {rel}" for rel in find_undersized_renders(root, tracked)]
+    if diff_base is not None:
+        problems += find_governance_violations(root, diff_base)
     return problems
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument(
+        "--diff-base",
+        default=None,
+        help="base commit SHA of a pull request; enables the top-level "
+        "markdown governance check on the merge-base diff",
+    )
     args = parser.parse_args(argv)
-    problems = run_checks(args.root)
+    problems = run_checks(args.root, diff_base=args.diff_base)
     if problems:
         for problem in problems:
             print(f"repo hygiene: {problem}", file=sys.stderr)
