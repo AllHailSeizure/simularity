@@ -123,6 +123,11 @@ class HitMapCache:
                 g_inf=archive["g_inf"],
                 camera_radius=float(archive["camera_radius"]),
                 status=np.asarray(archive["status"]) if "status" in archive.files else None,
+                geometric_mass=(
+                    float(archive["geometric_mass"])
+                    if "geometric_mass" in archive.files
+                    else 1.0
+                ),
             )
             require_resolved_hit_map(hit_map)
         else:
@@ -156,6 +161,7 @@ class HitMapCache:
                 g_inf=hit_map.g_inf,
                 camera_radius=hit_map.camera_radius,
                 status=np.asarray(hit_map.status, dtype="U16"),
+                geometric_mass=1.0 if hit_map.geometric_mass is None else float(hit_map.geometric_mass),
             )
         require_resolved_hit_map(hit_map)
         self._memory[key] = hit_map

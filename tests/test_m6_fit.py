@@ -38,6 +38,7 @@ def test_hitmap_cache_traces_stores_and_reloads(tmp_path):
     first = cache.get(0.5, 45.0)
     assert first.g_inf is not None
     assert first.camera_radius == pytest.approx(100.0)
+    assert first.geometric_mass == pytest.approx(1.0)
     assert np.count_nonzero(first.hit) > 0
     assert first.fov == pytest.approx(2.0 * np.arctan(15.0 / 100.0))
     archives = list(cache_dir.glob("*.npz"))
@@ -49,6 +50,16 @@ def test_hitmap_cache_traces_stores_and_reloads(tmp_path):
     assert np.array_equal(first.hit, second.hit)
     assert np.allclose(first.g_inf[first.hit], second.g_inf[second.hit], rtol=0.0, atol=0.0)
     assert second.camera_radius == first.camera_radius
+    assert second.geometric_mass == first.geometric_mass
+
+    archive_path = archives[0]
+    with np.load(archive_path) as stored:
+        payload = {key: stored[key] for key in stored.files if key != "geometric_mass"}
+    np.savez_compressed(archive_path, **payload)
+    legacy = HitMapCache(cache_dir, r_o=100.0, size=8, half_width=15.0, backend=BACKEND_CPP)
+    restored = legacy.get(0.5, 45.0)
+    assert restored.geometric_mass == pytest.approx(1.0)
+    assert restored.camera_radius == pytest.approx(100.0)
 
     # A different grid point traces a different map and archive.
     other = reloaded.get(0.9, 45.0)

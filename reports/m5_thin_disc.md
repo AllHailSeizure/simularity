@@ -4,7 +4,8 @@ Validated production disc matrix for issue #54. Transport is the M5.3
 `backend="cpp"` equatorial-crossing engine. Every figure below is a
 downstream display of those physical arrays: bolometric flux, redshift
 `g`, crossing `order`, Fe Kα red-wing / blue-horn maps, and a
-fiducial-temperature Planck RGB image.
+fiducial-temperature Planck RGB image whose brightness is bolometric
+intensity with Planck chromaticity.
 
 ## Hardware and software
 
@@ -24,10 +25,15 @@ fiducial-temperature Planck RGB image.
 
 Dimensionless Page–Thorne temperatures are scaled so the disc peak
 equals the fiducial `T_max = 6500.0` K. Observed colour uses
-`T_obs = g T_emit(r)`, CIE 1931 XYZ and sRGB. The same maps with a
-physical `(10.0 M_sun, 0.1 Ṁ_Edd)`
-temperature sit in the far UV and clip toward blue-white; those frames
-are stored beside the fiducial RGB images.
+`T_obs = g T_emit(r)`, CIE 1931 XYZ and sRGB. Fiducial RGB brightness
+is bolometric intensity with Planck chromaticity, not visible-light
+CIE `Y`. The same maps with a physical `(10.0 M_sun, 0.1 Ṁ_Edd)`
+temperature peak near 5.5 million K. A blackbody at that temperature
+peaks near 0.53 nm in wavelength units, in the X-ray band, and the
+physical RGB frames clip toward blue-white; those frames are stored
+beside the fiducial RGB images. Physical scaling evaluates the
+geometric profile at unit accretion, so the reported peak depends
+only on mass and the Eddington fraction.
 
 ## Spin / inclination matrix
 
@@ -86,73 +92,73 @@ are stored beside the fiducial RGB images.
 
 ### a0_face_on
 
-![a0_face_on fiducial RGB](../renders/m5/a0_face_on_rgb.png)
+![a0_face_on fiducial RGB, bolometric intensity with Planck chromaticity](../renders/m5/a0_face_on_rgb.png)
 
 ![a0_face_on Fe Kα bands](../renders/m5/a0_face_on_feka.png)
 
 ### a0_moderate
 
-![a0_moderate fiducial RGB](../renders/m5/a0_moderate_rgb.png)
+![a0_moderate fiducial RGB, bolometric intensity with Planck chromaticity](../renders/m5/a0_moderate_rgb.png)
 
 ![a0_moderate Fe Kα bands](../renders/m5/a0_moderate_feka.png)
 
 ### a0_edge_on
 
-![a0_edge_on fiducial RGB](../renders/m5/a0_edge_on_rgb.png)
+![a0_edge_on fiducial RGB, bolometric intensity with Planck chromaticity](../renders/m5/a0_edge_on_rgb.png)
 
 ![a0_edge_on Fe Kα bands](../renders/m5/a0_edge_on_feka.png)
 
 ### a0.7_face_on
 
-![a0.7_face_on fiducial RGB](../renders/m5/a0.7_face_on_rgb.png)
+![a0.7_face_on fiducial RGB, bolometric intensity with Planck chromaticity](../renders/m5/a0.7_face_on_rgb.png)
 
 ![a0.7_face_on Fe Kα bands](../renders/m5/a0.7_face_on_feka.png)
 
 ### a0.7_moderate
 
-![a0.7_moderate fiducial RGB](../renders/m5/a0.7_moderate_rgb.png)
+![a0.7_moderate fiducial RGB, bolometric intensity with Planck chromaticity](../renders/m5/a0.7_moderate_rgb.png)
 
 ![a0.7_moderate Fe Kα bands](../renders/m5/a0.7_moderate_feka.png)
 
 ### a0.7_edge_on
 
-![a0.7_edge_on fiducial RGB](../renders/m5/a0.7_edge_on_rgb.png)
+![a0.7_edge_on fiducial RGB, bolometric intensity with Planck chromaticity](../renders/m5/a0.7_edge_on_rgb.png)
 
 ![a0.7_edge_on Fe Kα bands](../renders/m5/a0.7_edge_on_feka.png)
 
 ### a0.998_face_on
 
-![a0.998_face_on fiducial RGB](../renders/m5/a0.998_face_on_rgb.png)
+![a0.998_face_on fiducial RGB, bolometric intensity with Planck chromaticity](../renders/m5/a0.998_face_on_rgb.png)
 
 ![a0.998_face_on Fe Kα bands](../renders/m5/a0.998_face_on_feka.png)
 
 ### a0.998_moderate
 
-![a0.998_moderate fiducial RGB](../renders/m5/a0.998_moderate_rgb.png)
+![a0.998_moderate fiducial RGB, bolometric intensity with Planck chromaticity](../renders/m5/a0.998_moderate_rgb.png)
 
 ![a0.998_moderate Fe Kα bands](../renders/m5/a0.998_moderate_feka.png)
 
 ### a0.998_edge_on
 
-![a0.998_edge_on fiducial RGB](../renders/m5/a0.998_edge_on_rgb.png)
+![a0.998_edge_on fiducial RGB, bolometric intensity with Planck chromaticity](../renders/m5/a0.998_edge_on_rgb.png)
 
 ![a0.998_edge_on Fe Kα bands](../renders/m5/a0.998_edge_on_feka.png)
 
 ### am0.9_face_on
 
-![am0.9_face_on fiducial RGB](../renders/m5/am0.9_face_on_rgb.png)
+![am0.9_face_on fiducial RGB, bolometric intensity with Planck chromaticity](../renders/m5/am0.9_face_on_rgb.png)
 
 ![am0.9_face_on Fe Kα bands](../renders/m5/am0.9_face_on_feka.png)
 
 ### am0.9_moderate
 
-![am0.9_moderate fiducial RGB](../renders/m5/am0.9_moderate_rgb.png)
+![am0.9_moderate fiducial RGB, bolometric intensity with Planck chromaticity](../renders/m5/am0.9_moderate_rgb.png)
 
 ![am0.9_moderate Fe Kα bands](../renders/m5/am0.9_moderate_feka.png)
 
 ### am0.9_edge_on
 
-![am0.9_edge_on fiducial RGB](../renders/m5/am0.9_edge_on_rgb.png)
+![am0.9_edge_on fiducial RGB, bolometric intensity with Planck chromaticity](../renders/m5/am0.9_edge_on_rgb.png)
 
 ![am0.9_edge_on Fe Kα bands](../renders/m5/am0.9_edge_on_feka.png)
 

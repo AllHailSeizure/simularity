@@ -272,8 +272,13 @@ class DiscHitMap:
     ``g_inf`` carries the exact asymptotic Killing redshift of each hit
     (M6.1). It is ``None`` only for maps built before M6 or by hand;
     ``trace_disc_image`` always fills it. ``camera_radius`` is the
-    camera's Kerr radius in units of ``M``; the M6.1 physical-units
-    bridge needs it to convert pinhole solid angles to physical ones.
+    camera's geometric Kerr radius and ``r`` is the geometric hit
+    radius, both in the same length units as ``geometric_mass``.
+    ``geometric_mass`` is the traced spacetime mass ``M``. The
+    physical-units bridge converts with the dimensionless ratios
+    ``r / M`` and ``r_o / M``. Maps cached before this field existed
+    omit ``geometric_mass``; loaders treat that absence as the legacy
+    ``M = 1`` convention after validating any stored mass.
     """
 
     hit: np.ndarray
@@ -289,6 +294,7 @@ class DiscHitMap:
     g_inf: np.ndarray | None = None
     camera_radius: float | None = None
     status: np.ndarray | None = None
+    geometric_mass: float | None = None
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -335,6 +341,8 @@ def trace_disc_image(
     """Trace a pinhole image and return the disc hit arrays."""
     backend = require_backend(backend)
     camera = as_cartesian_observer(observer)
+    if camera.geometry.M != disc.M:
+        raise ValueError("camera and disc must share one geometric mass")
     xs, ys, omega = pinhole_grid(width, height, fov)
     hit = np.zeros((height, width), dtype=bool)
     radius = np.full((height, width), np.nan)
@@ -382,6 +390,7 @@ def trace_disc_image(
             redshift_inf,
             float(camera.r),
             status,
+            float(disc.M),
         )
     redshift_inf = np.full((height, width), np.nan)
     status = np.full((height, width), "miss", dtype="U16")
@@ -419,7 +428,23 @@ def trace_disc_image(
         redshift_inf,
         float(camera.r),
         status,
+        float(disc.M),
     )
+
+
+def resolve_geometric_mass(hit_map: DiscHitMap) -> float:
+    """Return the hit map's geometric mass, defaulting legacy maps to ``M = 1``.
+
+    Cached maps written before ``geometric_mass`` existed were traced at
+    unit geometric mass. A missing field therefore means ``M = 1``. Any
+    stored mass must be finite and positive.
+    """
+    if hit_map.geometric_mass is None:
+        return 1.0
+    mass = float(hit_map.geometric_mass)
+    if not math.isfinite(mass) or mass <= 0.0:
+        raise ValueError("hit map geometric mass must be positive")
+    return mass
 
 
 def _require_hit_map(hit_map: DiscHitMap) -> None:

@@ -163,4 +163,8 @@ def test_write_markdown_includes_validation_table(tmp_path):
     assert "Validation summary" in text
     assert "backend=\"cpp\"" in text
     assert "PASS" in text
+    assert "X-ray band" in text
+    assert "0.53 nm" in text
+    assert "far UV" not in text
+    assert "bolometric intensity with Planck chromaticity" in text
     assert Path(path).stat().st_size > 0

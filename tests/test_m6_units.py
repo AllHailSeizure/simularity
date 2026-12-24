@@ -15,8 +15,11 @@ from simularity.xmm.units import (
     FE_KA_REST_KEV,
     PhysicalBridge,
     _bin_delta_weights,
+    distant_camera_impact_ratio,
     gravitational_radius_cm,
     luminosity_distance_mpc,
+    pinhole_impact_parameter,
+    static_schwarzschild_impact_parameter,
 )
 
 RTOL = 1e-10
@@ -44,6 +47,7 @@ def _synthetic_hit_map(g_inf_value=1.0, shape=(3, 4), camera_radius=100.0):
         fov=0.1,
         g_inf=np.full(shape, g_inf_value),
         camera_radius=camera_radius,
+        geometric_mass=1.0,
     )
 
 
@@ -104,7 +108,9 @@ def test_bolometric_energy_flux_cancels_to_inverse_square(redshift):
     reference = PhysicalBridge(3.0e6, 10.0, 0.0).bolometric_line_energy_flux(
         hit_map, q=3.0, emitted_norm=2.5
     )
-    assert flux * d_l**2 == pytest.approx(reference * 10.0**2, rel=1e-14)
+    assert flux > 0.0
+    assert reference > 0.0
+    assert flux * d_l**2 == pytest.approx(reference * 10.0**2, rel=1e-14, abs=0.0)
 
 
 @pytest.mark.parametrize("redshift", [0.0, 0.00775, 0.5, 2.0])
@@ -117,8 +123,10 @@ def test_photon_rate_cancels_to_one_plus_z_over_d_l_squared(redshift):
     reference = PhysicalBridge(3.0e6, 10.0, 0.0).total_line_photon_rate(
         hit_map, q=3.0, emitted_norm=2.5
     )
+    assert rate > 0.0
+    assert reference > 0.0
     assert rate * d_l**2 / (1.0 + redshift) == pytest.approx(
-        reference * 10.0**2, rel=1e-14
+        reference * 10.0**2, rel=1e-14, abs=0.0
     )
 
 
@@ -130,7 +138,9 @@ def test_photon_and_energy_weights_differ_by_one_g_tot():
     centres_e, energy = bridge.line_energy_weights(hit_map, q=3.0)
     assert np.allclose(centres_p, centres_e)
     g_tot = 0.8 / (1.0 + z)
-    assert np.allclose(energy, photon * g_tot, rtol=1e-14)
+    assert np.all(photon > 0.0)
+    assert np.all(energy > 0.0)
+    assert np.allclose(energy, photon * g_tot, rtol=1e-14, atol=0.0)
     assert np.allclose(centres_p, g_tot * FE_KA_REST_KEV)
 
 
@@ -149,9 +159,9 @@ def test_binned_line_flux_conserves_total():
     hit_map = _synthetic_hit_map(g_inf_value=1.0)
     edges = np.linspace(0.5, 10.0, 200)
     binned = bridge.binned_line_photon_flux(hit_map, edges, q=3.0, emitted_norm=4.0)
-    assert np.sum(binned) == pytest.approx(
-        bridge.total_line_photon_rate(hit_map, q=3.0, emitted_norm=4.0), rel=1e-14
-    )
+    total = bridge.total_line_photon_rate(hit_map, q=3.0, emitted_norm=4.0)
+    assert total > 0.0
+    assert np.sum(binned) == pytest.approx(total, rel=1e-14, abs=0.0)
 
 
 def test_missing_g_inf_or_camera_radius_is_rejected():
@@ -228,8 +238,10 @@ def test_physical_flux_is_independent_of_camera_radius(camera_radius_pair):
     rate_1000 = bridge.total_line_photon_rate(map_1000, q=3.0)
     flux_500 = bridge.bolometric_line_energy_flux(map_500, q=3.0)
     flux_1000 = bridge.bolometric_line_energy_flux(map_1000, q=3.0)
-    assert rate_500 / rate_1000 == pytest.approx(1.0, rel=1e-3)
-    assert flux_500 / flux_1000 == pytest.approx(1.0, rel=1e-3)
+    assert rate_500 > 0.0 and rate_1000 > 0.0
+    assert flux_500 > 0.0 and flux_1000 > 0.0
+    assert rate_500 / rate_1000 == pytest.approx(1.0, rel=1e-3, abs=0.0)
+    assert flux_500 / flux_1000 == pytest.approx(1.0, rel=1e-3, abs=0.0)
 
 
 def test_line_profile_shape_converges_with_camera_radius(camera_radius_pair):
@@ -253,3 +265,102 @@ def test_line_profile_shape_converges_with_camera_radius(camera_radius_pair):
     mean_1000, sigma_1000 = moments(map_1000)
     assert mean_500 / mean_1000 == pytest.approx(1.0, rel=5e-4)
     assert sigma_500 / sigma_1000 == pytest.approx(1.0, rel=1e-3)
+
+
+def test_legacy_hit_map_without_geometric_mass_defaults_to_unit_mass():
+    bridge = PhysicalBridge(3.0e6, 33.0, 0.00775)
+    legacy = _synthetic_hit_map()
+    legacy = DiscHitMap(**{**legacy.__dict__, "geometric_mass": None})
+    unit = _synthetic_hit_map()
+    assert bridge.total_line_photon_rate(legacy, q=3.0) == pytest.approx(
+        bridge.total_line_photon_rate(unit, q=3.0), rel=1e-14, abs=0.0
+    )
+    bad = DiscHitMap(**{**unit.__dict__, "geometric_mass": 0.0})
+    with pytest.raises(ValueError, match="geometric mass"):
+        bridge.total_line_photon_rate(bad, q=3.0)
+
+
+def test_dimensionless_geometry_is_invariant_under_length_rescaling():
+    """Raw radii scale with M; conversion uses r/M and r_o/M."""
+    bridge = PhysicalBridge(3.0e6, 33.0, 0.00775)
+    unit = _synthetic_hit_map(camera_radius=100.0)
+    scaled = DiscHitMap(
+        **{
+            **unit.__dict__,
+            "r": unit.r * 4.0,
+            "camera_radius": 400.0,
+            "geometric_mass": 4.0,
+        }
+    )
+    for q in (0.0, 3.0):
+        assert bridge.total_line_photon_rate(scaled, q=q) == pytest.approx(
+            bridge.total_line_photon_rate(unit, q=q), rel=1e-14, abs=0.0
+        )
+        assert bridge.bolometric_line_energy_flux(scaled, q=q) == pytest.approx(
+            bridge.bolometric_line_energy_flux(unit, q=q), rel=1e-14, abs=0.0
+        )
+
+
+def test_physical_mass_still_scales_through_gravitational_radius():
+    hit_map = _synthetic_hit_map()
+    light = PhysicalBridge(3.0e6, 33.0, 0.00775)
+    heavy = PhysicalBridge(6.0e6, 33.0, 0.00775)
+    scale = (heavy.r_g_cm / light.r_g_cm) ** 2
+    assert scale == pytest.approx(4.0, rel=1e-14, abs=0.0)
+    assert heavy.total_line_photon_rate(hit_map, q=3.0) == pytest.approx(
+        scale * light.total_line_photon_rate(hit_map, q=3.0), rel=1e-14, abs=0.0
+    )
+    assert heavy.bolometric_line_energy_flux(hit_map, q=0.0) == pytest.approx(
+        scale * light.bolometric_line_energy_flux(hit_map, q=0.0), rel=1e-14, abs=0.0
+    )
+
+
+def _scaled_trace(mass, backend):
+    fov = 2.0 * np.arctan(15.0 / 40.0)
+    camera = CartesianObserver.from_bl(Event(mass, 0.0, 40.0 * mass, np.pi / 4.0), "static")
+    disc = ThinDisc(mass, 0.0, 20.0 * mass)
+    return trace_disc_image(
+        camera, disc, 8, 8, fov, rtol=RTOL, atol=ATOL, backend=backend, workers=1
+    )
+
+
+@pytest.mark.parametrize("backend", [BACKEND_PYTHON, BACKEND_CPP])
+@pytest.mark.parametrize("q", [0.0, 3.0])
+def test_absolute_line_flux_is_invariant_under_geometric_mass(backend, q):
+    """Same dimensionless geometry at M = 1, 2, 10 keeps absolute flux fixed."""
+    bridge = PhysicalBridge(3.0e6, 33.390117548548666, 0.00775)
+    maps = {mass: _scaled_trace(mass, backend) for mass in (1.0, 2.0, 10.0)}
+    reference = maps[1.0]
+    assert reference.geometric_mass == pytest.approx(1.0)
+    assert np.count_nonzero(reference.hit) > 0
+    rate_ref = bridge.total_line_photon_rate(reference, q=q)
+    flux_ref = bridge.bolometric_line_energy_flux(reference, q=q)
+    assert rate_ref > 0.0
+    assert flux_ref > 0.0
+    for mass, hit_map in maps.items():
+        assert hit_map.geometric_mass == pytest.approx(mass)
+        assert hit_map.camera_radius == pytest.approx(40.0 * mass)
+        assert np.count_nonzero(hit_map.hit) == np.count_nonzero(reference.hit)
+        rate = bridge.total_line_photon_rate(hit_map, q=q)
+        flux = bridge.bolometric_line_energy_flux(hit_map, q=q)
+        assert rate > 0.0 and flux > 0.0
+        assert rate / rate_ref == pytest.approx(1.0, rel=1e-10, abs=0.0)
+        assert flux / flux_ref == pytest.approx(1.0, rel=1e-10, abs=0.0)
+
+
+def test_finite_camera_impact_parameter_differs_from_pinhole_radius():
+    """Static Schwarzschild b uses sin α / lapse; the pinhole radius is tan α."""
+    r_o = 40.0
+    alpha = np.arctan(15.0 / 40.0)
+    true_b = static_schwarzschild_impact_parameter(r_o, alpha)
+    pinhole_b = pinhole_impact_parameter(r_o, alpha)
+    lapse = np.sqrt(1.0 - 2.0 / r_o)
+    assert true_b == pytest.approx(r_o * np.sin(alpha) / lapse, rel=1e-14, abs=0.0)
+    assert pinhole_b == pytest.approx(r_o * np.tan(alpha), rel=1e-14, abs=0.0)
+    ratio = distant_camera_impact_ratio(r_o, alpha)
+    assert ratio == pytest.approx(np.cos(alpha) / lapse, rel=1e-14, abs=0.0)
+    assert ratio == pytest.approx(0.961, abs=5e-4)
+    distant_alpha = np.arctan(15.0 / 1000.0)
+    distant = distant_camera_impact_ratio(1000.0, distant_alpha)
+    assert abs(distant - 1.0) < abs(ratio - 1.0)
+    assert abs(distant - 1.0) < 0.01

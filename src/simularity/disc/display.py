@@ -12,8 +12,21 @@ Visible-light colour uses the observer temperature
 a CIE 1931 XYZ integral of the Planck spectrum, and the IEC 61966-2-1
 sRGB transform. Fiducial ``T_max`` or ``(M, Ṁ)`` scaling keeps the
 disc in the visible colour range so Doppler shifts remain visible
-instead of clipping to flat blue-white. Automatic and manual HDR
-exposure act on linear luminance after that colour transform.
+instead of clipping to flat blue-white.
+
+Brightness is an explicit display quantity. The default mode is
+bolometric intensity with Planck chromaticity: CIE XYZ is reduced to
+chromaticity and the pixel luminance is the observed bolometric
+intensity ``g^4 I_emit``. The visible-light mode instead preserves CIE
+``Y`` of the shifted Planck spectrum, scaled by the same angular and
+Liouville factors, before exposure and tone mapping. Automatic and
+manual HDR exposure act on that linear luminance after the colour
+transform.
+
+Physical ``(M_solar, mdot_eddington)`` scaling evaluates the geometric
+Page–Thorne profile at unit accretion. The physical rate is carried
+only by ``mdot_eddington``. Fiducial ``t_max`` scaling still uses the
+geometric ``mdot`` that produced the dimensionless profile.
 """
 
 from __future__ import annotations
@@ -114,6 +127,12 @@ _D65_XYZ = np.array([0.95047, 1.00000, 1.08883], dtype=float)
 FIDUCIAL_T_MAX_K = 6500.0
 FIDUCIAL_M_SOLAR = 10.0
 FIDUCIAL_MDOT_EDDINGTON = 0.1
+BRIGHTNESS_BOLOMETRIC = "bolometric"
+BRIGHTNESS_VISIBLE = "visible"
+_BRIGHTNESS_LABELS = {
+    BRIGHTNESS_BOLOMETRIC: "bolometric_intensity_planck_chromaticity",
+    BRIGHTNESS_VISIBLE: "visible_cie_y_planck_chromaticity",
+}
 
 _ORDER_COLOURS = (
     (242, 196, 68),
@@ -173,11 +192,18 @@ def _display_hit_map(hit_map: DiscHitMap) -> DiscHitMap:
         hit_map.g_inf,
         hit_map.camera_radius,
         hit_map.status,
+        hit_map.geometric_mass,
     )
 
 
 def cie_xyz_from_spectrum(wavelength_nm, spectral_radiance) -> np.ndarray:
-    """Integrate a spectral radiance against the CIE 1931 2° observer."""
+    """Integrate a spectral radiance against the CIE 1931 2° observer.
+
+    ``wavelength_nm`` is in nanometres. ``spectral_radiance`` is the SI
+    density per metre, matching ``planck_spectral_radiance``. The
+    trapezoidal measure is converted to metres so absolute XYZ, including
+    CIE ``Y``, is dimensionally consistent.
+    """
     wavelength = np.asarray(wavelength_nm, dtype=float)
     radiance = np.asarray(spectral_radiance, dtype=float)
     if wavelength.shape != radiance.shape:
@@ -185,12 +211,13 @@ def cie_xyz_from_spectrum(wavelength_nm, spectral_radiance) -> np.ndarray:
     x_bar = np.interp(wavelength, _CIE_WAVELENGTH_NM, _CIE_X, left=0.0, right=0.0)
     y_bar = np.interp(wavelength, _CIE_WAVELENGTH_NM, _CIE_Y, left=0.0, right=0.0)
     z_bar = np.interp(wavelength, _CIE_WAVELENGTH_NM, _CIE_Z, left=0.0, right=0.0)
+    wavelength_m = wavelength * 1.0e-9
     trap = np.trapezoid
     return np.array(
         [
-            float(trap(radiance * x_bar, wavelength)),
-            float(trap(radiance * y_bar, wavelength)),
-            float(trap(radiance * z_bar, wavelength)),
+            float(trap(radiance * x_bar, wavelength_m)),
+            float(trap(radiance * y_bar, wavelength_m)),
+            float(trap(radiance * z_bar, wavelength_m)),
         ],
         dtype=float,
     )
@@ -217,16 +244,61 @@ def planck_spectral_radiance(wavelength_nm, temperature_k):
     return radiance
 
 
-def blackbody_xyz(temperature_k: float) -> np.ndarray:
-    """CIE XYZ of a Planck blackbody at ``temperature_k`` kelvin."""
+def blackbody_xyz_unnormalised(temperature_k: float) -> np.ndarray:
+    """CIE XYZ of a Planck blackbody, retaining the physical ``Y`` scale."""
     _finite(temperature_k)
     if temperature_k <= 0.0:
         return np.zeros(3, dtype=float)
     radiance = planck_spectral_radiance(_CIE_WAVELENGTH_NM, temperature_k)
-    xyz = cie_xyz_from_spectrum(_CIE_WAVELENGTH_NM, radiance)
+    return cie_xyz_from_spectrum(_CIE_WAVELENGTH_NM, radiance)
+
+
+def blackbody_xyz(temperature_k: float) -> np.ndarray:
+    """CIE XYZ of a Planck blackbody at ``temperature_k`` kelvin, with ``Y = 1``."""
+    xyz = blackbody_xyz_unnormalised(temperature_k)
     if xyz[1] > 0.0:
         xyz = xyz / xyz[1]
     return xyz
+
+
+def blackbody_cie_y(temperature_k: float) -> float:
+    """CIE 1931 ``Y`` of the Planck spectrum at ``temperature_k`` kelvin."""
+    return float(blackbody_xyz_unnormalised(temperature_k)[1])
+
+
+def blackbody_bolometric_exitance(temperature_k: float) -> float:
+    """Hemispheric blackbody exitance ``σ T^4`` in W/m²."""
+    _finite(temperature_k)
+    if temperature_k <= 0.0:
+        return 0.0
+    return _SIGMA_SB * float(temperature_k) ** 4
+
+
+def visible_luminance(temperature_k, bolometric_intensity):
+    """CIE ``Y`` of the shifted Planck spectrum with bolometric angular weighting.
+
+    The observed spectrum is a blackbody at ``T_obs`` whose bolometric
+    intensity is ``bolometric_intensity``. CIE ``Y`` therefore scales as
+    ``I_bolo * Y_bb(T_obs) / (σ T_obs^4 / π)``.
+    """
+    temperature = np.asarray(temperature_k, dtype=float)
+    intensity = np.asarray(bolometric_intensity, dtype=float)
+    temperature, intensity = np.broadcast_arrays(temperature, intensity)
+    luminance = np.zeros(temperature.shape, dtype=float)
+    valid = (
+        np.isfinite(temperature)
+        & np.isfinite(intensity)
+        & (temperature > 0.0)
+        & (intensity > 0.0)
+    )
+    if not np.any(valid):
+        return luminance if luminance.shape else float(luminance)
+    cie_y = np.array([blackbody_cie_y(float(temp)) for temp in temperature[valid]], dtype=float)
+    blackbody_intensity = blackbody_bolometric_exitance(1.0) * np.power(temperature[valid], 4) / math.pi
+    luminance[valid] = intensity[valid] * cie_y / blackbody_intensity
+    if np.asarray(temperature_k).ndim == 0 and np.asarray(bolometric_intensity).ndim == 0:
+        return float(luminance)
+    return luminance
 
 
 def blackbody_chromaticity(temperature_k: float) -> tuple[float, float]:
@@ -370,10 +442,16 @@ def temperature_scale_from_mass_accretion(
     mdot: float = 1.0,
     efficiency: float = 0.1,
 ) -> float:
-    """Physical kelvin scale implied by ``(M, Ṁ)`` at the geometric peak."""
+    """Physical kelvin scale implied by ``(M, Ṁ)`` at the geometric peak.
+
+    The geometric profile is evaluated at unit accretion. ``mdot`` is
+    accepted for call compatibility and ignored so the physical rate is
+    carried only by ``mdot_eddington``.
+    """
     _require_positive("M_solar", M_solar)
     _require_positive("mdot_eddington", mdot_eddington)
-    peak = peak_dimensionless_temperature(disc, mdot=mdot)
+    _require_positive("mdot", mdot)
+    peak = peak_dimensionless_temperature(disc, mdot=1.0)
     # ``physical_temperature_k`` expects flux evaluated at geometric ``M = 1``.
     flux_peak = float(unit_mass_flux(peak ** 4, disc.M))
     t_peak = float(physical_temperature_k(flux_peak, M_solar, mdot_eddington * eddington_mdot(M_solar, efficiency=efficiency)))
@@ -392,6 +470,8 @@ def resolve_temperature_scale(
 
     ``t_max`` wins when it is given. Otherwise ``(M_solar, mdot_eddington)``
     set a physical peak temperature. Non-positive ``t_max`` is rejected.
+    Physical mode evaluates the geometric profile at unit accretion, so
+    the reported peak is invariant under a change of geometric ``mdot``.
     """
     _require_positive("mdot", mdot)
     if t_max is not None:
@@ -401,23 +481,32 @@ def resolve_temperature_scale(
             "t_max": float(t_max),
             "M_solar": None if M_solar is None else float(M_solar),
             "mdot_eddington": None if mdot_eddington is None else float(mdot_eddington),
+            "mdot": float(mdot),
             "scale": scale,
             "peak_dimensionless": peak_dimensionless_temperature(disc, mdot=mdot),
         }
     if M_solar is None or mdot_eddington is None:
         raise ValueError("temperature scaling requires T_max or both M and M_dot")
     scale = temperature_scale_from_mass_accretion(
-        disc, M_solar, mdot_eddington, mdot=mdot
+        disc, M_solar, mdot_eddington, mdot=1.0
     )
-    peak = peak_dimensionless_temperature(disc, mdot=mdot)
+    peak = peak_dimensionless_temperature(disc, mdot=1.0)
     return {
         "mode": "mass_accretion",
         "t_max": scale * peak,
         "M_solar": float(M_solar),
         "mdot_eddington": float(mdot_eddington),
+        "mdot": 1.0,
         "scale": scale,
         "peak_dimensionless": peak,
     }
+
+
+def profile_mdot_for_scaling(scaling: dict, mdot: float = 1.0) -> float:
+    """Geometric accretion used to evaluate the temperature and intensity maps."""
+    if scaling.get("mode") == "mass_accretion":
+        return 1.0
+    return float(mdot)
 
 
 def observed_temperature_map(
@@ -516,8 +605,16 @@ def blackbody_rgb(
     exposure: float | None = None,
     auto_exposure: bool = True,
     percentile: float = 99.0,
+    brightness: str = BRIGHTNESS_BOLOMETRIC,
 ) -> DisplayFrame:
-    """Visible-light RGB from ``T_obs = g T_emit`` and observed bolometric intensity."""
+    """Planck RGB from ``T_obs = g T_emit`` with an explicit brightness mode.
+
+    ``brightness="bolometric"`` paints bolometric intensity with Planck
+    chromaticity. ``brightness="visible"`` paints CIE ``Y`` of the
+    shifted spectrum, including the same angular and Liouville weights.
+    """
+    if brightness not in _BRIGHTNESS_LABELS:
+        raise ValueError("brightness must be 'bolometric' or 'visible'")
     hit_map = _display_hit_map(hit_map)
     scaling = resolve_temperature_scale(
         disc,
@@ -526,17 +623,31 @@ def blackbody_rgb(
         mdot_eddington=mdot_eddington,
         mdot=mdot,
     )
+    profile_mdot = profile_mdot_for_scaling(scaling, mdot)
     temperature = observed_temperature_map(
-        hit_map, disc, temperature_scale=scaling["scale"], mdot=mdot
+        hit_map, disc, temperature_scale=scaling["scale"], mdot=profile_mdot
     )
     intensity = continuum_bolometric_intensity(
-        hit_map, disc, mdot=mdot, angular_law=angular_law
+        hit_map, disc, mdot=profile_mdot, angular_law=angular_law
     )
     mask = _hit_mask(hit_map) & (temperature > 0.0) & np.isfinite(intensity) & (intensity > 0.0)
     linear = np.zeros(hit_map.shape + (3,), dtype=float)
     luminance = np.zeros(hit_map.shape, dtype=float)
     if np.any(mask):
-        luminance[mask] = intensity[mask]
+        if brightness == BRIGHTNESS_VISIBLE:
+            # Geometric intensity follows the dimensionless profile, with
+            # T_emit = F^{1/4} and I_geom = F / π. The kelvin scale maps
+            # that profile onto the displayed temperature, and SI blackbody
+            # radiance is σ T^4 / π, so the matching intensity is
+            # σ * scale^4 * I_geom.
+            physical_intensity = (
+                intensity
+                * (float(scaling["scale"]) ** 4)
+                * _SIGMA_SB
+            )
+            luminance[mask] = visible_luminance(temperature[mask], physical_intensity[mask])
+        else:
+            luminance[mask] = intensity[mask]
         pivot = hdr_exposure_scale(
             luminance,
             mask,
@@ -570,6 +681,8 @@ def blackbody_rgb(
         "t_obs_min": float(np.min(temperature[mask])) if np.any(mask) else 0.0,
         "t_obs_max": float(np.max(temperature[mask])) if np.any(mask) else 0.0,
         "n_hit": int(np.count_nonzero(mask)),
+        "brightness_mode": brightness,
+        "brightness": _BRIGHTNESS_LABELS[brightness],
     }
     return DisplayFrame(rgb, luminance, float(scale), metadata)
 
