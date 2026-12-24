@@ -487,6 +487,41 @@ def _fit_spin_pair(
     }
 
 
+def _spin_pair_usable(row: dict | None) -> bool:
+    """Both spin fits in a sampling row must be usable."""
+    if row is None:
+        return False
+    spins = row.get("spins") or {}
+    return bool(spins) and all(bool(spin.get("usable")) for spin in spins.values())
+
+
+def sampling_sizes_for(production_size: int, sizes: tuple[int, ...] = SAMPLING_SIZES) -> tuple[int, ...]:
+    """Include the requested production size in the measured sampling grid."""
+    return tuple(sorted(set(sizes) | {int(production_size)}))
+
+
+def sampling_error_controlled(
+    production_row: dict | None,
+    finer_row: dict | None,
+    shifted_row: dict | None,
+    production_vs_finer: float | None,
+    shift_delta: float | None,
+) -> bool:
+    """Convergence requires usable comparison fits and a ΔW change inside budget."""
+    if not (
+        _spin_pair_usable(production_row)
+        and _spin_pair_usable(finer_row)
+        and _spin_pair_usable(shifted_row)
+    ):
+        return False
+    return (
+        production_vs_finer is not None
+        and abs(production_vs_finer) <= NUMERICAL_DELTA_W_BUDGET
+        and shift_delta is not None
+        and abs(shift_delta) <= NUMERICAL_DELTA_W_BUDGET
+    )
+
+
 def run_sampling_convergence(
     data_dir: Path = DATA_DIR,
     cache_dir: Path = Path("data") / "hitmap_cache",
@@ -494,6 +529,7 @@ def run_sampling_convergence(
     r_o: float = PRODUCTION_R_O,
     half_width: float = PRODUCTION_HALF_WIDTH,
     r_out: float = PRODUCTION_R_OUT,
+    production_size: int = PRODUCTION_SIZE,
     sizes: tuple[int, ...] = SAMPLING_SIZES,
 ) -> dict:
     """Pinned-data sampling study. Not part of offline CI."""
@@ -502,6 +538,7 @@ def run_sampling_convergence(
     bridge = PhysicalBridge(
         FIDUCIAL_MASS_MSUN, luminosity_distance_mpc(provenance.REDSHIFT), provenance.REDSHIFT
     )
+    sizes = sampling_sizes_for(production_size, sizes)
     samples = []
     for size in sizes:
         cache = HitMapCache(
@@ -520,18 +557,18 @@ def run_sampling_convergence(
             f"hits={samples[-1]['spins']['0.998']['n_hits']}"
         )
 
-    production_spacing = 2.0 * half_width / float(PRODUCTION_SIZE)
+    production_spacing = 2.0 * half_width / float(production_size)
     shifted = HitMapCache(
         cache_dir,
         r_o=r_o,
-        size=PRODUCTION_SIZE,
+        size=production_size,
         half_width=half_width,
         r_out=r_out,
         rtol=PRODUCTION_RTOL,
         atol=PRODUCTION_ATOL,
         pixel_shift=(0.5, 0.5),
     )
-    print(f"sampling shifted size={PRODUCTION_SIZE} pixel_shift=(0.5, 0.5)")
+    print(f"sampling shifted size={production_size} pixel_shift=(0.5, 0.5)")
     shifted_row = _fit_spin_pair(shifted, bridge, epic, matrix)
 
     successive = []
@@ -561,24 +598,28 @@ def run_sampling_convergence(
                 }
             )
 
-    production_row = by_size.get(PRODUCTION_SIZE)
-    finer_sizes = sorted(size for size in by_size if size > PRODUCTION_SIZE)
+    production_row = by_size.get(production_size)
+    finer_sizes = sorted(size for size in by_size if size > production_size)
     finer = by_size.get(finer_sizes[0]) if finer_sizes else None
     production_vs_finer = None
-    if production_row is not None and finer is not None:
+    if (
+        production_row is not None
+        and finer is not None
+        and _spin_pair_usable(production_row)
+        and _spin_pair_usable(finer)
+    ):
         production_vs_finer = (
             finer["delta_w_0p9_minus_0p998"] - production_row["delta_w_0p9_minus_0p998"]
         )
     shift_delta = None
-    if production_row is not None:
+    if production_row is not None and _spin_pair_usable(production_row) and _spin_pair_usable(
+        shifted_row
+    ):
         shift_delta = (
             shifted_row["delta_w_0p9_minus_0p998"] - production_row["delta_w_0p9_minus_0p998"]
         )
-    controlled = (
-        production_vs_finer is not None
-        and abs(production_vs_finer) <= NUMERICAL_DELTA_W_BUDGET
-        and shift_delta is not None
-        and abs(shift_delta) <= NUMERICAL_DELTA_W_BUDGET
+    controlled = sampling_error_controlled(
+        production_row, finer, shifted_row, production_vs_finer, shift_delta
     )
     return {
         "theta_o_deg": 30.0,
@@ -590,7 +631,7 @@ def run_sampling_convergence(
         "sampling_method": SAMPLING_METHOD,
         "comparison_threshold_delta_w": DELTA_W_BOUND,
         "numerical_delta_w_budget": NUMERICAL_DELTA_W_BUDGET,
-        "production_size": PRODUCTION_SIZE,
+        "production_size": production_size,
         "production_pixel_spacing_m": production_spacing,
         "samples": samples,
         "successive_even_refinements": successive,
@@ -600,13 +641,21 @@ def run_sampling_convergence(
         "production_vs_finer_delta_delta_w": production_vs_finer,
         "production_vs_shift_delta_delta_w": shift_delta,
         "numerical_error_controlled": controlled,
+        "comparison_fits_usable": (
+            _spin_pair_usable(production_row)
+            and _spin_pair_usable(finer)
+            and _spin_pair_usable(shifted_row)
+        ),
         "ranking_numerically_ambiguous": (
-            production_row is not None
-            and abs(production_row["delta_w_0p9_minus_0p998"])
-            <= max(
-                NUMERICAL_DELTA_W_BUDGET,
-                abs(shift_delta) if shift_delta is not None else 0.0,
-                abs(production_vs_finer) if production_vs_finer is not None else 0.0,
+            not _spin_pair_usable(production_row)
+            or (
+                production_row is not None
+                and abs(production_row["delta_w_0p9_minus_0p998"])
+                <= max(
+                    NUMERICAL_DELTA_W_BUDGET,
+                    abs(shift_delta) if shift_delta is not None else 0.0,
+                    abs(production_vs_finer) if production_vs_finer is not None else 0.0,
+                )
             )
         ),
         "selection_rule": (
@@ -911,7 +960,12 @@ def run_pipeline(
     radius = None
     if include_sensitivity:
         sampling = run_sampling_convergence(
-            data_dir, cache_dir, r_o=r_o, half_width=half_width, r_out=r_out
+            data_dir,
+            cache_dir,
+            r_o=r_o,
+            half_width=half_width,
+            r_out=r_out,
+            production_size=size,
         )
         radius = run_radius_sensitivity(
             data_dir,

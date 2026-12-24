@@ -8,7 +8,10 @@ from simularity.disc.observables import DiscHitMap
 from simularity.xmm.fit import LOG10_PARAMS, FitResult
 from simularity.xmm.production import (
     FAMILY_BASELINE,
+    NUMERICAL_DELTA_W_BUDGET,
     _fmt_error,
+    sampling_error_controlled,
+    sampling_sizes_for,
     select_family_rival,
     select_family_winner,
 )
@@ -76,6 +79,35 @@ def test_failed_low_w_fit_is_excluded_from_winner_and_rival():
     }
     winner = select_family_winner(entries + [nonfinite], FAMILY_BASELINE)
     assert winner is good
+
+
+def _sampling_row(*, usable=True):
+    return {
+        "spins": {
+            "0.9": {"usable": usable, "wstat": 10.0},
+            "0.998": {"usable": usable, "wstat": 10.1},
+        }
+    }
+
+
+def test_sampling_sizes_include_requested_production_size():
+    assert 80 in sampling_sizes_for(80)
+    assert sampling_sizes_for(80) == tuple(sorted(sampling_sizes_for(80)))
+    assert 240 in sampling_sizes_for(240)
+
+
+def test_sampling_convergence_requires_usable_comparison_fits():
+    production = _sampling_row()
+    finer = _sampling_row()
+    shifted = _sampling_row()
+    assert sampling_error_controlled(production, finer, shifted, 0.1, 0.05)
+    failed = _sampling_row(usable=False)
+    assert not sampling_error_controlled(failed, finer, shifted, 0.1, 0.05)
+    assert not sampling_error_controlled(production, failed, shifted, 0.1, 0.05)
+    assert not sampling_error_controlled(production, finer, failed, 0.1, 0.05)
+    assert not sampling_error_controlled(
+        production, finer, shifted, NUMERICAL_DELTA_W_BUDGET + 0.01, 0.05
+    )
 
 
 def test_sampling_shift_changes_pinhole_centres():
