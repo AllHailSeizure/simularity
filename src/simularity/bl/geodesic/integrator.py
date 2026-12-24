@@ -17,6 +17,7 @@ from numpy import finfo
 
 from simularity.bl.geodesic.hamiltonian import POLE_EPSILON, carter_K, shifted_field, shifted_contraction
 from simularity.bl.geodesic.metric import horizon_discriminant, outer_horizon
+from simularity.bl.geodesic.polar import PolarContinuationError, continue_bl_polar_cap, is_axis_crossing
 from simularity.bl.geodesic.potentials import radial_offset
 
 _EPS = float(finfo(float).eps)
@@ -240,7 +241,14 @@ def integrate_backward(
                 y = np.array(last, dtype=float)
                 lam = float(sol.t[-1]) if len(sol.t) else lam
                 lam_box = [lam]
-                _cross_pole(M, a, y, hemisphere_box, lam_box)
+                try:
+                    _handle_polar_cap(
+                        M, a, E, L, y, hemisphere_box, lam_box, rtol, atol_vector[0], charge
+                    )
+                except PolarContinuationError as err:
+                    result.failure = f"polar continuation failed: {err}"
+                    result.ray_class = "unresolved"
+                    return result
                 lam = lam_box[0]
                 diag.pole_crossings += 1
                 continue
@@ -265,7 +273,14 @@ def integrate_backward(
         if not freeze and len(fired) > 1 and fired[1]:
             y = sol.y_events[1][-1].copy()
             lam_box = [lam]
-            _cross_pole(M, a, y, hemisphere_box, lam_box)
+            try:
+                _handle_polar_cap(
+                    M, a, E, L, y, hemisphere_box, lam_box, rtol, atol_vector[0], charge
+                )
+            except PolarContinuationError as err:
+                result.failure = f"polar continuation failed: {err}"
+                result.ray_class = "unresolved"
+                return result
             lam = lam_box[0]
             diag.pole_crossings += 1
             continue
@@ -286,11 +301,40 @@ def integrate_backward(
     return result
 
 
+def _handle_polar_cap(M, a, E, L, y, hemisphere_box, lam_box, rtol, atol, charge):
+    """Finish a polar encounter: axis crossing if ``L = 0``, otherwise a turn."""
+    if is_axis_crossing(L):
+        _cross_pole(M, a, y, hemisphere_box, lam_box)
+        return
+    gap, chi, phi, p_r, p_chi, dlam = continue_bl_polar_cap(
+        M,
+        a,
+        E,
+        L,
+        float(y[0]),
+        float(y[1]),
+        float(y[2]),
+        float(y[3]),
+        float(y[4]),
+        hemisphere_box[0],
+        rtol,
+        atol,
+        charge,
+    )
+    y[0] = gap
+    y[1] = chi
+    y[2] = phi
+    y[3] = p_r
+    y[4] = p_chi
+    lam_box[0] += dlam
+
+
 def _cross_pole(M, a, y, hemisphere_box, lam_box):
     """Reflect χ through the pole and add the φ → φ+π jump.
 
-    The event stops at ``χ = ε``. The missing piece is a straight crossing
-    in the local tangent plane: χ returns to ``ε`` and φ jumps by π.
+    Reserved for genuine axis crossings (``L_z = 0``). The event stops at
+    ``χ = ε``. The missing piece is a straight crossing in the local
+    tangent plane: χ returns to ``ε`` and φ jumps by π.
     """
     chi = float(y[1])
     p_chi = float(y[4])

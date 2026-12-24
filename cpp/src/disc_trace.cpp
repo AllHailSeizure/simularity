@@ -15,9 +15,10 @@
 namespace simularity {
 namespace {
 
-DiscHit miss(int order) {
+DiscHit miss(int order, const std::string& status = "miss") {
     DiscHit hit;
     hit.order = order;
+    hit.status = status;
     return hit;
 }
 
@@ -163,6 +164,16 @@ SegmentResult integrate_segment(
     return result;
 }
 
+DiscHit unresolved_segment(int order, const SegmentResult& sol, double lam_max) {
+    if (!sol.success) {
+        return miss(order, "solver_failure");
+    }
+    if (sol.lam >= lam_max - 1e-12) {
+        return miss(order, "affine_limit");
+    }
+    return miss(order, "stall");
+}
+
 std::vector<std::pair<double, HamiltonianState>> dense_equator_crossings(
     const std::vector<DenseSegment>& interpolants, double lam0, double lam1
 ) {
@@ -258,6 +269,7 @@ DiscHit hit_from_state(
     mu_em = std::min(1.0, std::max(0.0, mu_em));
     hit.mu_em = mu_em;
     hit.order = order;
+    hit.status = "hit";
     return hit;
 }
 
@@ -325,7 +337,7 @@ DiscHit equatorial_radial_hit(
     const SegmentResult sol =
         integrate_segment(geometry, state0, 0.0, options.lam_max, events, options);
     if (!sol.success || sol.event.empty()) {
-        return miss(0);
+        return unresolved_segment(0, sol, options.lam_max);
     }
     const double radius = kerr_radius_of(geometry, sol.state);
     const auto edge = edge_hit_radius(disc, sol.event, radius);
@@ -430,7 +442,7 @@ DiscHit trace_disc_hit(
         const SegmentResult sol =
             integrate_segment(geometry, state, lam, options.lam_max, events, options);
         if (!sol.success) {
-            return miss(order);
+            return miss(order, "solver_failure");
         }
 
         const double lam_end = sol.lam;
@@ -480,16 +492,16 @@ DiscHit trace_disc_hit(
             return miss(order);
         }
         if (lam_end >= options.lam_max - 1e-12) {
-            return miss(order);
+            return miss(order, "affine_limit");
         }
         if (lam_end <= lam + 1e-15) {
-            return miss(order);
+            return miss(order, "stall");
         }
         state = event_state;
         lam = lam_end;
     }
 
-    return miss(order);
+    return miss(order, "crossing_limit");
 }
 
 DiscHit trace_disc_observer(

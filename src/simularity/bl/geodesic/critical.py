@@ -212,7 +212,9 @@ class CriticalCurve:
         return alpha < self.alpha_at(psi)
 
 
-def schwarzschild_curve(M: float, r_o: float, n: int = 720, charge: float = 0.0) -> CriticalCurve:
+def schwarzschild_curve(
+    M: float, r_o: float, n: int = 720, charge: float = 0.0, theta_o: float = math.pi / 2.0
+) -> CriticalCurve:
     """Static, spherical shadow for an observer outside the photon sphere."""
     radius, b = spherical_photon_orbit(M, charge)
     if r_o <= radius:
@@ -225,10 +227,9 @@ def schwarzschild_curve(M: float, r_o: float, n: int = 720, charge: float = 0.0)
     psi = np.linspace(-math.pi, math.pi, n, endpoint=False)
     x = rho * np.cos(psi)
     y = rho * np.sin(psi)
-    # Equatorial impact parameters: ξ = ∓ b at the horizontal endpoints.
-    # The full curve is ξ² + η = b_c². Store the circle's b via xi, eta at samples.
-    # Photon-direction n_φ = -x/N, and for the horizontal right image edge x>0, ξ < 0.
-    xi = -b * np.cos(psi)
+    # Camera convention: ξ = -b sin θ_o cos ψ and η = b² - ξ².
+    # The equatorial helper is the θ_o = π/2 special case of the same map.
+    xi = -b * math.sin(theta_o) * np.cos(psi)
     eta = b * b - xi * xi
     return CriticalCurve(
         psi=psi.copy(),
@@ -304,7 +305,7 @@ def kerr_curve(M: float, a: float, r_o: float, theta_o: float, n_psi: int = 8192
     the prograde tip under ``10⁻⁸`` rad, well inside the closest pixel.
     """
     if not a:
-        return schwarzschild_curve(M, r_o, n=n_psi, charge=charge)
+        return schwarzschild_curve(M, r_o, n=n_psi, charge=charge, theta_o=theta_o)
     r_min, r_max = _forward_interval(M, a, r_o, theta_o, charge)
     psi = np.linspace(-math.pi, math.pi, n_psi, endpoint=False)
     alpha = np.empty(n_psi)
@@ -337,7 +338,7 @@ def build_curve(M: float, a: float, r_o: float, theta_o: float, charge: float = 
     if M == a == charge == 0.0:
         return None
     if a == 0.0:
-        return schwarzschild_curve(M, r_o, charge=charge)
+        return schwarzschild_curve(M, r_o, charge=charge, theta_o=theta_o)
     return kerr_curve(M, a, r_o, theta_o, charge=charge)
 
 

@@ -240,23 +240,53 @@ def classify_radial(
         return (RayClass.ESCAPED if p_r < 0 else RayClass.CAPTURED), None
     tracing_inward = p_r > 0.0
     at_turning = p_r == 0.0 or abs(p_r) <= 1e-14 * max(1.0, abs(E))
-    if at_turning:
-        # Tangential launch. Escape if r_o is connected to infinity, i.e. R has
-        # no root outside r_o. A simple root at r_o itself is this periapsis.
-        outer = [r for r in roots if r > r_o * (1.0 + 1e-10)]
+    near = [r for r in roots if _root_indistinguishable(M, a, E, L, Q, r, r_o, charge)]
+    outer = [r for r in roots if r > r_o and r not in near]
+    inner = [r for r in roots if r < r_o and r not in near]
+    if at_turning or near:
+        # Tangential launch, or a simple root that floating-point rounding
+        # cannot separate from r_o. Escape when that periapsis is connected
+        # to infinity; a remaining outer root still captures the ray.
         if outer:
             return RayClass.CAPTURED, min(outer)
         return RayClass.ESCAPED, r_o
     if not tracing_inward:
-        outer = [r for r in roots if r > r_o]
         if not outer:
             return RayClass.ESCAPED, None
         return RayClass.CAPTURED, min(outer)
-    inner = [r for r in roots if r < r_o]
-    if not inner or any(r > r_o for r in roots):
+    if not inner or outer:
         return RayClass.CAPTURED, None
     # Inward ray scatters at the accessible outer simple root and escapes.
     return RayClass.ESCAPED, max(inner)
+
+
+def _root_indistinguishable(
+    M: float,
+    a: float,
+    E: float,
+    L: float,
+    Q: float,
+    root: float,
+    r_o: float,
+    charge: float,
+) -> bool:
+    """True when a simple root cannot be separated from the launch radius.
+
+    At a simple turning point the radial gap is quadratic in ``p_r``, so a
+    root can round onto the far side of ``r_o`` while the momentum is still
+    well above the tangential cutoff. The bound is a few dozen ulps of the
+    local radius, widened by the residual of ``R`` at the launch.
+    """
+    scale = max(1.0, abs(r_o), abs(root))
+    ulp = math.ulp(scale)
+    gap = abs(root - r_o)
+    if gap <= 64.0 * ulp:
+        return True
+    residual = abs(radial_value(M, a, E, L, Q, r_o, charge))
+    slope = abs(radial_value(M, a, E, L, Q, r_o + 64.0 * ulp, charge) - radial_value(M, a, E, L, Q, r_o - 64.0 * ulp, charge))
+    if slope > 0.0 and residual / slope <= 64.0 * ulp and gap <= 1.0e3 * ulp:
+        return True
+    return False
 
 
 def shadow_b_critical_schwarzschild(M: float) -> float:

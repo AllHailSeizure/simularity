@@ -147,8 +147,13 @@ def trace_configuration(
         "backend": backend,
         "size": int(size),
         "n_hit": int(np.count_nonzero(hit_map.hit)),
+        "n_unresolved": int(hit_map.unresolved_count()),
         "n_pixels": int(size * size),
     }
+    if timing["n_unresolved"]:
+        raise RuntimeError(
+            f"disc trace left {timing['n_unresolved']} unresolved pixels; refusing an incomplete hit map"
+        )
     timing["core_hours"] = core_hours(timing["core_seconds"])
     return hit_map, timing
 

@@ -22,7 +22,7 @@ from simularity.bl.observer.observer import Event
 from simularity.ks.backend import BACKEND_CPP, default_workers
 from simularity.ks.camera import CartesianObserver
 from simularity.disc.disc import ThinDisc
-from simularity.disc.observables import DiscHitMap, trace_disc_image
+from simularity.disc.observables import DiscHitMap, require_resolved_hit_map, trace_disc_image
 from simularity.xmm.response import EpicPn
 from simularity.xmm.source import SourceModel, SourceParameters
 
@@ -94,7 +94,7 @@ class HitMapCache:
                     "r_out": self.r_out,
                     "rtol": self.rtol,
                     "atol": self.atol,
-                    "schema": 1,
+                    "schema": 2,
                 },
                 sort_keys=True,
             ).encode()
@@ -122,7 +122,9 @@ class HitMapCache:
                 fov=float(archive["fov"]),
                 g_inf=archive["g_inf"],
                 camera_radius=float(archive["camera_radius"]),
+                status=np.asarray(archive["status"]) if "status" in archive.files else None,
             )
+            require_resolved_hit_map(hit_map)
         else:
             event = Event(1.0, key[0], self.r_o, math.radians(key[1]), 0.0)
             camera = CartesianObserver.from_bl(event, "static")
@@ -153,7 +155,9 @@ class HitMapCache:
                 fov=hit_map.fov,
                 g_inf=hit_map.g_inf,
                 camera_radius=hit_map.camera_radius,
+                status=np.asarray(hit_map.status, dtype="U16"),
             )
+        require_resolved_hit_map(hit_map)
         self._memory[key] = hit_map
         return hit_map
 

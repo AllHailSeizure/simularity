@@ -34,6 +34,7 @@ add_library(simularity_core STATIC
     cpp/src/dop853.cpp
     cpp/src/hamiltonian.cpp
     cpp/src/classify.cpp
+    cpp/src/polar.cpp
     cpp/src/tail.cpp
     cpp/src/trace.cpp
     cpp/src/batch.cpp

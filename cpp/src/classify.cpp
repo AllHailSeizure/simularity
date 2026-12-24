@@ -390,6 +390,10 @@ std::vector<double> exterior_roots(
     return dedup;
 }
 
+bool root_indistinguishable(
+    double M, double a, double E, double L, double Q, double root, double r_o, double charge
+);
+
 Classification classify_radial(
     double M, double a, double r_o, double p_r, double E, double L, double Q, double charge
 ) {
@@ -411,44 +415,51 @@ Classification classify_radial(
     }
     const bool tracing_inward = p_r > 0.0;
     const bool at_turning = p_r == 0.0 || std::fabs(p_r) <= 1e-14 * std::max(1.0, std::fabs(E));
-    if (at_turning) {
-        std::vector<double> outer;
-        for (double r : roots) {
-            if (r > r_o * (1.0 + 1e-10)) {
-                outer.push_back(r);
-            }
+    std::vector<double> near;
+    std::vector<double> outer;
+    std::vector<double> inner;
+    for (double r : roots) {
+        if (root_indistinguishable(M, a, E, L, Q, r, r_o, charge)) {
+            near.push_back(r);
+        } else if (r > r_o) {
+            outer.push_back(r);
+        } else if (r < r_o) {
+            inner.push_back(r);
         }
+    }
+    if (at_turning || !near.empty()) {
         if (!outer.empty()) {
             return Classification{RayClass::Captured, *std::min_element(outer.begin(), outer.end())};
         }
         return Classification{RayClass::Escaped, r_o};
     }
     if (!tracing_inward) {
-        std::vector<double> outer;
-        for (double r : roots) {
-            if (r > r_o) {
-                outer.push_back(r);
-            }
-        }
         if (outer.empty()) {
             return Classification{RayClass::Escaped, std::nullopt};
         }
         return Classification{RayClass::Captured, *std::min_element(outer.begin(), outer.end())};
     }
-    std::vector<double> inner;
-    bool any_outer = false;
-    for (double r : roots) {
-        if (r < r_o) {
-            inner.push_back(r);
-        }
-        if (r > r_o) {
-            any_outer = true;
-        }
-    }
-    if (inner.empty() || any_outer) {
+    if (inner.empty() || !outer.empty()) {
         return Classification{RayClass::Captured, std::nullopt};
     }
     return Classification{RayClass::Escaped, *std::max_element(inner.begin(), inner.end())};
+}
+
+bool root_indistinguishable(
+    double M, double a, double E, double L, double Q, double root, double r_o, double charge
+) {
+    const double scale = std::max({1.0, std::fabs(r_o), std::fabs(root)});
+    const double ulp = std::nextafter(scale, std::numeric_limits<double>::infinity()) - scale;
+    const double gap = std::fabs(root - r_o);
+    if (gap <= 64.0 * ulp) {
+        return true;
+    }
+    const double residual = std::fabs(radial_value(M, a, E, L, Q, r_o, charge));
+    const double slope = std::fabs(
+        radial_value(M, a, E, L, Q, r_o + 64.0 * ulp, charge)
+        - radial_value(M, a, E, L, Q, r_o - 64.0 * ulp, charge)
+    );
+    return slope > 0.0 && residual / slope <= 64.0 * ulp && gap <= 1.0e3 * ulp;
 }
 
 }  // namespace simularity

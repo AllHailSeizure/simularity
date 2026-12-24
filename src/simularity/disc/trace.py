@@ -62,6 +62,10 @@ class DiscHit:
     it carries no finite-``r_o`` observer factor. It defaults to ``None``
     only so pre-M6 positional constructions keep working; both backends
     always set it on a hit.
+
+    ``status`` distinguishes a confirmed physical miss from an unresolved
+    integration. ``hit`` stays the boolean physical-hit flag: unresolved
+    rays keep ``hit=False`` and a status other than ``miss``.
     """
 
     hit: bool
@@ -71,10 +75,40 @@ class DiscHit:
     mu_em: float | None
     order: int
     g_inf: float | None = None
+    status: str = "miss"
+
+    def __post_init__(self) -> None:
+        if self.hit and self.status == "miss":
+            object.__setattr__(self, "status", "hit")
 
 
-def _miss(order: int) -> DiscHit:
-    return DiscHit(False, None, None, None, None, order)
+DISC_STATUS_HIT = "hit"
+DISC_STATUS_MISS = "miss"
+DISC_STATUS_SOLVER_FAILURE = "solver_failure"
+DISC_STATUS_AFFINE_LIMIT = "affine_limit"
+DISC_STATUS_STALL = "stall"
+DISC_STATUS_CROSSING_LIMIT = "crossing_limit"
+UNRESOLVED_DISC_STATUSES = frozenset(
+    {
+        DISC_STATUS_SOLVER_FAILURE,
+        DISC_STATUS_AFFINE_LIMIT,
+        DISC_STATUS_STALL,
+        DISC_STATUS_CROSSING_LIMIT,
+    }
+)
+
+
+def _miss(order: int, status: str = DISC_STATUS_MISS) -> DiscHit:
+    return DiscHit(False, None, None, None, None, order, None, status)
+
+
+def _unresolved_from_segment(sol, lam_max: float, order: int) -> DiscHit:
+    if getattr(sol, "status", 0) < 0:
+        return _miss(order, DISC_STATUS_SOLVER_FAILURE)
+    lam_end = float(sol.t[-1]) if getattr(sol, "t", None) is not None and len(sol.t) else 0.0
+    if lam_end >= float(lam_max) - 1e-12:
+        return _miss(order, DISC_STATUS_AFFINE_LIMIT)
+    return _miss(order, DISC_STATUS_STALL)
 
 
 def as_cartesian_observer(observer) -> CartesianObserver:
@@ -384,8 +418,9 @@ def _equatorial_radial_hit(
         events.append(_radius_event(geometry, disc.r_isco, direction=1.0, name="inner_edge"))
 
     sol = _integrate_segment(geometry, state0, 0.0, lam_max, events, rtol, atol)
-    if sol.status < 0 or not sol.t_events:
-        return _miss(0)
+    fired = bool(sol.t_events) and any(len(times) for times in sol.t_events)
+    if sol.status < 0 or not fired:
+        return _unresolved_from_segment(sol, lam_max, 0)
 
     fired = None
     state = np.array(sol.y[:, -1], dtype=float)
@@ -420,6 +455,7 @@ def trace_disc_hit(
     handoff_r: float | None = None,
     lam_max: float = 1.0e6,
     backend: str = BACKEND_PYTHON,
+    nfev_max: int = 250000,
 ) -> DiscHit:
     """Trace one camera ray backward and return the first opaque disc hit.
 
@@ -444,6 +480,7 @@ def trace_disc_hit(
             atol=atol,
             handoff_r=handoff_r,
             lam_max=lam_max,
+            nfev_max=nfev_max,
         )
     geometry = _require_disc_observer(camera, disc)
     if p_cov is None:
@@ -496,7 +533,7 @@ def trace_disc_hit(
         ]
         sol = _integrate_segment(geometry, state, lam, lam_max, events, rtol, atol)
         if sol.status < 0:
-            return _miss(order)
+            return _miss(order, DISC_STATUS_SOLVER_FAILURE)
 
         lam_end = float(sol.t[-1]) if len(sol.t) else lam
         extra = _dense_equator_crossings(sol, float(sol.t[0]), lam_end)
@@ -541,20 +578,21 @@ def trace_disc_hit(
         if event_name in ("inner", "outer"):
             return _miss(order)
         if lam_end >= lam_max - 1e-12:
-            return _miss(order)
+            return _miss(order, DISC_STATUS_AFFINE_LIMIT)
         # No event fired: the segment stalled. Stop rather than looping.
         if lam_end <= lam + 1e-15:
-            return _miss(order)
+            return _miss(order, DISC_STATUS_STALL)
         state = event_state
         lam = lam_end
 
-    return _miss(order)
+    return _miss(order, DISC_STATUS_CROSSING_LIMIT)
 
 
 def _disc_hit_from_payload(payload: dict) -> DiscHit:
     hit = bool(payload["hit"])
+    status = str(payload.get("status") or (DISC_STATUS_HIT if hit else DISC_STATUS_MISS))
     if not hit:
-        return DiscHit(False, None, None, None, None, int(payload["order"]))
+        return DiscHit(False, None, None, None, None, int(payload["order"]), None, status)
     g_inf = payload.get("g_inf")
     return DiscHit(
         True,
@@ -564,6 +602,7 @@ def _disc_hit_from_payload(payload: dict) -> DiscHit:
         float(payload["mu_em"]),
         int(payload["order"]),
         None if g_inf is None else float(g_inf),
+        status,
     )
 
 
@@ -577,6 +616,7 @@ def _trace_disc_hit_cpp(
     atol: float,
     handoff_r: float | None,
     lam_max: float,
+    nfev_max: int = 250000,
 ) -> DiscHit:
     native = native_module()
     observer = native_observer(camera)
@@ -593,6 +633,7 @@ def _trace_disc_hit_cpp(
             atol=atol,
             handoff_r=handoff_r,
             lam_max=lam_max,
+            nfev_max=nfev_max,
         )
     else:
         payload = native.trace_disc_hit(
@@ -605,6 +646,7 @@ def _trace_disc_hit_cpp(
             atol=atol,
             handoff_r=handoff_r,
             lam_max=lam_max,
+            nfev_max=nfev_max,
         )
     return _disc_hit_from_payload(payload)
 
