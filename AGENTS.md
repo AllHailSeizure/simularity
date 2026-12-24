@@ -56,6 +56,10 @@ python3 scripts/repo_hygiene.py
 ## Branch, output and data hygiene
 
 - PRs target `master` (never `main`).
+- Top-level markdown (`README.md`, `AGENTS.md`, any `/*.md`) ships
+  alone: a PR that edits a top-level `.md` file must edit only
+  top-level `.md` files — never slip doc edits into a code PR.
+  Enforced by the `Hygiene` CI job's PR diff check.
 - Output paths default to writable `Path.cwd()` locations, never into
   `site-packages`.
 - Never commit `.npz` archives (`.gitignore` rule plus the `Hygiene` CI
