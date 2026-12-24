@@ -20,14 +20,32 @@ from simularity.xmm.units import FE_KA_REST_KEV, PhysicalBridge
 
 def test_mm83_cross_section_table_values():
     # sigma(E) = (c0 + c1 E + c2 E^2) E^-3 x 1e-24 per range.
+    # Cross sections are ~1e-24 cm^2, so the comparison must not use the
+    # default absolute tolerance.
+    sigma_1 = (120.6 + 169.3 - 47.7) * 1e-24
+    sigma_5 = (433.9 - 2.4 * 5.0 + 0.75 * 25.0) / 125.0 * 1e-24
+    sigma_10 = (701.2 + 25.2 * 10.0) / 1000.0 * 1e-24
     assert photoelectric_sigma_cm2(np.array([1.0]))[0] == pytest.approx(
-        (120.6 + 169.3 - 47.7) * 1e-24, rel=1e-12
+        sigma_1, rel=1e-12, abs=1e-36
     )
     assert photoelectric_sigma_cm2(np.array([5.0]))[0] == pytest.approx(
-        (433.9 - 2.4 * 5.0 + 0.75 * 25.0) / 125.0 * 1e-24, rel=1e-12
+        sigma_5, rel=1e-12, abs=1e-36
     )
-    # Outside the 0.03-10 keV table the cross-section is zero.
-    assert photoelectric_sigma_cm2(np.array([0.01, 20.0])).tolist() == [0.0, 0.0]
+    assert photoelectric_sigma_cm2(np.array([10.0]))[0] == pytest.approx(
+        sigma_10, rel=1e-12, abs=1e-36
+    )
+    # High-energy continuation of the last MM83 polynomial, matched at 10 keV.
+    sigma_16 = (701.2 + 25.2 * 16.0) / (16.0**3) * 1e-24
+    assert photoelectric_sigma_cm2(np.array([16.0]))[0] == pytest.approx(
+        sigma_16, rel=1e-12, abs=1e-36
+    )
+    assert photoelectric_sigma_cm2(np.array([16.0]))[0] > 0.0
+    with pytest.raises(ValueError, match="positive"):
+        photoelectric_sigma_cm2(np.array([0.0]))
+    with pytest.raises(ValueError, match="table minimum"):
+        photoelectric_sigma_cm2(np.array([0.01]))
+    with pytest.raises(ValueError, match="finite"):
+        photoelectric_sigma_cm2(np.array([np.nan]))
 
 
 def test_neutral_transmission_limits():
@@ -41,6 +59,16 @@ def test_neutral_transmission_limits():
     assert low[0] < low[1] < low[2]
     with pytest.raises(ValueError, match="N_H"):
         neutral_transmission(energy, -1.0)
+
+
+def test_partial_covering_stays_attenuated_across_10_kev():
+    n_h, covering = 2.28e23, 0.497
+    below, at, above = partial_covering_transmission([9.999, 10.0, 12.0], n_h, covering)
+    assert below < 1.0
+    assert at < 1.0
+    assert above < 1.0
+    assert at == pytest.approx(below, rel=1e-3, abs=1e-6)
+    assert partial_covering_transmission([12.0], 0.0, covering)[0] == pytest.approx(1.0)
 
 
 def test_partial_covering_transmission():
@@ -193,6 +221,108 @@ def test_components_sum_and_absorption_order():
     ratio_covered = components["continuum"] / plain
     assert np.max(ratio_covered[soft]) < np.min(ratio_covered[hard])
     assert np.all(ratio_covered >= 0.6 - 1e-12)  # 1 - f_cover floor
+
+
+def _redistributing_epic():
+    """Synthetic EPIC-pn whose >10 keV rows land in the 3-10 keV mask."""
+    from simularity.xmm.ogip import Arf, PhaSpectrum, Rmf
+    from simularity.xmm.response import EpicPn
+
+    # Incident rows: one inside the fitted band and two above 10 keV.
+    energ_lo = np.array([4.0, 11.0, 14.0])
+    energ_hi = np.array([5.0, 12.0, 15.0])
+    # Detector channels covering 3-10 keV.
+    n_channels = 7
+    chan_lo = np.linspace(3.0, 10.0, n_channels + 1)[:-1]
+    chan_hi = np.linspace(3.0, 10.0, n_channels + 1)[1:]
+    # Every incident row redistributes uniformly into the masked channels.
+    matrix = [np.full(n_channels, 1.0 / n_channels) for _ in range(3)]
+    rmf = Rmf(
+        energ_lo=energ_lo,
+        energ_hi=energ_hi,
+        n_grp=np.ones(3, dtype=np.int64),
+        f_chan=np.array([np.array([0], dtype=np.int64) for _ in range(3)], dtype=object),
+        n_chan=np.array([np.array([n_channels], dtype=np.int64) for _ in range(3)], dtype=object),
+        matrix=np.array(matrix, dtype=object),
+        ebounds_channel=np.arange(1, n_channels + 1),
+        ebounds_e_min=chan_lo,
+        ebounds_e_max=chan_hi,
+        f_chan_offset=0,
+    )
+    pha = PhaSpectrum(
+        channel=np.arange(1, n_channels + 1),
+        counts=np.full(n_channels, 20, dtype=np.int64),
+        quality=np.zeros(n_channels, dtype=np.int64),
+        grouping=np.zeros(n_channels, dtype=np.int64),
+        backscal=np.ones(n_channels),
+        areascal=np.ones(n_channels),
+        exposure=1000.0,
+        poisson=True,
+        backfile=None,
+        ancrfile=None,
+        respfile=None,
+    )
+    background = PhaSpectrum(
+        channel=pha.channel,
+        counts=np.full(n_channels, 2, dtype=np.int64),
+        quality=pha.quality,
+        grouping=pha.grouping,
+        backscal=np.ones(n_channels),
+        areascal=np.ones(n_channels),
+        exposure=1000.0,
+        poisson=True,
+        backfile=None,
+        ancrfile=None,
+        respfile=None,
+    )
+    arf = Arf(energ_lo=energ_lo, energ_hi=energ_hi, specresp=np.full(3, 100.0))
+    return EpicPn(source=pha, background=background, arf=arf, rmf=rmf)
+
+
+def test_absorption_survives_redistribution_from_above_10_kev():
+    """Photons above 10 keV that land in the fitted mask stay attenuated."""
+    epic = _redistributing_epic()
+    matrix = epic.response_matrix()
+    model = _toy_model(use_partial_covering=True)
+    n_h_pc, f_cover = 2.0e23, 0.6
+    absorbed = SourceParameters(
+        k_line=0.0,
+        k_cont=1.0e-2,
+        k_narrow=0.0,
+        n_h=0.0,
+        n_h_pc=n_h_pc,
+        f_cover=f_cover,
+        gamma=1.9,
+    )
+    uncovered = SourceParameters(
+        k_line=0.0,
+        k_cont=1.0e-2,
+        k_narrow=0.0,
+        n_h=0.0,
+        n_h_pc=0.0,
+        f_cover=0.0,
+        gamma=1.9,
+    )
+    absorbed_counts = epic.fold(model.binned_photon_flux(epic.energy_edges, absorbed), matrix)
+    open_counts = epic.fold(model.binned_photon_flux(epic.energy_edges, uncovered), matrix)
+    assert np.count_nonzero(epic.mask) == epic.source.channel.size
+    assert np.sum(open_counts[epic.mask]) > 0.0
+    # High-energy rows contribute to the mask, and absorption reduces them.
+    assert np.sum(absorbed_counts[epic.mask]) < np.sum(open_counts[epic.mask])
+    # Zero-column / zero-covering limit recovers the unabsorbed fold.
+    zero_column = SourceParameters(
+        k_line=0.0,
+        k_cont=1.0e-2,
+        k_narrow=0.0,
+        n_h=0.0,
+        n_h_pc=0.0,
+        f_cover=f_cover,
+        gamma=1.9,
+    )
+    zero_counts = epic.fold(model.binned_photon_flux(epic.energy_edges, zero_column), matrix)
+    assert np.allclose(zero_counts, open_counts, rtol=1e-12, atol=0.0)
+    # Transmission above 10 keV is strictly below 1 for this column.
+    assert partial_covering_transmission([12.0, 14.5], n_h_pc, f_cover).max() < 1.0
 
 
 def test_source_model_requires_g_inf():

@@ -6,9 +6,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from simularity.ks.backend import BACKEND_CPP
+from simularity.ks.backend import BACKEND_CPP, BACKEND_PYTHON
 from simularity.disc.observables import DiscHitMap
-from simularity.xmm.fit import FitResult, HitMapCache, _hessian_errors, fit_source
+from simularity.xmm.fit import (
+    HITMAP_TRACER_VERSION,
+    FitResult,
+    HitMapCache,
+    _hessian_errors,
+    fit_source,
+)
 from simularity.xmm.ogip import read_arf, read_pha, read_rmf
 from simularity.xmm.response import EpicPn
 from simularity.xmm.source import SourceModel, SourceParameters
@@ -72,6 +78,85 @@ def test_hitmap_cache_validation(tmp_path):
         HitMapCache(tmp_path, size=0)
     with pytest.raises(ValueError, match="finite"):
         HitMapCache(tmp_path, r_o=float("nan"))
+
+
+def _instrumented_hit_map():
+    hit_map = _toy_hit_map(shape=(2, 2), camera_radius=40.0)
+    return DiscHitMap(
+        **{
+            **hit_map.__dict__,
+            "status": np.full((2, 2), "hit", dtype="U16"),
+            "geometric_mass": 1.0,
+        }
+    )
+
+
+def test_hitmap_cache_identity_is_lossless_and_backend_aware(tmp_path, monkeypatch):
+    """Backend, version and bit-level geometry must miss; repeats must hit."""
+    calls = []
+
+    def fake_trace(*_args, **kwargs):
+        calls.append(kwargs.get("backend"))
+        return _instrumented_hit_map()
+
+    monkeypatch.setattr("simularity.xmm.fit.trace_disc_image", fake_trace)
+    cache_dir = tmp_path / "shared"
+    python_cache = HitMapCache(
+        cache_dir, r_o=40.0, size=2, half_width=8.0, backend=BACKEND_PYTHON
+    )
+    cpp_cache = HitMapCache(
+        cache_dir, r_o=40.0, size=2, half_width=8.0, backend=BACKEND_CPP
+    )
+
+    assert python_cache._path(0.9, 30.0) != cpp_cache._path(0.9, 30.0)
+    assert python_cache._key(0.9000001, 30.0) != python_cache._key(0.9000002, 30.0)
+    assert python_cache._key(0.9, 30.0000001) != python_cache._key(0.9, 30.0000002)
+
+    python_cache.get(0.9, 30.0)
+    assert calls == [BACKEND_PYTHON]
+    python_cache.get(0.9, 30.0)  # memory hit
+    assert calls == [BACKEND_PYTHON]
+
+    cpp_cache.get(0.9, 30.0)
+    assert calls == [BACKEND_PYTHON, BACKEND_CPP]
+
+    python_cache.get(0.9000001, 30.0)
+    python_cache.get(0.9000002, 30.0)
+    python_cache.get(0.9, 30.0000001)
+    python_cache.get(0.9, 30.0000002)
+    assert len(calls) == 6
+
+    versioned = HitMapCache(
+        cache_dir,
+        r_o=40.0,
+        size=2,
+        half_width=8.0,
+        backend=BACKEND_PYTHON,
+        tracer_version=HITMAP_TRACER_VERSION + "-next",
+    )
+    versioned.get(0.9, 30.0)
+    assert len(calls) == 7
+
+    reloaded = HitMapCache(
+        cache_dir, r_o=40.0, size=2, half_width=8.0, backend=BACKEND_PYTHON
+    )
+    reloaded.get(0.9, 30.0)  # disk hit
+    assert len(calls) == 7
+    reloaded.get(0.9, 30.0)  # memory hit after reload
+    assert len(calls) == 7
+
+
+def test_hitmap_cache_traces_requested_geometry(tmp_path, monkeypatch):
+    seen = []
+
+    def fake_trace(camera, disc, *_args, **_kwargs):
+        seen.append((disc.a_star, camera))
+        return _instrumented_hit_map()
+
+    monkeypatch.setattr("simularity.xmm.fit.trace_disc_image", fake_trace)
+    cache = HitMapCache(tmp_path, r_o=40.0, size=2, half_width=8.0, backend=BACKEND_CPP)
+    cache.get(0.9000001, 30.0000001)
+    assert seen[0][0] == 0.9000001
 
 
 def _toy_hit_map(shape=(4, 4), camera_radius=100.0):
