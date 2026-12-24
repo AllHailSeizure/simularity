@@ -9,6 +9,7 @@ from simularity.disc.disc import ThinDisc
 from simularity.disc.display import (
     FIDUCIAL_T_MAX_K,
     blackbody_chromaticity,
+    blackbody_bolometric_exitance,
     blackbody_cie_y,
     blackbody_rgb,
     blackbody_xyz,
@@ -408,11 +409,45 @@ def test_visible_luminance_and_bolometric_brightness_diverge_at_fixed_exposure()
         assert np.mean(visible_hot / visible_cool) == pytest.approx(visible_ratio, rel=2e-3)
         assert cool_bolo.metadata["brightness"] == "bolometric_intensity_planck_chromaticity"
         assert cool_vis.metadata["brightness"] == "visible_cie_y_planck_chromaticity"
+        scale = float(cool_vis.metadata["scaling"]["scale"])
         assert cool_vis.luminance[mask] == pytest.approx(
-            visible_luminance(cool_vis.metadata["t_obs_min"], intensity), rel=1e-6
+            visible_luminance(cool_vis.metadata["t_obs_min"], intensity * scale ** 4),
+            rel=1e-6,
+        )
+        assert np.mean(hot_vis.luminance[mask] / cool_vis.luminance[mask]) == pytest.approx(
+            visible_ratio, rel=5e-3
         )
         assert blackbody_cie_y(hot_t) / blackbody_cie_y(cool_t) == pytest.approx(
             visible_ratio, rel=2e-3
         )
+    y_6500 = blackbody_cie_y(6500.0)
+    bolo_6500 = blackbody_bolometric_exitance(6500.0) / np.pi
+    assert y_6500 / bolo_6500 == pytest.approx(0.140, rel=2e-2)
+    physical_cool = blackbody_rgb(
+        hit_map,
+        ThinDisc(1.0, 0.7, 20.0),
+        t_max=None,
+        M_solar=10.0,
+        mdot_eddington=0.1,
+        brightness="visible",
+        exposure=1.0,
+        auto_exposure=False,
+    )
+    physical_hot = blackbody_rgb(
+        hit_map,
+        ThinDisc(1.0, 0.7, 20.0),
+        t_max=None,
+        M_solar=10.0,
+        mdot_eddington=1.6,
+        brightness="visible",
+        exposure=1.0,
+        auto_exposure=False,
+    )
+    physical_ratio = np.mean(physical_hot.luminance[hit_map.hit] / physical_cool.luminance[hit_map.hit])
+    assert physical_hot.metadata["scaling"]["t_max"] == pytest.approx(
+        2.0 * physical_cool.metadata["scaling"]["t_max"], rel=1e-12, abs=0.0
+    )
+    assert physical_ratio == pytest.approx(2.0, rel=5e-2)
+    assert physical_ratio > 1.0
     with pytest.raises(ValueError, match="brightness"):
         blackbody_rgb(hit_map, disc, brightness="eye")

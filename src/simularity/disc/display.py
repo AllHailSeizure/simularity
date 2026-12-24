@@ -197,7 +197,13 @@ def _display_hit_map(hit_map: DiscHitMap) -> DiscHitMap:
 
 
 def cie_xyz_from_spectrum(wavelength_nm, spectral_radiance) -> np.ndarray:
-    """Integrate a spectral radiance against the CIE 1931 2° observer."""
+    """Integrate a spectral radiance against the CIE 1931 2° observer.
+
+    ``wavelength_nm`` is in nanometres. ``spectral_radiance`` is the SI
+    density per metre, matching ``planck_spectral_radiance``. The
+    trapezoidal measure is converted to metres so absolute XYZ, including
+    CIE ``Y``, is dimensionally consistent.
+    """
     wavelength = np.asarray(wavelength_nm, dtype=float)
     radiance = np.asarray(spectral_radiance, dtype=float)
     if wavelength.shape != radiance.shape:
@@ -205,12 +211,13 @@ def cie_xyz_from_spectrum(wavelength_nm, spectral_radiance) -> np.ndarray:
     x_bar = np.interp(wavelength, _CIE_WAVELENGTH_NM, _CIE_X, left=0.0, right=0.0)
     y_bar = np.interp(wavelength, _CIE_WAVELENGTH_NM, _CIE_Y, left=0.0, right=0.0)
     z_bar = np.interp(wavelength, _CIE_WAVELENGTH_NM, _CIE_Z, left=0.0, right=0.0)
+    wavelength_m = wavelength * 1.0e-9
     trap = np.trapezoid
     return np.array(
         [
-            float(trap(radiance * x_bar, wavelength)),
-            float(trap(radiance * y_bar, wavelength)),
-            float(trap(radiance * z_bar, wavelength)),
+            float(trap(radiance * x_bar, wavelength_m)),
+            float(trap(radiance * y_bar, wavelength_m)),
+            float(trap(radiance * z_bar, wavelength_m)),
         ],
         dtype=float,
     )
@@ -628,7 +635,11 @@ def blackbody_rgb(
     luminance = np.zeros(hit_map.shape, dtype=float)
     if np.any(mask):
         if brightness == BRIGHTNESS_VISIBLE:
-            luminance[mask] = visible_luminance(temperature[mask], intensity[mask])
+            # Geometric intensity follows the dimensionless profile. The
+            # kelvin scale maps that profile onto the displayed temperature,
+            # so the matching bolometric intensity scales as scale^4.
+            physical_intensity = intensity * (float(scaling["scale"]) ** 4)
+            luminance[mask] = visible_luminance(temperature[mask], physical_intensity[mask])
         else:
             luminance[mask] = intensity[mask]
         pivot = hdr_exposure_scale(
