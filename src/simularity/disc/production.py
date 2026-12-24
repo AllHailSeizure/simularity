@@ -347,7 +347,8 @@ def write_markdown(payload: dict, path: Path, root: Path) -> None:
         '`backend="cpp"` equatorial-crossing engine. Every figure below is a',
         "downstream display of those physical arrays: bolometric flux, redshift",
         "`g`, crossing `order`, Fe Kα red-wing / blue-horn maps, and a",
-        "fiducial-temperature Planck RGB image.",
+        "fiducial-temperature Planck RGB image whose brightness is bolometric",
+        "intensity with Planck chromaticity.",
         "",
         "## Hardware and software",
         "",
@@ -367,10 +368,16 @@ def write_markdown(payload: dict, path: Path, root: Path) -> None:
         "",
         "Dimensionless Page–Thorne temperatures are scaled so the disc peak",
         f"equals the fiducial `T_max = {payload['t_max']}` K. Observed colour uses",
-        "`T_obs = g T_emit(r)`, CIE 1931 XYZ and sRGB. The same maps with a",
+        "`T_obs = g T_emit(r)`, CIE 1931 XYZ and sRGB. Fiducial RGB brightness",
+        "is bolometric intensity with Planck chromaticity, not visible-light",
+        "CIE `Y`. The same maps with a",
         f"physical `({payload['M_solar']} M_sun, {payload['mdot_eddington']} Ṁ_Edd)`",
-        "temperature sit in the far UV and clip toward blue-white; those frames",
-        "are stored beside the fiducial RGB images.",
+        "temperature peak near 5.5 million K. A blackbody at that temperature",
+        "peaks near 0.53 nm in wavelength units, in the X-ray band, and the",
+        "physical RGB frames clip toward blue-white; those frames are stored",
+        "beside the fiducial RGB images. Physical scaling evaluates the",
+        "geometric profile at unit accretion, so the reported peak depends",
+        "only on mass and the Eddington fraction.",
         "",
         "## Spin / inclination matrix",
         "",
@@ -478,7 +485,9 @@ def write_markdown(payload: dict, path: Path, root: Path) -> None:
         feka_rel = Path(os_relpath(feka, report_dir))
         lines.append(f"### {row['name']}")
         lines.append("")
-        lines.append(f"![{row['name']} fiducial RGB]({rgb_rel.as_posix()})")
+        lines.append(
+            f"![{row['name']} fiducial RGB, bolometric intensity with Planck chromaticity]({rgb_rel.as_posix()})"
+        )
         lines.append("")
         lines.append(f"![{row['name']} Fe Kα bands]({feka_rel.as_posix()})")
         lines.append("")

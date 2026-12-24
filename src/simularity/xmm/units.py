@@ -1,12 +1,14 @@
 """Physical-units bridge ``(M, D_L, z)`` for dimensionless disc hit maps.
 
-The ray tracer stays in geometric ``G = c = M = 1`` units at an
-asymptotically flat finite camera radius ``r_o >> M``; no rays are
-integrated across Mpc of empty space. This module carries a traced
+The ray tracer stays in geometric ``G = c = 1`` units at a finite camera
+radius ``r_o``. Geometric lengths may be expressed with any mass
+``M > 0``; conversion uses the dimensionless ratios ``r / M`` and
+``r_o / M``. No rays are integrated across Mpc of empty space. This
+module carries a traced
 :class:`simularity.disc.observables.DiscHitMap` to physical astrophysical
 photon flux ``N(E)`` (``photons s^-1 cm^-2 keV^-1``) and energy flux
-``F(E)`` for real instruments, starting with XMM-Newton (M6) and preparing
-the same interface for M7's human-eye camera.
+``F(E)`` for real instruments, starting with XMM-Newton and preparing
+the same interface for a human-eye camera.
 
 Each hit already carries the exact Kerr asymptotic Killing redshift
 
@@ -14,29 +16,51 @@ Each hit already carries the exact Kerr asymptotic Killing redshift
 
 with no finite-``r_o`` observer factor stripped. Cosmological redshift
 folds into the total shift ``g_tot = g_inf / (1 + z)`` **inside** the
-Liouville ``g^3`` (photon count) and ``g^4`` (energy) factors. The
-pinhole pixel solid angles live on the *simulation* camera's sky at
-``r_o``: a ray through pixel angle ``x`` has impact parameter
-``b = r_o x`` and reaches the physical observer at angle
-``b r_g / D_A``, so physical solid angles rescale by
-``(r_o r_g / D_A)^2`` with ``r_g = G M / c^2`` and
-``D_A = D_L / (1 + z)^2``:
+Liouville ``g^3`` (photon count) and ``g^4`` (energy) factors.
 
-    F_bolo = (r_o r_g / D_A)^2 ∫ g_tot^4 I_em dΩ = (r_o r_g / D_L)^2 ∫ g_inf^4 I_em dΩ
-    N_rate = (r_o r_g / D_A)^2 ∫ g_tot^3 N_em dΩ = (1 + z)(r_o r_g / D_L)^2 ∫ g_inf^3 N_em dΩ
+Unit conversion and the finite-camera map are separate. After reducing
+lengths by the geometric mass, physical solid angles rescale by
+``((r_o / M) r_g / D_A)^2`` with ``r_g = G M_phys / c^2`` and
+``D_A = D_L / (1 + z)^2``. Absolute flux is therefore invariant under a
+uniform rescaling of geometric lengths at fixed physical mass,
+distance, redshift, emission normalization and dimensionless geometry.
+Physical mass still enters through ``r_g``.
 
-The disc's angular area on the simulation sky scales as ``1 / r_o^2``,
-so the ``r_o^2`` in the conversion cancels the camera radius exactly:
-the bolometric energy flux reduces to ``1 / D_L^2`` and the photon rate
-to ``(1 + z) / D_L^2`` at any redshift, independent of ``r_o``.
+    F_bolo = ((r_o / M) r_g / D_A)^2 ∫ g_tot^4 I_em dΩ
+           = ((r_o / M) r_g / D_L)^2 ∫ g_inf^4 I_em dΩ
+    N_rate = ((r_o / M) r_g / D_A)^2 ∫ g_tot^3 N_em dΩ
+           = (1 + z) ((r_o / M) r_g / D_L)^2 ∫ g_inf^3 N_em dΩ
+
+The disc's angular area on the simulation sky scales as ``1 / (r_o / M)^2``,
+so the camera-radius factor cancels exactly in the distant-camera
+limit: the bolometric energy flux reduces to ``1 / D_L^2`` and the
+photon rate to ``(1 + z) / D_L^2`` at any redshift.
+
+The finite-camera approximation is independent of that unit conversion.
+Pinhole coordinates store ``x = tan α``, with ``α`` the angle from the
+optical axis. A ray through pixel radius ``x`` is assigned the distant
+impact parameter ``b ≈ (r_o / M) x``. For a static Schwarzschild
+observer the conserved impact parameter is instead
+
+    b = (r_o / M) sin α / sqrt(1 - 2 M / r_o).
+
+The relative error of the pinhole assignment is
+
+    b_true / ((r_o / M) tan α) = cos α / sqrt(1 - 2 M / r_o).
+
+At ``r_o = 40 M`` and a half-width of ``15 M`` the edge angle is
+``α = arctan(15/40)``, so the impact-parameter ratio is about 0.961
+and the solid-angle scale is off by about 8 percent. Production maps
+at ``r_o ≥ 100 M`` keep that ratio within a few percent; the residual
+camera-radius dependence is bounded separately from the unit conversion.
 
 The rendered disc image stays full-frame in impact-parameter units of
 ``r_g``; the distance only scales each pixel's physical solid angle
-``ΔΩ_phys = ΔΩ (r_o r_g / D_A)^2`` without zooming out.
+``ΔΩ_phys = ΔΩ ((r_o / M) r_g / D_A)^2`` without zooming out.
 
-Degeneracy note: for a power-law Fe Kα emissivity ``ε ∝ r^{-q}`` the
-emitted line normalization and the ``(r_g / D_A)^2`` pixel scale are a
-single multiplicative constant, so ``(M, D_L)`` collapse into one free
+Degeneracy note: for a power-law Fe Kα emissivity ``ε ∝ (r / M)^{-q}``
+the emitted line normalization and the ``(r_g / D_A)^2`` pixel scale are
+a single multiplicative constant, so ``(M, D_L)`` collapse into one free
 line-flux normalization. Absolute thermal continua (Page–Thorne with a
 physical ``(M, Ṁ)``) and angular-size / radiometric instruments use
 ``(M, D_L)`` separately, which is why the bridge keeps them explicit.
@@ -54,6 +78,7 @@ from simularity.disc.observables import (
     DiscHitMap,
     angular_emission_factor,
     line_emissivity,
+    resolve_geometric_mass,
 )
 
 # CODATA / IAU constants in cgs. c and the eV are exact SI definitions.
@@ -78,6 +103,43 @@ def gravitational_radius_cm(mass_msun: float) -> float:
     if mass_msun <= 0.0:
         raise ValueError("mass must be positive")
     return G_CGS * mass_msun * M_SUN_G / (C_CM_S * C_CM_S)
+
+
+def static_schwarzschild_impact_parameter(
+    camera_radius_over_m: float,
+    alpha: float,
+) -> float:
+    """Conserved impact parameter ``b = (r_o / M) sin α / sqrt(1 - 2 M / r_o)``.
+
+    ``alpha`` is the local angle from the optical axis at a static
+    Schwarzschild observer. Lengths are already reduced by the geometric
+    mass, so the result is in units of ``M``.
+    """
+    _finite(camera_radius_over_m, alpha)
+    if camera_radius_over_m <= 2.0:
+        raise ValueError("static Schwarzschild camera must sit outside r = 2 M")
+    if not 0.0 <= alpha < 0.5 * math.pi:
+        raise ValueError("pinhole angle must lie in [0, pi/2)")
+    lapse = math.sqrt(1.0 - 2.0 / camera_radius_over_m)
+    return camera_radius_over_m * math.sin(alpha) / lapse
+
+
+def pinhole_impact_parameter(camera_radius_over_m: float, alpha: float) -> float:
+    """Distant pinhole assignment ``b ≈ (r_o / M) tan α``."""
+    _finite(camera_radius_over_m, alpha)
+    if camera_radius_over_m <= 0.0:
+        raise ValueError("camera radius must be positive")
+    if not 0.0 <= alpha < 0.5 * math.pi:
+        raise ValueError("pinhole angle must lie in [0, pi/2)")
+    return camera_radius_over_m * math.tan(alpha)
+
+
+def distant_camera_impact_ratio(camera_radius_over_m: float, alpha: float) -> float:
+    """``b_true / b_pinhole = cos α / sqrt(1 - 2 M / r_o)``."""
+    pinhole = pinhole_impact_parameter(camera_radius_over_m, alpha)
+    if pinhole == 0.0:
+        return 1.0 / math.sqrt(1.0 - 2.0 / camera_radius_over_m)
+    return static_schwarzschild_impact_parameter(camera_radius_over_m, alpha) / pinhole
 
 
 def luminosity_distance_mpc(
@@ -149,27 +211,29 @@ class PhysicalBridge:
         """Angular-diameter distance ``D_A = D_L / (1 + z)^2`` in cm."""
         return self.distance_l_cm / (1.0 + self.redshift) ** 2
 
-    def solid_angle_scale(self, camera_radius: float) -> float:
-        """``(r_o r_g / D_A)^2`` converting pinhole ``ΔΩ`` to physical sr.
+    def solid_angle_scale(self, camera_radius_over_m: float) -> float:
+        """``((r_o / M) r_g / D_A)^2`` converting pinhole ``ΔΩ`` to physical sr.
 
-        ``camera_radius`` is the simulation camera's Kerr radius in units
-        of ``M`` (``DiscHitMap.camera_radius``); its square cancels the
-        ``1 / r_o^2`` of the disc's angular area on the simulation sky.
+        ``camera_radius_over_m`` is the dimensionless camera radius
+        ``r_o / M``. Its square cancels the ``1 / (r_o / M)^2`` of the
+        disc's angular area on the simulation sky in the distant-camera
+        limit. The finite-camera impact-parameter error is documented
+        separately in the module docstring.
         """
-        _finite(camera_radius)
-        if camera_radius <= 0.0:
+        _finite(camera_radius_over_m)
+        if camera_radius_over_m <= 0.0:
             raise ValueError("camera radius must be positive")
         if self.distance_a_cm == 0.0:
             raise ValueError("angular-diameter distance vanishes at z = 0 with D_L = 0")
-        return (camera_radius * self.r_g_cm / self.distance_a_cm) ** 2
+        return (camera_radius_over_m * self.r_g_cm / self.distance_a_cm) ** 2
 
     def total_shift(self, g_inf):
         """Total shift ``g_tot = g_inf / (1 + z)``."""
         return np.asarray(g_inf, dtype=float) / (1.0 + self.redshift)
 
-    def physical_solid_angle(self, delta_omega, camera_radius: float):
-        """Physical pixel solid angle ``ΔΩ (r_o r_g / D_A)^2`` in sr."""
-        return np.asarray(delta_omega, dtype=float) * self.solid_angle_scale(camera_radius)
+    def physical_solid_angle(self, delta_omega, camera_radius_over_m: float):
+        """Physical pixel solid angle ``ΔΩ ((r_o / M) r_g / D_A)^2`` in sr."""
+        return np.asarray(delta_omega, dtype=float) * self.solid_angle_scale(camera_radius_over_m)
 
     def observed_line_energy(self, g_inf, rest_energy: float = FE_KA_REST_KEV):
         """Observed line-photon energy ``g_inf E_rest / (1 + z)`` in keV."""
@@ -184,13 +248,15 @@ class PhysicalBridge:
             raise ValueError("hit map lacks g_inf; re-trace with an M6-aware backend")
         if hit_map.camera_radius is None:
             raise ValueError("hit map lacks camera_radius; re-trace with an M6-aware tracer")
-        _finite(q)
+        mass = resolve_geometric_mass(hit_map)
+        camera_radius_over_m = float(hit_map.camera_radius) / mass
+        _finite(q, camera_radius_over_m)
         hit = hit_map.hit & np.isfinite(hit_map.g_inf)
         g_tot = self.total_shift(hit_map.g_inf[hit])
-        emissivity = line_emissivity(hit_map.r[hit], q) * angular_emission_factor(
+        emissivity = line_emissivity(hit_map.r[hit] / mass, q) * angular_emission_factor(
             hit_map.mu_em[hit], angular_law
         )
-        omega = self.physical_solid_angle(hit_map.delta_omega[hit], hit_map.camera_radius)
+        omega = self.physical_solid_angle(hit_map.delta_omega[hit], camera_radius_over_m)
         return hit, g_tot, emissivity, omega
 
     def line_photon_weights(
