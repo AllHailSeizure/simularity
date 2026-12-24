@@ -12,6 +12,7 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.repo_hygiene import (  # noqa: E402
     _tracked_files,
+    find_governance_violations,
     find_milestone_dirs,
     find_tracked_npz,
     find_undersized_renders,
@@ -92,3 +93,57 @@ def test_legacy_allowlist_exempts_exact_legacy_paths(tmp_path):
 
 def test_current_repo_is_clean():
     assert run_checks(REPO_ROOT) == []
+
+
+def _commit(path: Path, message: str) -> str:
+    subprocess.run(
+        ["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", message],
+        cwd=path,
+        check=True,
+    )
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=path, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _repo_on_feature_branch(tmp_path: Path) -> str:
+    """A repo with one base commit and a checked-out feature branch."""
+    _init_repo(tmp_path)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "code.py").write_text("x = 1\n")
+    _add(tmp_path, "src/code.py")
+    base = _commit(tmp_path, "base")
+    subprocess.run(["git", "checkout", "-q", "-b", "feature"], cwd=tmp_path, check=True)
+    return base
+
+
+def _write_and_commit(path: Path, files: dict[str, str]) -> None:
+    for rel, content in files.items():
+        target = path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+        _add(path, rel)
+    _commit(path, "change")
+
+
+def test_governance_allows_top_level_md_only_change(tmp_path):
+    base = _repo_on_feature_branch(tmp_path)
+    _write_and_commit(tmp_path, {"README.md": "# docs\n", "AGENTS.md": "# rules\n"})
+    assert find_governance_violations(tmp_path, base) == []
+    assert run_checks(tmp_path, diff_base=base) == []
+
+
+def test_governance_allows_code_only_change(tmp_path):
+    base = _repo_on_feature_branch(tmp_path)
+    _write_and_commit(tmp_path, {"src/code.py": "x = 2\n", "docs/notes.md": "nested\n"})
+    assert find_governance_violations(tmp_path, base) == []
+
+
+def test_governance_rejects_md_mixed_with_code(tmp_path):
+    base = _repo_on_feature_branch(tmp_path)
+    _write_and_commit(tmp_path, {"AGENTS.md": "# rules v2\n", "src/code.py": "x = 2\n"})
+    violations = find_governance_violations(tmp_path, base)
+    assert len(violations) == 1
+    assert "AGENTS.md" in violations[0]
+    assert "src/code.py" in violations[0]
+    assert run_checks(tmp_path, diff_base=base) == violations
