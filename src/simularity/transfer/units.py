@@ -35,11 +35,26 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+
 # CODATA / IAU constants in cgs. c is an exact SI definition.
 C_CM_S = 2.99792458e10
 G_CGS = 6.6743e-8
 M_SUN_G = 1.98847e33
 JY_CGS = 1.0e-23
+E_ESU = 4.80320425e-10
+M_ELECTRON_G = 9.1093837015e-28
+M_PROTON_G = 1.67262192369e-24
+K_BOLTZMANN = 1.380649e-16
+H_PLANCK = 6.62607015e-27
+PARSEC_CM = 3.0856775814913673e18
+
+# Standard 230 GHz observing frequency and a fiducial M87* bridge.
+NU_230GHZ_HZ = 2.30e11
+M87_MASS_MSUN = 6.5e9
+M87_DISTANCE_PC = 16.8e6
+M87_DISTANCE_CM = M87_DISTANCE_PC * PARSEC_CM
+M87_INCLINATION_DEG = 163.0
 
 # Gold et al. (2020) published source values. The paper quotes
 # M = 6e11 cm ~ 4e6 M_sun and D = 2.4e22 cm ~ 7.78 kpc.
@@ -105,3 +120,64 @@ def jansky_from_cgs(flux_cgs: float) -> float:
     """Convert a specific flux from cgs to jansky."""
     _finite(flux_cgs)
     return flux_cgs / JY_CGS
+
+
+def sky_solid_angle_scale(
+    camera_radius: float, geometric_mass: float, r_g_cm: float, distance_cm: float
+) -> float:
+    """Sky-to-camera solid-angle factor ``((r_o / M) r_g / D)²``."""
+    _finite(camera_radius, geometric_mass, r_g_cm, distance_cm)
+    if camera_radius <= 0.0 or geometric_mass <= 0.0 or r_g_cm <= 0.0 or distance_cm <= 0.0:
+        raise ValueError("camera radius, mass, r_g and distance must be positive")
+    return ((camera_radius / geometric_mass) * r_g_cm / distance_cm) ** 2
+
+
+def jansky_per_pixel(
+    intensity_nu: np.ndarray | float,
+    solid_angle: np.ndarray | float,
+    sky_scale: float,
+) -> np.ndarray | float:
+    """Specific flux per pixel in jansky, ``I_ν ΔΩ_sky / 10^{-23}``."""
+    intensity = np.asarray(intensity_nu, dtype=float)
+    omega = np.asarray(solid_angle, dtype=float)
+    flux = intensity * omega * sky_scale / JY_CGS
+    if np.isscalar(intensity_nu) and np.isscalar(solid_angle):
+        return float(flux)
+    return flux
+
+
+def brightness_temperature_rj(intensity_nu, nu_hz: float):
+    """Rayleigh–Jeans brightness temperature ``T_b = I_ν c² / (2 k_B ν²)``."""
+    _finite(nu_hz)
+    if nu_hz <= 0.0:
+        raise ValueError("frequency must be positive")
+    intensity = np.asarray(intensity_nu, dtype=float)
+    temperature = intensity * (C_CM_S * C_CM_S) / (2.0 * K_BOLTZMANN * nu_hz * nu_hz)
+    if np.isscalar(intensity_nu):
+        return float(temperature)
+    return temperature
+
+
+def brightness_temperature_planck(intensity_nu, nu_hz: float):
+    """Exact Planck brightness temperature inverted from ``B_ν(T_b) = I_ν``.
+
+    Non-positive intensity maps to ``0 K``. The inversion uses ``expm1`` and
+    stays finite for both the Rayleigh–Jeans and Wien regimes.
+    """
+    _finite(nu_hz)
+    if nu_hz <= 0.0:
+        raise ValueError("frequency must be positive")
+    intensity = np.asarray(intensity_nu, dtype=float)
+    pref = 2.0 * H_PLANCK * nu_hz ** 3 / (C_CM_S * C_CM_S)
+    photon_temp = H_PLANCK * nu_hz / K_BOLTZMANN
+    out = np.zeros_like(intensity, dtype=float)
+    positive = intensity > 0.0
+    ratio = np.zeros_like(intensity, dtype=float)
+    ratio[positive] = pref / intensity[positive]
+    # B_ν = pref / (e^x - 1) ⇒ e^x - 1 = pref / I ⇒ x = log1p(pref / I)
+    x = np.log1p(np.maximum(ratio, 0.0))
+    valid = positive & (x > 0.0) & np.isfinite(x)
+    out[valid] = photon_temp / x[valid]
+    if np.isscalar(intensity_nu):
+        return float(out)
+    return out
