@@ -3,6 +3,7 @@
 #include "simularity/constants.hpp"
 #include "simularity/geometry.hpp"
 #include "simularity/hamiltonian.hpp"
+#include "simularity/polar.hpp"
 #include "simularity/tail.hpp"
 #include "simularity/trace.hpp"
 
@@ -474,6 +475,16 @@ int main() {
             const double dph = *near_ray.phi - *far_ray.phi;
             check(std::hypot(dth, dph) < 1e-8, "near-axis C++ tail sky is stable across handoff radii");
         }
+    }
+
+    {
+        const TailCapResult base = continue_tail_polar_cap(
+            1.0, 0.0, 1.0, 1e-6, 1.0, 1.0, 0.01, 0.0, 1e-12, 1.0, 0.0, 1, 1e-12, 1e-13, 0.0
+        );
+        const TailCapResult wound = continue_tail_polar_cap(
+            1.0, 0.0, 1.0, 1e-6, 1.0, 1.0, 0.01, 0.0, 1e-12, 1.0, 4.0 * 3.141592653589793, 1, 1e-12, 1e-13, 0.0
+        );
+        check_near(wound.phi - base.phi, 4.0 * 3.141592653589793, 1e-9, "polar continuation keeps unwrapped azimuth");
     }
 
     if (g_failures) {

@@ -109,6 +109,7 @@ void regular_rhs(
     out[3] = dy;
     out[4] = dp_x;
     out[5] = dp_y;
+    out[6] = dphi;
 }
 
 double p_chi_of(const double* state) {
@@ -148,7 +149,7 @@ TailCapResult continue_tail_polar_cap(
     double p_x = 0.0;
     double p_y = 0.0;
     to_regular(chi, p_chi, phi, L, x, y, p_x, p_y);
-    std::vector<double> state{u, w, x, y, p_x, p_y};
+    std::vector<double> state{u, w, x, y, p_x, p_y, phi};
     const double leave_chi = std::max(kPoleEpsilon, chi);
     TailCapResult result;
     double s = 0.0;
@@ -178,6 +179,7 @@ TailCapResult continue_tail_polar_cap(
         result.n_eval += turned.nfev;
         if (turned.event == "u0") {
             from_regular(turned.y[2], turned.y[3], turned.y[4], turned.y[5], result.chi, result.p_chi, result.phi);
+            result.phi = turned.y[6];
             result.u = 0.0;
             result.w = turned.y[1];
             result.ds = turned.t;
@@ -207,6 +209,7 @@ TailCapResult continue_tail_polar_cap(
     result.n_eval += left.nfev;
     if (left.event == "u0") {
         from_regular(left.y[2], left.y[3], left.y[4], left.y[5], result.chi, result.p_chi, result.phi);
+        result.phi = left.y[6];
         result.u = 0.0;
         result.w = left.y[1];
         result.ds = left.t;
@@ -217,6 +220,7 @@ TailCapResult continue_tail_polar_cap(
         throw std::runtime_error("polar continuation did not leave the tail cap");
     }
     from_regular(left.y[2], left.y[3], left.y[4], left.y[5], result.chi, result.p_chi, result.phi);
+    result.phi = left.y[6];
     result.u = left.y[0];
     result.w = left.y[1];
     result.ds = left.t;

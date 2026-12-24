@@ -143,11 +143,13 @@ def continue_bl_polar_cap(
     disc = horizon_discriminant(M, a, charge)
     offset = radial_offset(M, a, E, L)
     x, y, p_x, p_y = _to_regular(chi, p_chi, phi, L)
-    state = np.array([gap, p_r, x, y, p_x, p_y], dtype=float)
+    # Carry the incoming unwrapped azimuth. Reconstructing φ with atan2
+    # would discard the winding already accumulated before the cap.
+    state = np.array([gap, p_r, x, y, p_x, p_y, float(phi)], dtype=float)
     leave_chi = max(POLE_EPSILON, float(chi))
 
     def rhs(_t, current):
-        gap_s, p_r_s, x_s, y_s, p_x_s, p_y_s = (float(v) for v in current)
+        gap_s, p_r_s, x_s, y_s, p_x_s, p_y_s = (float(v) for v in current[:6])
         chi_s, p_chi_s, _phi_s = _from_regular(x_s, y_s, p_x_s, p_y_s)
         if chi_s < _CHI_FLOOR:
             raise PolarContinuationError("nonzero-L ray reached the coordinate axis")
@@ -156,7 +158,7 @@ def continue_bl_polar_cap(
         )
         dx, dy = _regular_rates(chi_s, x_s, y_s, dchi, dphi)
         dp_x, dp_y = _regular_momentum_rates(chi_s, x_s, y_s, p_chi_s, dp_chi, dx, dy, dchi, L)
-        return (dr, dp_r, dx, dy, dp_x, dp_y)
+        return (dr, dp_r, dx, dy, dp_x, dp_y, dphi)
 
     def p_chi_of(current):
         _chi, p_chi_s, _phi = _from_regular(float(current[2]), float(current[3]), float(current[4]), float(current[5]))
@@ -200,7 +202,8 @@ def continue_bl_polar_cap(
     if left.status < 0 or not left.t_events or not len(left.t_events[0]):
         raise PolarContinuationError("polar continuation did not leave the cap")
     final = left.y_events[0][-1]
-    chi_f, p_chi_f, phi_f = _from_regular(float(final[2]), float(final[3]), float(final[4]), float(final[5]))
+    chi_f, p_chi_f, _phi_principal = _from_regular(float(final[2]), float(final[3]), float(final[4]), float(final[5]))
+    phi_f = float(final[6])
     if not all(math.isfinite(v) for v in (final[0], chi_f, phi_f, final[1], p_chi_f)):
         raise PolarContinuationError("polar continuation returned a non-finite state")
     return float(final[0]), chi_f, phi_f, float(final[1]), p_chi_f, float(left.t_events[0][-1])
@@ -227,11 +230,11 @@ def continue_tail_polar_cap(
     if is_axis_crossing(L):
         raise PolarContinuationError("regular polar continuation is reserved for L ≠ 0")
     x, y, p_x, p_y = _to_regular(chi, p_chi, phi, L)
-    state = np.array([u, w, x, y, p_x, p_y], dtype=float)
+    state = np.array([u, w, x, y, p_x, p_y, float(phi)], dtype=float)
     leave_chi = max(POLE_EPSILON, float(chi))
 
     def rhs(_t, current):
-        u_s, w_s, x_s, y_s, p_x_s, p_y_s = (float(v) for v in current)
+        u_s, w_s, x_s, y_s, p_x_s, p_y_s = (float(v) for v in current[:6])
         chi_s, p_chi_s, _phi_s = _from_regular(x_s, y_s, p_x_s, p_y_s)
         if chi_s < _CHI_FLOOR:
             raise PolarContinuationError("nonzero-L ray reached the coordinate axis")
@@ -240,7 +243,7 @@ def continue_tail_polar_cap(
         )
         dx, dy = _regular_rates(chi_s, x_s, y_s, dchi, dphi)
         dp_x, dp_y = _regular_momentum_rates(chi_s, x_s, y_s, p_chi_s, dp_chi, dx, dy, dchi, L)
-        return (w_s, dw, dx, dy, dp_x, dp_y)
+        return (w_s, dw, dx, dy, dp_x, dp_y, dphi)
 
     def p_chi_of(current):
         _chi, p_chi_s, _phi = _from_regular(float(current[2]), float(current[3]), float(current[4]), float(current[5]))
@@ -272,7 +275,8 @@ def continue_tail_polar_cap(
         n_eval += int(turned.nfev)
         if turned.t_events and len(turned.t_events[0]):
             final = turned.y_events[0][-1]
-            chi_f, p_chi_f, phi_f = _from_regular(float(final[2]), float(final[3]), float(final[4]), float(final[5]))
+            chi_f, p_chi_f, _phi_principal = _from_regular(float(final[2]), float(final[3]), float(final[4]), float(final[5]))
+            phi_f = float(final[6])
             return {
                 "u": 0.0,
                 "w": float(final[1]),
@@ -307,7 +311,8 @@ def continue_tail_polar_cap(
         not left.t_events[1] or left.t_events[0][-1] <= left.t_events[1][-1]
     ):
         final = left.y_events[0][-1]
-        chi_f, p_chi_f, phi_f = _from_regular(float(final[2]), float(final[3]), float(final[4]), float(final[5]))
+        chi_f, p_chi_f, _phi_principal = _from_regular(float(final[2]), float(final[3]), float(final[4]), float(final[5]))
+        phi_f = float(final[6])
         return {
             "u": 0.0,
             "w": float(final[1]),
@@ -321,7 +326,8 @@ def continue_tail_polar_cap(
     if left.status < 0 or not left.t_events or not len(left.t_events[1]):
         raise PolarContinuationError("polar continuation did not leave the tail cap")
     final = left.y_events[1][-1]
-    chi_f, p_chi_f, phi_f = _from_regular(float(final[2]), float(final[3]), float(final[4]), float(final[5]))
+    chi_f, p_chi_f, _phi_principal = _from_regular(float(final[2]), float(final[3]), float(final[4]), float(final[5]))
+    phi_f = float(final[6])
     if not all(math.isfinite(v) for v in (final[0], final[1], chi_f, phi_f, p_chi_f)):
         raise PolarContinuationError("polar continuation returned a non-finite tail state")
     return {

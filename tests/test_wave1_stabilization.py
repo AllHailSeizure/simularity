@@ -72,6 +72,21 @@ def test_near_axis_cartesian_handoff_sky(backend):
     assert near.L == pytest.approx(far.L, rel=0.0, abs=1e-12)
 
 
+def test_polar_continuation_preserves_unwrapped_azimuth():
+    from math import pi
+
+    from simularity.bl.geodesic.polar import continue_tail_polar_cap
+
+    kwargs = dict(
+        M=1.0, a=0.0, E=1.0, L=1e-6, Q=1.0, K=1.0,
+        u=0.01, w=0.0, chi=1e-12, p_chi=1.0, hemisphere=1,
+        rtol=1e-12, atol=1e-13, charge=0.0,
+    )
+    base = continue_tail_polar_cap(phi=0.0, **kwargs)
+    wound = continue_tail_polar_cap(phi=4.0 * pi, **kwargs)
+    assert wound["phi"] - base["phi"] == pytest.approx(4.0 * pi, rel=0.0, abs=1e-9)
+
+
 def test_polar_continuation_failure_is_unresolved(monkeypatch):
     def boom(*_args, **_kwargs):
         raise PolarContinuationError("forced polar failure")
