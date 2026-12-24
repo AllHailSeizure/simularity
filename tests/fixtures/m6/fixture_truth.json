@@ -1,0 +1,16 @@
+{
+  "gamma": 1.9,
+  "k_cont": 0.0015,
+  "n_h": 4e+22,
+  "line_energy_kev": 6.3508,
+  "line_sigma_kev": 0.01,
+  "k_narrow": 0.0002,
+  "bkg_gamma": 2.4,
+  "bkg_k_cont": 0.0003,
+  "exposure_s": 5000.0,
+  "backscal_src": 100.0,
+  "backscal_bkg": 400.0,
+  "seed": 20261223,
+  "n_rows": 60,
+  "n_channels": 80
+}
