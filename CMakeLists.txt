@@ -12,6 +12,11 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 if(MSVC)
     add_compile_options(/fp:strict /utf-8 /EHsc)
     add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _USE_MATH_DEFINES)
+    if(SKBUILD)
+        # Keep the C++ runtime in the extension so wheel repair does not add
+        # a top-level DLL directory. Use the same runtime for all targets.
+        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
 else()
     add_compile_options(-fno-fast-math -ffp-contract=off)
 endif()
