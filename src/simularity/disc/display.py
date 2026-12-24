@@ -635,10 +635,16 @@ def blackbody_rgb(
     luminance = np.zeros(hit_map.shape, dtype=float)
     if np.any(mask):
         if brightness == BRIGHTNESS_VISIBLE:
-            # Geometric intensity follows the dimensionless profile. The
-            # kelvin scale maps that profile onto the displayed temperature,
-            # so the matching bolometric intensity scales as scale^4.
-            physical_intensity = intensity * (float(scaling["scale"]) ** 4)
+            # Geometric intensity follows the dimensionless profile, with
+            # T_emit = F^{1/4} and I_geom = F / π. The kelvin scale maps
+            # that profile onto the displayed temperature, and SI blackbody
+            # radiance is σ T^4 / π, so the matching intensity is
+            # σ * scale^4 * I_geom.
+            physical_intensity = (
+                intensity
+                * (float(scaling["scale"]) ** 4)
+                * _SIGMA_SB
+            )
             luminance[mask] = visible_luminance(temperature[mask], physical_intensity[mask])
         else:
             luminance[mask] = intensity[mask]

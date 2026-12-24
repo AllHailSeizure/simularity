@@ -410,8 +410,11 @@ def test_visible_luminance_and_bolometric_brightness_diverge_at_fixed_exposure()
         assert cool_bolo.metadata["brightness"] == "bolometric_intensity_planck_chromaticity"
         assert cool_vis.metadata["brightness"] == "visible_cie_y_planck_chromaticity"
         scale = float(cool_vis.metadata["scaling"]["scale"])
+        sigma = blackbody_bolometric_exitance(1.0)
         assert cool_vis.luminance[mask] == pytest.approx(
-            visible_luminance(cool_vis.metadata["t_obs_min"], intensity * scale ** 4),
+            visible_luminance(
+                cool_vis.metadata["t_obs_min"], intensity * scale ** 4 * sigma
+            ),
             rel=1e-6,
         )
         assert np.mean(hot_vis.luminance[mask] / cool_vis.luminance[mask]) == pytest.approx(
@@ -451,3 +454,59 @@ def test_visible_luminance_and_bolometric_brightness_diverge_at_fixed_exposure()
     assert physical_ratio > 1.0
     with pytest.raises(ValueError, match="brightness"):
         blackbody_rgb(hit_map, disc, brightness="eye")
+
+
+def test_visible_mode_isotropic_pixel_matches_blackbody_cie_y():
+    disc = ThinDisc(1.0, 0.0, 18.0)
+    peak_radius = 9.55
+    for redshift in (1.0, 0.8):
+        hit_map = _synthetic_hit_map(
+            radii=np.full((8, 8), peak_radius),
+            redshifts=np.full((8, 8), redshift),
+        )
+        scaling = resolve_temperature_scale(disc, t_max=FIDUCIAL_T_MAX_K)
+        temperature = observed_temperature_map(
+            hit_map, disc, temperature_scale=scaling["scale"]
+        )
+        frame = blackbody_rgb(
+            hit_map,
+            disc,
+            t_max=FIDUCIAL_T_MAX_K,
+            brightness="visible",
+            exposure=1.0,
+            auto_exposure=False,
+        )
+        expected = np.array(
+            [blackbody_cie_y(float(temp)) for temp in temperature[hit_map.hit]],
+            dtype=float,
+        )
+        assert frame.luminance[hit_map.hit] == pytest.approx(expected, rel=1e-6)
+
+    physical_disc = ThinDisc(1.0, 0.7, 20.0)
+    physical_map = _synthetic_hit_map(
+        radii=np.full((8, 8), 9.55),
+        redshifts=np.full((8, 8), 1.0),
+    )
+    physical = resolve_temperature_scale(
+        physical_disc, t_max=None, M_solar=10.0, mdot_eddington=0.1
+    )
+    physical_temperature = observed_temperature_map(
+        physical_map, physical_disc, temperature_scale=physical["scale"], mdot=1.0
+    )
+    physical_frame = blackbody_rgb(
+        physical_map,
+        physical_disc,
+        t_max=None,
+        M_solar=10.0,
+        mdot_eddington=0.1,
+        brightness="visible",
+        exposure=1.0,
+        auto_exposure=False,
+    )
+    physical_expected = np.array(
+        [blackbody_cie_y(float(temp)) for temp in physical_temperature[physical_map.hit]],
+        dtype=float,
+    )
+    assert physical_frame.luminance[physical_map.hit] == pytest.approx(
+        physical_expected, rel=1e-6
+    )
