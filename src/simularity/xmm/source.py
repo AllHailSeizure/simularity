@@ -1,0 +1,229 @@
+"""Astrophysical X-ray source model for the MCG–6-30-15 ``3.0–10.0 keV`` fit.
+
+Components:
+
+- Relativistic thin-disc Fe Kα line from M5 + M6.1: per-hit photons are
+  binned exactly at their observed energy (never sampled at bin
+  midpoints), with absorption applied per hit.
+- Hard X-ray power-law continuum ``N_cont(E) = K E^{-Γ}`` with exact
+  analytic bin integrals.
+- Neutral photoelectric absorption ``exp(-N_H σ(E))`` with the
+  Morrison & McCammon (1983) cross-section.
+- Optional narrow 6.4 keV Gaussian for the distant-torus core, so the
+  broad-line parameters ``(a_*, θ_o, q)`` are not biased trying to absorb
+  the narrow core; binned exactly via the error function.
+- Optional partial-covering absorber ``(1 - f) + f exp(-N_H σ(E))`` for
+  the absorption-vs-broadening degeneracy tests of M6.4.
+
+Known limitation: this minimal continuum has no ``> 7 keV`` Compton
+reflection hump or edge, so residual structure above ~7 keV is expected
+and reported honestly rather than fitted away.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+from scipy.special import erf
+
+from simularity.disc.observables import DiscHitMap
+from simularity.xmm.units import FE_KA_REST_KEV, PhysicalBridge, _bin_delta_weights, _energy_edges
+
+# Morrison & McCammon (1983, ApJ 270, 119) photoelectric cross-section
+# polynomial ranges: σ(E) = (c0 + c1 E + c2 E^2) E^-3 × 1e-24 cm^2 per H
+# atom, E in keV, valid 0.03–10 keV with cosmic abundances.
+_MM83_RANGES = (
+    (0.030, 0.100, 17.3, 608.1, -215.0),
+    (0.100, 0.284, 34.6, 267.9, -476.1),
+    (0.284, 0.400, 78.1, 18.8, 4.3),
+    (0.400, 0.532, 71.4, 66.8, -51.4),
+    (0.532, 0.707, 95.5, 145.8, -61.1),
+    (0.707, 0.867, 308.9, -380.6, 294.0),
+    (0.867, 1.303, 120.6, 169.3, -47.7),
+    (1.303, 1.840, 141.3, 146.8, -31.5),
+    (1.840, 2.471, 202.7, 104.7, -17.0),
+    (2.471, 3.210, 342.7, 18.7, 0.0),
+    (3.210, 4.038, 352.2, 18.7, 0.0),
+    (4.038, 7.111, 433.9, -2.4, 0.75),
+    (7.111, 8.331, 629.0, 30.9, 0.0),
+    (8.331, 10.000, 701.2, 25.2, 0.0),
+)
+
+_GAUSS_LEGENDRE_X, _GAUSS_LEGENDRE_W = np.polynomial.legendre.leggauss(6)
+
+
+def _finite(*values: float) -> None:
+    if not all(math.isfinite(v) for v in values):
+        raise ValueError("source-model parameters must be finite")
+
+
+def photoelectric_sigma_cm2(energy) -> np.ndarray:
+    """Morrison & McCammon (1983) cross-section ``σ(E)`` in cm^2 per H atom."""
+    energy = np.asarray(energy, dtype=float)
+    out = np.zeros_like(energy)
+    for lo, hi, c0, c1, c2 in _MM83_RANGES:
+        inside = (energy >= lo) & (energy < hi)
+        e = energy[inside]
+        out[inside] = (c0 + c1 * e + c2 * e * e) * np.power(e, -3.0) * 1.0e-24
+    return out
+
+
+def neutral_transmission(energy, n_h_cm2: float) -> np.ndarray:
+    """Neutral photoelectric transmission ``exp(-N_H σ(E))``."""
+    _finite(n_h_cm2)
+    if n_h_cm2 < 0.0:
+        raise ValueError("N_H must be non-negative")
+    return np.exp(-n_h_cm2 * photoelectric_sigma_cm2(energy))
+
+
+def partial_covering_transmission(energy, n_h_cm2: float, covering: float) -> np.ndarray:
+    """Partial-covering transmission ``(1 - f) + f exp(-N_H σ(E))``."""
+    _finite(n_h_cm2, covering)
+    if n_h_cm2 < 0.0 or not 0.0 <= covering <= 1.0:
+        raise ValueError("require N_H >= 0 and 0 <= f <= 1")
+    return (1.0 - covering) + covering * neutral_transmission(energy, n_h_cm2)
+
+
+def power_law_binned(energy_edges, gamma: float, k_cont: float) -> np.ndarray:
+    """Exact bin integrals of ``K E^{-Γ}`` (``photons s^-1 cm^-2`` per bin)."""
+    _finite(gamma, k_cont)
+    if k_cont < 0.0:
+        raise ValueError("continuum normalization must be non-negative")
+    edges = _energy_edges(energy_edges)
+    lo, hi = edges[:-1], edges[1:]
+    if abs(gamma - 1.0) < 1.0e-12:
+        return k_cont * np.log(hi / lo)
+    return k_cont * (np.power(hi, 1.0 - gamma) - np.power(lo, 1.0 - gamma)) / (1.0 - gamma)
+
+
+def gaussian_line_binned(energy_edges, centre: float, sigma: float, norm: float) -> np.ndarray:
+    """Exact bin integrals of a Gaussian line (``photons s^-1 cm^-2`` per bin)."""
+    _finite(centre, sigma, norm)
+    if sigma <= 0.0 or norm < 0.0:
+        raise ValueError("require sigma > 0 and norm >= 0")
+    edges = _energy_edges(energy_edges)
+    z = (edges - centre) / (math.sqrt(2.0) * sigma)
+    cdf = 0.5 * (1.0 + np.vectorize(math.erf)(z))
+    return norm * np.diff(cdf)
+
+
+def _absorbed_power_law_binned(energy_edges, gamma, k_cont, transmission_fn) -> np.ndarray:
+    """``∫ K E^{-Γ} T(E) dE`` per bin by Gauss–Legendre quadrature."""
+    edges = _energy_edges(energy_edges)
+    lo, hi = edges[:-1], edges[1:]
+    mid = 0.5 * (hi + lo)
+    half = 0.5 * (hi - lo)
+    samples = mid[:, None] + half[:, None] * _GAUSS_LEGENDRE_X[None, :]
+    integrand = k_cont * np.power(samples, -gamma) * transmission_fn(samples)
+    return half * (integrand @ _GAUSS_LEGENDRE_W)
+
+
+@dataclass(frozen=True)
+class SourceParameters:
+    """Free source-model parameters for the ``3.0–10.0 keV`` fit.
+
+    ``k_line`` is the unabsorbed observed relativistic-line photon flux
+    (``photons s^-1 cm^-2``; the profile is normalized, so the ``(M,
+    D_L)`` bridge factors cancel into it). ``k_cont`` is the continuum
+    normalization at 1 keV (``photons s^-1 cm^-2 keV^-1``) and
+    ``k_narrow`` the integrated narrow-core photon flux (``photons s^-1
+    cm^-2``). ``n_h`` is the neutral line-of-sight column in cm^-2;
+    ``n_h_pc`` and ``f_cover`` parameterize the optional
+    partial-covering absorber.
+    """
+
+    q: float = 3.0
+    k_line: float = 1.0e-4
+    gamma: float = 1.9
+    k_cont: float = 1.0e-2
+    n_h: float = 4.3e20
+    k_narrow: float = 0.0
+    sigma_narrow: float = 0.05
+    n_h_pc: float = 0.0
+    f_cover: float = 0.0
+
+
+@dataclass(frozen=True)
+class SourceModel:
+    """Binned source model on the instrument energy grid.
+
+    The relativistic line needs a :class:`PhysicalBridge` and a cached
+    disc hit map; ``q`` re-weights the cached ``(r, g_inf, mu_em)`` map
+    directly, so no rays are re-traced when the emissivity index changes.
+    """
+
+    bridge: PhysicalBridge
+    hit_map: DiscHitMap
+    angular_law: str = "isotropic"
+    rest_energy: float = FE_KA_REST_KEV
+    use_narrow: bool = True
+    use_partial_covering: bool = False
+    a_star: float = field(default=0.0, compare=False)
+    theta_o_deg: float = field(default=0.0, compare=False)
+
+    def line_profile_binned(self, energy_edges, params: SourceParameters) -> np.ndarray:
+        """Absorbed relativistic line (``photons s^-1 cm^-2`` per bin).
+
+        The binned profile is normalized to its **unabsorbed** total on
+        this energy grid, so ``k_line`` is the unabsorbed observed line
+        photon flux (``photons s^-1 cm^-2``). For the power-law
+        emissivity the ``(M, D_L)`` bridge factors cancel into that
+        single fitted normalization — the explicit M6.1 degeneracy — and
+        only the profile *shape* constrains ``(a_*, θ_o, q)``.
+        """
+        edges = _energy_edges(energy_edges)
+        line_centres, line_weights = self.bridge.line_photon_weights(
+            self.hit_map,
+            q=params.q,
+            angular_law=self.angular_law,
+            rest_energy=self.rest_energy,
+            emitted_norm=1.0,
+        )
+        unabsorbed_total = float(np.sum(_bin_delta_weights(edges, line_centres, line_weights)))
+        if unabsorbed_total <= 0.0 or params.k_line <= 0.0:
+            return np.zeros(edges.size - 1, dtype=float)
+        line_transmission = neutral_transmission(line_centres, params.n_h)
+        if self.use_partial_covering:
+            line_transmission = line_transmission * partial_covering_transmission(
+                line_centres, params.n_h_pc, params.f_cover
+            )
+        absorbed = _bin_delta_weights(edges, line_centres, line_weights * line_transmission)
+        return params.k_line * absorbed / unabsorbed_total
+
+    def components_binned(self, energy_edges, params: SourceParameters) -> dict[str, np.ndarray]:
+        """Per-component absorbed photon flux (``photons s^-1 cm^-2`` per bin)."""
+        edges = _energy_edges(energy_edges)
+        line = self.line_profile_binned(edges, params)
+
+        # Continuum: absorbed power law by per-bin quadrature.
+        def continuum_transmission(e):
+            transmission = neutral_transmission(e, params.n_h)
+            if self.use_partial_covering:
+                transmission = transmission * partial_covering_transmission(
+                    e, params.n_h_pc, params.f_cover
+                )
+            return transmission
+
+        continuum = _absorbed_power_law_binned(
+            edges, params.gamma, params.k_cont, continuum_transmission
+        )
+
+        # Narrow distant-torus core at the host redshift (no GR shift).
+        narrow = np.zeros(edges.size - 1, dtype=float)
+        if self.use_narrow and params.k_narrow > 0.0:
+            mu = self.rest_energy / (1.0 + self.bridge.redshift)
+            narrow = gaussian_line_binned(edges, mu, params.sigma_narrow, params.k_narrow)
+            narrow = narrow * neutral_transmission(mu, params.n_h)
+            if self.use_partial_covering:
+                narrow = narrow * partial_covering_transmission(
+                    mu, params.n_h_pc, params.f_cover
+                )
+
+        return {"line": line, "continuum": continuum, "narrow": narrow}
+
+    def binned_photon_flux(self, energy_edges, params: SourceParameters) -> np.ndarray:
+        """Total absorbed model photon flux (``photons s^-1 cm^-2`` per bin)."""
+        components = self.components_binned(energy_edges, params)
+        return components["line"] + components["continuum"] + components["narrow"]
