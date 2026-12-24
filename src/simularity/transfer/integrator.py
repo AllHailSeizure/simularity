@@ -340,11 +340,11 @@ def integrate_ray(
         )
         if solution.status < 0 or solution.y.size == 0:
             # Backward Kerr–Schild momenta diverge as a captured ray approaches
-            # r₊. If the solver cannot take another step already at the horizon
-            # gap, classify the ray as captured rather than incomplete.
+            # r₊. If the solver cannot take another step already inside the
+            # near-horizon gap, classify the ray as captured rather than incomplete.
             if (
                 not geometry.flat
-                and radius <= r_stop + 1.0e-3 * max(geometry.M, 1.0)
+                and min(radius, r_min) <= r_stop + 0.1 * max(geometry.M, 1.0)
             ):
                 stop = "capture"
             else:

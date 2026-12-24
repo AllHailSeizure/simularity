@@ -41,7 +41,16 @@ from simularity.transfer.units import (
     GOLD_DISTANCE_CM,
     GOLD_MASS_CM,
     GOLD_NU_OBS_HZ,
+    M87_DISTANCE_CM,
+    M87_INCLINATION_DEG,
+    M87_MASS_MSUN,
+    NU_230GHZ_HZ,
+    brightness_temperature_planck,
+    brightness_temperature_rj,
+    gravitational_radius_cm_from_msun,
     jansky_from_cgs,
+    jansky_per_pixel,
+    sky_solid_angle_scale,
 )
 
 
@@ -232,3 +241,106 @@ def render_gold_test(
 
 def gold_far_camera_radius() -> float:
     return GOLD_FAR_CAMERA_RADIUS_M
+
+
+# Python-reference 230 GHz production grid. CI callers pass a smaller size.
+RIAF_PRODUCTION_SIZE = 64
+RIAF_CAMERA_RADIUS_M = 1000.0
+RIAF_FAR_CAMERA_RADIUS_M = 1.0e4
+RIAF_FOV_M = 24.0
+RIAF_SPIN = 0.94
+
+
+@dataclass(frozen=True)
+class CalibratedTransferImage:
+    """Stokes I together with Jy/pixel and brightness-temperature maps."""
+
+    image: TransferImage
+    jy_per_pixel: np.ndarray
+    brightness_temperature_rj: np.ndarray
+    brightness_temperature_planck: np.ndarray
+    mass_msun: float
+    distance_cm: float
+    r_g_cm: float
+
+
+def calibrate_transfer_image(
+    image: TransferImage,
+    *,
+    r_g_cm: float,
+    distance_cm: float,
+    geometric_mass: float,
+    mass_msun: float,
+) -> CalibratedTransferImage:
+    """Map a far-field Stokes I image onto Jy/pixel and brightness temperature."""
+    sky_scale = sky_solid_angle_scale(
+        image.camera_radius, geometric_mass, r_g_cm, distance_cm
+    )
+    jy = jansky_per_pixel(image.intensity_nu, image.solid_angle, sky_scale)
+    return CalibratedTransferImage(
+        image=image,
+        jy_per_pixel=np.asarray(jy, dtype=float),
+        brightness_temperature_rj=np.asarray(
+            brightness_temperature_rj(image.intensity_nu, image.nu_obs_hz), dtype=float
+        ),
+        brightness_temperature_planck=np.asarray(
+            brightness_temperature_planck(image.intensity_nu, image.nu_obs_hz),
+            dtype=float,
+        ),
+        mass_msun=mass_msun,
+        distance_cm=distance_cm,
+        r_g_cm=r_g_cm,
+    )
+
+
+def render_riaf_230ghz(
+    *,
+    size: int = RIAF_PRODUCTION_SIZE,
+    camera_radius: float = RIAF_CAMERA_RADIUS_M,
+    fov_m: float = RIAF_FOV_M,
+    spin: float = RIAF_SPIN,
+    inclination_deg: float = M87_INCLINATION_DEG,
+    mass_msun: float = M87_MASS_MSUN,
+    distance_cm: float = M87_DISTANCE_CM,
+    nu_obs_hz: float = NU_230GHZ_HZ,
+    tau_cut: float = DEFAULT_TAU_CUT,
+    rtol: float = DEFAULT_RTOL,
+    atol: float = DEFAULT_ATOL,
+    workers: int | None = None,
+    plasma_kwargs: dict | None = None,
+) -> CalibratedTransferImage:
+    """Calibrated 230 GHz RIAF map at the M87* mass, distance and frequency.
+
+    The default grid is the documented 64² Python-reference resolution.
+    Callers that need a cheaper image, including the offline CI tests, pass
+    ``size`` explicitly. The camera sits at ``r_o ~ 10³–10⁴ M``.
+    """
+    from simularity.transfer.riaf import RiafPlasma, RiafMedium
+
+    if camera_radius < 100.0:
+        raise ValueError("far-field camera radius must be at least 100 geometric mass units")
+    geometry = Geometry(1.0, spin, 0.0)
+    observer = far_field_observer(geometry, camera_radius, inclination_deg, model="static")
+    plasma = RiafPlasma(geometry, **(plasma_kwargs or {}))
+    medium = RiafMedium(plasma)
+    r_g_cm = gravitational_radius_cm_from_msun(mass_msun)
+    image = render_medium_image(
+        observer,
+        medium,
+        size=size,
+        fov_m=fov_m,
+        r_g_cm=r_g_cm,
+        distance_cm=distance_cm,
+        nu_obs_hz=nu_obs_hz,
+        tau_cut=tau_cut,
+        rtol=rtol,
+        atol=atol,
+        workers=workers,
+    )
+    return calibrate_transfer_image(
+        image,
+        r_g_cm=r_g_cm,
+        distance_cm=distance_cm,
+        geometric_mass=geometry.M,
+        mass_msun=mass_msun,
+    )

@@ -1,11 +1,14 @@
 """Unpolarized volumetric radiative transfer on Cartesian Kerr–Schild rays."""
 
 from simularity.transfer.camera import (
+    CalibratedTransferImage,
     TransferImage,
+    calibrate_transfer_image,
     far_field_observer,
     impact_parameter_grid,
     render_gold_test,
     render_medium_image,
+    render_riaf_230ghz,
 )
 from simularity.transfer.fluid import FluidState, TransferCoefficients, TransferMedium
 from simularity.transfer.gold2020 import (
@@ -23,9 +26,27 @@ from simularity.transfer.integrator import (
     integrate_constant_slab,
     integrate_ray,
 )
+from simularity.transfer.riaf import (
+    RiafMedium,
+    RiafPlasma,
+    magnetic_four_vector_ks,
+    riaf_four_velocity_ks,
+    riaf_medium,
+)
+from simularity.transfer.synchrotron import (
+    ThermalSynchrotronEmission,
+    pitch_angle_sine,
+    planck_nu,
+    synchrotron_emission,
+    thermal_synchrotron_absorptivity,
+    thermal_synchrotron_emissivity,
+)
 from simularity.transfer.units import (
     affine_step_cgs,
+    brightness_temperature_planck,
+    brightness_temperature_rj,
     gravitational_radius_cm,
+    jansky_per_pixel,
     length_unit_cm,
 )
 
@@ -33,15 +54,22 @@ __all__ = [
     "DEFAULT_TAU_CUT",
     "GOLD_EXACT_FLUX_JY",
     "GOLD_TESTS",
+    "CalibratedTransferImage",
     "FluidState",
     "GoldAnalyticMedium",
     "GoldTestSpec",
     "RayTransferResult",
+    "RiafMedium",
+    "RiafPlasma",
+    "ThermalSynchrotronEmission",
     "TransferCoefficients",
     "TransferImage",
     "TransferMedium",
     "accumulate_invariant_step",
     "affine_step_cgs",
+    "brightness_temperature_planck",
+    "brightness_temperature_rj",
+    "calibrate_transfer_image",
     "far_field_observer",
     "gold_medium",
     "gold_test",
@@ -49,7 +77,17 @@ __all__ = [
     "impact_parameter_grid",
     "integrate_constant_slab",
     "integrate_ray",
+    "jansky_per_pixel",
     "length_unit_cm",
+    "magnetic_four_vector_ks",
+    "pitch_angle_sine",
+    "planck_nu",
     "render_gold_test",
     "render_medium_image",
+    "render_riaf_230ghz",
+    "riaf_four_velocity_ks",
+    "riaf_medium",
+    "synchrotron_emission",
+    "thermal_synchrotron_absorptivity",
+    "thermal_synchrotron_emissivity",
 ]
