@@ -67,15 +67,29 @@ def pinhole_spacing(width: int, fov: float) -> tuple[float, float]:
     return spacing, spacing
 
 
-def pinhole_grid(width: int, height: int, fov: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return ``(x, y, ΔΩ)`` on the Boyer–Lindquist pinhole lattice, shape ``(height, width)``."""
+def pinhole_grid(
+    width: int,
+    height: int,
+    fov: float,
+    *,
+    pixel_shift: tuple[float, float] = (0.0, 0.0),
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return ``(x, y, ΔΩ)`` on the Boyer–Lindquist pinhole lattice, shape ``(height, width)``.
+
+    ``pixel_shift`` offsets every pixel centre by a fraction of the pixel
+    spacing ``(Δx, Δy)``. The default ``(0, 0)`` is the standard lattice.
+    """
     if height < 1:
         raise ValueError("expected a positive image height")
     dx, dy = pinhole_spacing(width, fov)
+    shift_x, shift_y = (float(pixel_shift[0]), float(pixel_shift[1]))
+    _finite(shift_x, shift_y)
     xs = np.empty((height, width), dtype=float)
     ys = np.empty((height, width), dtype=float)
     for j, i in np.ndindex(height, width):
-        xs[j, i], ys[j, i] = pinhole_xy(i, j, width, height, fov)
+        x, y = pinhole_xy(i, j, width, height, fov)
+        xs[j, i] = x + shift_x * dx
+        ys[j, i] = y + shift_y * dy
     return xs, ys, pixel_solid_angle(xs, ys, dx, dy)
 
 
@@ -337,13 +351,14 @@ def trace_disc_image(
     handoff_r: float | None = None,
     backend: str = "python",
     workers: int | None = None,
+    pixel_shift: tuple[float, float] = (0.0, 0.0),
 ) -> DiscHitMap:
     """Trace a pinhole image and return the disc hit arrays."""
     backend = require_backend(backend)
     camera = as_cartesian_observer(observer)
     if camera.geometry.M != disc.M:
         raise ValueError("camera and disc must share one geometric mass")
-    xs, ys, omega = pinhole_grid(width, height, fov)
+    xs, ys, omega = pinhole_grid(width, height, fov, pixel_shift=pixel_shift)
     hit = np.zeros((height, width), dtype=bool)
     radius = np.full((height, width), np.nan)
     phi = np.full((height, width), np.nan)

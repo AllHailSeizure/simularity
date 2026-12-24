@@ -19,7 +19,7 @@ import numpy as np
 from scipy.optimize import minimize
 
 from simularity.bl.observer.observer import Event
-from simularity.ks.backend import BACKEND_CPP, default_workers
+from simularity.ks.backend import BACKEND_CPP, default_workers, require_backend
 from simularity.ks.camera import CartesianObserver
 from simularity.disc.disc import ThinDisc
 from simularity.disc.observables import DiscHitMap, require_resolved_hit_map, trace_disc_image
@@ -28,9 +28,25 @@ from simularity.xmm.source import SourceModel, SourceParameters
 
 _DEFAULT_CACHE = Path("data") / "hitmap_cache"
 
+# Persistent hit-map identity. Bump ``HITMAP_TRACER_VERSION`` whenever the
+# tracer, stored hit-map fields, or XMM geometry conventions change in a
+# way that would make an older archive numerically incompatible. Version
+# ``xmm-hitmap-3`` invalidates maps written before the Wave 1 geodesic /
+# disc updates and the Wave 2 ``g_inf`` / geometric-mass fields.
+HITMAP_CACHE_SCHEMA = 3
+HITMAP_TRACER_VERSION = "xmm-hitmap-3"
+
 # Parameters fitted in log10 space (normalizations and columns); their
 # Hessian errors are in dex, not linear units.
 LOG10_PARAMS = ("k_line", "k_cont", "k_narrow", "n_h", "n_h_pc")
+
+
+def _float_token(value: float) -> str:
+    """Lossless IEEE-754 identity token for a finite float."""
+    value = float(value)
+    if not math.isfinite(value):
+        raise ValueError("cache identity requires finite floats")
+    return value.hex()
 
 
 def _finite(*values: float) -> None:
@@ -45,6 +61,11 @@ class HitMapCache:
     ``.npz`` archives under ``cache_dir`` (kept out of git). The field of
     view is set by ``half_width`` in impact-parameter units of ``M`` so
     the disc stays full-frame at any camera radius.
+
+    Cache identity is lossless in the requested spin and inclination
+    (IEEE-754 hex tokens) and includes the tracer backend, solver
+    tolerances, pixel shift, schema and ``HITMAP_TRACER_VERSION``. The
+    requested geometry is passed unchanged to the tracer.
     """
 
     def __init__(
@@ -59,8 +80,10 @@ class HitMapCache:
         rtol: float = 1.0e-10,
         atol: float = 1.0e-12,
         workers: int | None = None,
+        pixel_shift: tuple[float, float] = (0.0, 0.0),
+        tracer_version: str | None = None,
     ):
-        _finite(r_o, half_width, r_out, rtol, atol)
+        _finite(r_o, half_width, r_out, rtol, atol, pixel_shift[0], pixel_shift[1])
         if size < 1:
             raise ValueError("size must be positive")
         self.cache_dir = Path(cache_dir) if cache_dir is not None else _DEFAULT_CACHE
@@ -68,45 +91,64 @@ class HitMapCache:
         self.size = int(size)
         self.half_width = float(half_width)
         self.r_out = float(r_out)
-        self.backend = backend
+        self.backend = require_backend(backend)
         self.rtol = float(rtol)
         self.atol = float(atol)
         self.workers = workers
-        self._memory: dict[tuple[float, float], DiscHitMap] = {}
+        self.pixel_shift = (float(pixel_shift[0]), float(pixel_shift[1]))
+        self.tracer_version = (
+            HITMAP_TRACER_VERSION if tracer_version is None else str(tracer_version)
+        )
+        if not self.tracer_version:
+            raise ValueError("tracer_version must be a non-empty string")
+        self._memory: dict[tuple[str, str], DiscHitMap] = {}
 
     @property
     def fov(self) -> float:
         """Pinhole field of view covering ``half_width`` at ``r_o``."""
         return 2.0 * math.atan(self.half_width / self.r_o)
 
-    def _key(self, a_star: float, theta_deg: float) -> tuple[float, float]:
-        return (round(float(a_star), 6), round(float(theta_deg), 6))
+    @property
+    def pixel_spacing_m(self) -> float:
+        """Projected impact-parameter pixel spacing ``2 * half_width / size``."""
+        return 2.0 * self.half_width / float(self.size)
+
+    def _key(self, a_star: float, theta_deg: float) -> tuple[str, str]:
+        _finite(a_star, theta_deg)
+        return (_float_token(a_star), _float_token(theta_deg))
+
+    def _identity(self, a_star: float, theta_deg: float) -> dict:
+        key = self._key(a_star, theta_deg)
+        return {
+            "a_star": key[0],
+            "theta": key[1],
+            "r_o": _float_token(self.r_o),
+            "size": self.size,
+            "half_width": _float_token(self.half_width),
+            "r_out": _float_token(self.r_out),
+            "rtol": _float_token(self.rtol),
+            "atol": _float_token(self.atol),
+            "backend": self.backend,
+            "pixel_shift_x": _float_token(self.pixel_shift[0]),
+            "pixel_shift_y": _float_token(self.pixel_shift[1]),
+            "tracer_version": self.tracer_version,
+            "schema": HITMAP_CACHE_SCHEMA,
+        }
 
     def _path(self, a_star: float, theta_deg: float) -> Path:
         signature = hashlib.sha256(
-            json.dumps(
-                {
-                    "a_star": self._key(a_star, theta_deg)[0],
-                    "theta": self._key(a_star, theta_deg)[1],
-                    "r_o": self.r_o,
-                    "size": self.size,
-                    "half_width": self.half_width,
-                    "r_out": self.r_out,
-                    "rtol": self.rtol,
-                    "atol": self.atol,
-                    "schema": 2,
-                },
-                sort_keys=True,
-            ).encode()
-        ).hexdigest()[:16]
+            json.dumps(self._identity(a_star, theta_deg), sort_keys=True).encode()
+        ).hexdigest()[:20]
         return self.cache_dir / f"hitmap_{signature}.npz"
 
     def get(self, a_star: float, theta_deg: float) -> DiscHitMap:
         """Return the cached hit map, tracing and storing it on first use."""
+        a_star = float(a_star)
+        theta_deg = float(theta_deg)
         key = self._key(a_star, theta_deg)
         if key in self._memory:
             return self._memory[key]
-        path = self._path(*key)
+        path = self._path(a_star, theta_deg)
         if path.exists():
             archive = np.load(path)
             hit_map = DiscHitMap(
@@ -131,9 +173,9 @@ class HitMapCache:
             )
             require_resolved_hit_map(hit_map)
         else:
-            event = Event(1.0, key[0], self.r_o, math.radians(key[1]), 0.0)
+            event = Event(1.0, a_star, self.r_o, math.radians(theta_deg), 0.0)
             camera = CartesianObserver.from_bl(event, "static")
-            disc = ThinDisc(1.0, key[0], self.r_out)
+            disc = ThinDisc(1.0, a_star, self.r_out)
             hit_map = trace_disc_image(
                 camera,
                 disc,
@@ -144,6 +186,7 @@ class HitMapCache:
                 atol=self.atol,
                 backend=self.backend,
                 workers=default_workers(self.workers),
+                pixel_shift=self.pixel_shift,
             )
             path.parent.mkdir(parents=True, exist_ok=True)
             np.savez_compressed(
@@ -236,6 +279,30 @@ class FitResult:
     @property
     def reduced_wstat(self) -> float:
         return self.wstat / max(self.dof, 1)
+
+    @property
+    def aic(self) -> float:
+        return self.wstat + 2.0 * self.n_free
+
+
+def fit_is_usable(fit: FitResult) -> bool:
+    """Whether a fit may enter winner or rival selection."""
+    if not fit.success:
+        return False
+    if not math.isfinite(fit.wstat):
+        return False
+    values = (
+        fit.params.q,
+        fit.params.k_line,
+        fit.params.gamma,
+        fit.params.k_cont,
+        fit.params.n_h,
+        fit.params.k_narrow,
+        fit.params.sigma_narrow,
+        fit.params.n_h_pc,
+        fit.params.f_cover,
+    )
+    return all(math.isfinite(value) for value in values)
 
 
 def _mask_checksum(mask: np.ndarray) -> str:

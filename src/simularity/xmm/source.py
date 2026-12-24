@@ -8,7 +8,8 @@ Components:
 - Hard X-ray power-law continuum ``N_cont(E) = K E^{-Γ}`` with exact
   analytic bin integrals.
 - Neutral photoelectric absorption ``exp(-N_H σ(E))`` with the
-  Morrison & McCammon (1983) cross-section.
+  Morrison & McCammon (1983) cross-section on ``0.03–10 keV`` and a
+  documented high-energy continuation above ``10 keV``.
 - Optional narrow 6.4 keV Gaussian for the distant-torus core, so the
   broad-line parameters ``(a_*, θ_o, q)`` are not biased trying to absorb
   the narrow core; binned exactly via the error function.
@@ -34,6 +35,20 @@ from simularity.xmm.units import FE_KA_REST_KEV, PhysicalBridge, _bin_delta_weig
 # Morrison & McCammon (1983, ApJ 270, 119) photoelectric cross-section
 # polynomial ranges: σ(E) = (c0 + c1 E + c2 E^2) E^-3 × 1e-24 cm^2 per H
 # atom, E in keV, valid 0.03–10 keV with cosmic abundances.
+#
+# The pinned EPIC-pn RMF for ObsID 0029740101 extends to 16.005 keV, and
+# incident photons above 10 keV redistribute into the 3–10 keV detector
+# mask. Energies above the MM83 table therefore cannot be treated as
+# unabsorbed. Above 10 keV this module continues the last MM83 range
+# (c0, c1, c2) = (701.2, 25.2, 0.0), which is the documented high-energy
+# MM83 form σ(E) ∝ (c0 + c1 E) E^{-3}. The continuation matches the
+# tabulated 10 keV value exactly. Compton scattering is neglected, as in
+# the rest of this photoelectric model.
+#
+# Energies that are non-finite, non-positive, or below the 0.03 keV table
+# minimum are rejected rather than silently assigned σ = 0.
+_MM83_E_MIN_KEV = 0.030
+_MM83_E_MAX_KEV = 10.000
 _MM83_RANGES = (
     (0.030, 0.100, 17.3, 608.1, -215.0),
     (0.100, 0.284, 34.6, 267.9, -476.1),
@@ -50,6 +65,9 @@ _MM83_RANGES = (
     (7.111, 8.331, 629.0, 30.9, 0.0),
     (8.331, 10.000, 701.2, 25.2, 0.0),
 )
+_MM83_HIGH_C0 = 701.2
+_MM83_HIGH_C1 = 25.2
+_MM83_HIGH_C2 = 0.0
 
 _GAUSS_LEGENDRE_X, _GAUSS_LEGENDRE_W = np.polynomial.legendre.leggauss(6)
 
@@ -59,14 +77,46 @@ def _finite(*values: float) -> None:
         raise ValueError("source-model parameters must be finite")
 
 
+def _mm83_polynomial(energy, c0: float, c1: float, c2: float) -> np.ndarray:
+    return (c0 + c1 * energy + c2 * energy * energy) * np.power(energy, -3.0) * 1.0e-24
+
+
 def photoelectric_sigma_cm2(energy) -> np.ndarray:
-    """Morrison & McCammon (1983) cross-section ``σ(E)`` in cm^2 per H atom."""
+    """Photoelectric cross-section ``σ(E)`` in cm^2 per H atom.
+
+    Uses the Morrison & McCammon (1983) table on ``[0.03, 10] keV``.
+    The last tabulated interval is closed at 10 keV. Above 10 keV the
+    last MM83 polynomial is continued, matching ``σ(10 keV)`` and
+    following the high-energy ``E^{-3}`` photoabsorption scaling.
+    Non-finite, non-positive, or sub-table energies raise ``ValueError``.
+    """
     energy = np.asarray(energy, dtype=float)
-    out = np.zeros_like(energy)
-    for lo, hi, c0, c1, c2 in _MM83_RANGES:
-        inside = (energy >= lo) & (energy < hi)
+    if energy.size and not np.all(np.isfinite(energy)):
+        raise ValueError("photoelectric energy must be finite")
+    if np.any(energy <= 0.0):
+        raise ValueError("photoelectric energy must be positive")
+    if np.any(energy < _MM83_E_MIN_KEV):
+        raise ValueError(
+            f"photoelectric energy below the MM83 table minimum {_MM83_E_MIN_KEV} keV"
+        )
+    out = np.empty(energy.shape, dtype=float)
+    assigned = np.zeros(energy.shape, dtype=bool)
+    last_index = len(_MM83_RANGES) - 1
+    for index, (lo, hi, c0, c1, c2) in enumerate(_MM83_RANGES):
+        if index == last_index:
+            inside = (energy >= lo) & (energy <= hi)
+        else:
+            inside = (energy >= lo) & (energy < hi)
         e = energy[inside]
-        out[inside] = (c0 + c1 * e + c2 * e * e) * np.power(e, -3.0) * 1.0e-24
+        out[inside] = _mm83_polynomial(e, c0, c1, c2)
+        assigned[inside] = True
+    high = energy > _MM83_E_MAX_KEV
+    if np.any(high):
+        e = energy[high]
+        out[high] = _mm83_polynomial(e, _MM83_HIGH_C0, _MM83_HIGH_C1, _MM83_HIGH_C2)
+        assigned[high] = True
+    if not np.all(assigned):
+        raise ValueError("photoelectric energy is outside the supported MM83 domain")
     return out
 
 
