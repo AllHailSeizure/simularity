@@ -39,11 +39,30 @@ def require_backend(backend: str | None) -> str:
     return backend
 
 
-def native_gold_medium(index: int, r_max: float | None = None):
+def native_gold_medium(medium):
     native = native_module()
-    if r_max is None:
-        return native.GoldAnalyticMedium(int(index))
-    return native.GoldAnalyticMedium(int(index), float(r_max))
+    spec = medium.spec
+    return native.GoldAnalyticMedium(
+        int(spec.index),
+        float(spec.absorption),
+        float(spec.spectral_index),
+        float(spec.scale_height),
+        float(spec.ell0),
+        float(spec.spin),
+        float(medium.r_max),
+        float(medium.cn0),
+        float(medium.nu_pivot_hz),
+    )
+
+
+def _native_riaf_emission(medium) -> bool:
+    from simularity.transfer.synchrotron import ThermalSynchrotronEmission
+
+    emission = medium.emission
+    return (
+        type(emission) is ThermalSynchrotronEmission
+        and emission.geometry == medium.plasma.geometry
+    )
 
 
 def native_riaf_medium(medium):
@@ -80,8 +99,8 @@ def native_medium(medium):
     from simularity.transfer.riaf import RiafMedium
 
     if isinstance(medium, GoldAnalyticMedium):
-        return native_gold_medium(medium.spec.index, medium.r_max)
-    if isinstance(medium, RiafMedium):
+        return native_gold_medium(medium)
+    if isinstance(medium, RiafMedium) and _native_riaf_emission(medium):
         return native_riaf_medium(medium)
     return native_module().PyTransferMedium(medium)
 

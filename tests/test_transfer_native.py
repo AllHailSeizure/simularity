@@ -3,13 +3,38 @@
 import numpy as np
 import pytest
 
+from simularity.ks.geometry import Geometry
 from simularity.transfer.backend import native_available
-from simularity.transfer.camera import render_gold_test, render_riaf_230ghz
+from simularity.transfer.camera import (
+    far_field_observer,
+    render_gold_test,
+    render_medium_image,
+    render_riaf_230ghz,
+)
+from simularity.transfer.fluid import TransferCoefficients
+from simularity.transfer.gold2020 import (
+    GOLD_CAMERA_RADIUS_M,
+    GOLD_FOV_M,
+    GOLD_SPIN_INCLINATION_DEG,
+    GoldAnalyticMedium,
+    gold_medium,
+    gold_test,
+)
+from simularity.transfer.riaf import RiafMedium, RiafPlasma
 from simularity.transfer.synchrotron import (
+    ThermalSynchrotronEmission,
     thermal_synchrotron_absorptivity,
     thermal_synchrotron_emissivity,
 )
-from simularity.transfer.units import NU_230GHZ_HZ
+from simularity.transfer.units import (
+    GOLD_DISTANCE_CM,
+    GOLD_MASS_CM,
+    GOLD_NU_OBS_HZ,
+    M87_DISTANCE_CM,
+    M87_MASS_MSUN,
+    NU_230GHZ_HZ,
+    gravitational_radius_cm_from_msun,
+)
 
 pytestmark = pytest.mark.skipif(not native_available(), reason="native extension is required")
 
@@ -104,3 +129,89 @@ def test_explicit_cpp_backend_errors_are_loud(monkeypatch):
     monkeypatch.setattr(transfer_backend, "native_available", lambda: False)
     with pytest.raises(ImportError, match="backend='cpp'"):
         transfer_backend.require_backend("cpp")
+
+
+def _render_gold_medium(medium, *, backend: str):
+    observer = far_field_observer(
+        medium.geometry(),
+        GOLD_CAMERA_RADIUS_M,
+        GOLD_SPIN_INCLINATION_DEG,
+        model="static",
+    )
+    return render_medium_image(
+        observer,
+        medium,
+        size=2,
+        fov_m=GOLD_FOV_M,
+        r_g_cm=GOLD_MASS_CM,
+        distance_cm=GOLD_DISTANCE_CM,
+        nu_obs_hz=GOLD_NU_OBS_HZ,
+        workers=1,
+        backend=backend,
+    )
+
+
+def test_custom_gold_coefficients_match_python_backend():
+    medium = GoldAnalyticMedium(gold_test(1), cn0=0.0)
+    python_image = _render_gold_medium(medium, backend="python")
+    cpp_image = _render_gold_medium(medium, backend="cpp")
+    assert python_image.intensity_nu.max() == 0.0
+    _assert_image_parity(python_image, cpp_image)
+
+    scaled = GoldAnalyticMedium(gold_test(2), cn0=gold_medium(2).cn0 * 0.5, nu_pivot_hz=1.0e14)
+    _assert_image_parity(
+        _render_gold_medium(scaled, backend="python"),
+        _render_gold_medium(scaled, backend="cpp"),
+    )
+
+
+def test_custom_gold_spec_matches_python_backend():
+    spec = gold_test(1)
+    custom = GoldAnalyticMedium(
+        type(spec)(
+            spec.index,
+            spec.absorption,
+            spec.spectral_index,
+            spec.scale_height,
+            spec.ell0,
+            0.5,
+        )
+    )
+    _assert_image_parity(
+        _render_gold_medium(custom, backend="python"),
+        _render_gold_medium(custom, backend="cpp"),
+    )
+
+
+class _ZeroAbsorption:
+    def __init__(self, inner: ThermalSynchrotronEmission) -> None:
+        self.inner = inner
+        self.geometry = inner.geometry
+
+    def coefficients(self, fluid, k_cov, nu_hz):
+        coeffs = self.inner.coefficients(fluid, k_cov, nu_hz)
+        return TransferCoefficients(coeffs.j_nu, 0.0)
+
+
+def test_custom_riaf_emission_matches_python_backend():
+    geometry = Geometry(1.0, 0.94, 0.0)
+    plasma = RiafPlasma(geometry, n_e0=3.0e6, theta_e0=20.0, b0=50.0, scale_height=0.45)
+    medium = RiafMedium(plasma, emission=_ZeroAbsorption(ThermalSynchrotronEmission(geometry)))
+    observer = far_field_observer(geometry, 1000.0, 60.0, model="static")
+    kwargs = dict(
+        size=3,
+        fov_m=18.0,
+        r_g_cm=gravitational_radius_cm_from_msun(M87_MASS_MSUN),
+        distance_cm=M87_DISTANCE_CM,
+        nu_obs_hz=NU_230GHZ_HZ,
+        workers=1,
+    )
+    python_image = render_medium_image(observer, medium, backend="python", **kwargs)
+    cpp_image = render_medium_image(observer, medium, backend="cpp", **kwargs)
+    _assert_image_parity(python_image, cpp_image)
+    default_image = render_medium_image(
+        observer, RiafMedium(plasma), backend="python", **kwargs
+    )
+    assert python_image.optical_depth.max() == pytest.approx(0.0)
+    assert default_image.optical_depth.max() > 1.0
+    assert not np.allclose(python_image.intensity_nu, default_image.intensity_nu)

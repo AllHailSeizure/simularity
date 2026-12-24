@@ -1132,11 +1132,27 @@ PYBIND11_MODULE(_native, m) {
         m, "GoldAnalyticMedium"
     )
         .def(
-            py::init([](int index, double r_max) {
-                return std::make_shared<GoldAnalyticMedium>(gold_medium(index, r_max));
+            py::init([](int index,
+                        double absorption,
+                        double spectral_index,
+                        double scale_height,
+                        double ell0,
+                        double spin,
+                        double r_max,
+                        double cn0,
+                        double nu_pivot_hz) {
+                GoldTestSpec spec{index, absorption, spectral_index, scale_height, ell0, spin};
+                return std::make_shared<GoldAnalyticMedium>(spec, r_max, cn0, nu_pivot_hz);
             }),
             py::arg("index"),
-            py::arg("r_max") = kGoldRMaxM
+            py::arg("absorption"),
+            py::arg("spectral_index"),
+            py::arg("scale_height"),
+            py::arg("ell0"),
+            py::arg("spin"),
+            py::arg("r_max") = kGoldRMaxM,
+            py::arg("cn0") = kGoldCn0,
+            py::arg("nu_pivot_hz") = kGoldNuPivotHz
         );
 
     py::class_<RiafPlasma>(m, "RiafPlasma")
