@@ -243,8 +243,6 @@ def gold_far_camera_radius() -> float:
     return GOLD_FAR_CAMERA_RADIUS_M
 
 
-# Python-reference 230 GHz production grid. CI callers pass a smaller size.
-RIAF_PRODUCTION_SIZE = 64
 RIAF_CAMERA_RADIUS_M = 1000.0
 RIAF_FAR_CAMERA_RADIUS_M = 1.0e4
 RIAF_FOV_M = 24.0
@@ -295,7 +293,7 @@ def calibrate_transfer_image(
 
 def render_riaf_230ghz(
     *,
-    size: int = RIAF_PRODUCTION_SIZE,
+    size: int,
     camera_radius: float = RIAF_CAMERA_RADIUS_M,
     fov_m: float = RIAF_FOV_M,
     spin: float = RIAF_SPIN,
@@ -311,12 +309,15 @@ def render_riaf_230ghz(
 ) -> CalibratedTransferImage:
     """Calibrated 230 GHz RIAF map at the M87* mass, distance and frequency.
 
-    The default grid is the documented 64² Python-reference resolution.
-    Callers that need a cheaper image, including the offline CI tests, pass
-    ``size`` explicitly. The camera sits at ``r_o ~ 10³–10⁴ M``.
+    ``size`` is required. This renderer has no established production grid,
+    so an omitted resolution fails rather than silently becoming a thumbnail.
+    Offline CI tests pass an explicit small grid. The camera sits at
+    ``r_o ~ 10³–10⁴ M``.
     """
     from simularity.transfer.riaf import RiafPlasma, RiafMedium
 
+    if not isinstance(size, int) or isinstance(size, bool) or size < 1:
+        raise ValueError("image size must be a positive integer")
     if camera_radius < 100.0:
         raise ValueError("far-field camera radius must be at least 100 geometric mass units")
     geometry = Geometry(1.0, spin, 0.0)

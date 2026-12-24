@@ -83,18 +83,22 @@ def planck_nu(nu_hz: float, temperature_k: float) -> float:
     return pref / math.expm1(x)
 
 
-def _bessel_k2_inverse(theta_e: float) -> float:
-    """``1 / K₂(1/Θ_e)`` with an exponentially scaled Bessel function."""
+def _log_bessel_k2_inverse(theta_e: float) -> float:
+    """``log(1 / K₂(1/Θ_e))`` from the exponentially scaled Bessel function.
+
+    ``kve(2, x) = exp(x) K₂(x)``, so ``log(1/K₂(x)) = x − log(kve(2, x))``.
+    The logarithm stays finite for every positive ``Θ_e`` that SciPy can
+    evaluate, including the cold tail where ``exp(1/Θ_e)`` would overflow.
+    """
     if theta_e <= 0.0:
-        return 0.0
+        return -math.inf
     arg = 1.0 / theta_e
-    if arg > _EXP_CUTOFF:
-        return 0.0
-    # kve(2, arg) = K₂(arg) exp(arg), so 1/K₂ = exp(-arg) / kve.
+    if not math.isfinite(arg):
+        return math.inf
     scaled = float(kve(2, arg))
     if scaled <= 0.0 or not math.isfinite(scaled):
-        return 0.0
-    return math.exp(-arg) / scaled
+        return -math.inf
+    return arg - math.log(scaled)
 
 
 def magnetic_field_gauss(
@@ -165,8 +169,8 @@ def thermal_synchrotron_emissivity(
     sine = max(0.0, min(1.0, sin_theta_b))
     if sine <= 0.0:
         return 0.0
-    inv_k2 = _bessel_k2_inverse(theta_e)
-    if inv_k2 <= 0.0:
+    log_inv_k2 = _log_bessel_k2_inverse(theta_e)
+    if not math.isfinite(log_inv_k2):
         return 0.0
     nu_c = cyclotron_frequency_hz(b_gauss)
     nu_s = (2.0 / 9.0) * nu_c * theta_e * theta_e * sine
@@ -175,18 +179,47 @@ def thermal_synchrotron_emissivity(
     x_ratio = nu_hz / nu_s
     if x_ratio <= 0.0 or not math.isfinite(x_ratio):
         return 0.0
-    # X^{1/3} via log to keep extreme ν/ν_s finite until the exponential cut.
+    # Combine 1/K₂(1/Θ_e) with exp(−X^{1/3}) in log space so a cold
+    # Maxwellian (large 1/Θ_e) cannot overflow an intermediate exponential.
     log_x = math.log(x_ratio)
-    x_cbrt = math.exp(log_x / 3.0)
-    if x_cbrt > _EXP_CUTOFF:
+    x_cbrt = math.exp(log_x / 3.0) if log_x < 3.0 * _EXP_CUTOFF else math.inf
+    log_shape = _log_leung_shape(log_x)
+    if not math.isfinite(log_shape):
         return 0.0
-    x_sqrt = math.exp(0.5 * log_x)
-    x_sixth = math.exp(log_x / 6.0)
-    shape = x_sqrt + _LEUNG_MID_COEFF * x_sixth
-    j_nu = n_e * _LEUNG_PREFACTOR * nu_s * inv_k2 * (shape * shape) * math.exp(-x_cbrt)
-    if not math.isfinite(j_nu) or j_nu < 0.0:
+    log_j = (
+        math.log(n_e)
+        + math.log(_LEUNG_PREFACTOR)
+        + math.log(nu_s)
+        + log_inv_k2
+        + 2.0 * log_shape
+        - x_cbrt
+    )
+    if log_j == -math.inf or log_j < -_EXP_CUTOFF:
+        return 0.0
+    if not math.isfinite(log_j):
+        return 0.0
+    try:
+        j_nu = math.exp(log_j)
+    except OverflowError:
+        raise OverflowError(
+            "thermal synchrotron emissivity overflowed float64"
+        ) from None
+    if j_nu < 0.0:
         return 0.0
     return j_nu
+
+
+def _log_leung_shape(log_x: float) -> float:
+    """``log(X^{1/2} + 2^{11/12} X^{1/6})`` without overflowing either power."""
+    # Factor X^{1/6}: shape = X^{1/6} (X^{1/3} + 2^{11/12}).
+    log_sixth = log_x / 6.0
+    if log_x / 3.0 > _EXP_CUTOFF:
+        # X^{1/3} overflows; the later exp(−X^{1/3}) still kills j_ν.
+        return math.inf
+    inner = math.exp(log_x / 3.0) + _LEUNG_MID_COEFF
+    if inner <= 0.0 or not math.isfinite(inner):
+        return -math.inf
+    return log_sixth + math.log(inner)
 
 
 def thermal_synchrotron_absorptivity(

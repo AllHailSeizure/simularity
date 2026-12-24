@@ -1,15 +1,15 @@
 """RIAF fluid normalisation, thermal synchrotron limits and 230 GHz maps."""
 
 import inspect
-from math import exp, isfinite, pi
+from math import exp, isfinite, pi, sqrt
 
 import numpy as np
 import pytest
+from scipy.special import kn
 
 from simularity.ks.geometry import Geometry, metric
 from simularity.ks.trace import bl_colatitude
 from simularity.transfer.camera import (
-    RIAF_PRODUCTION_SIZE,
     far_field_observer,
     render_riaf_230ghz,
 )
@@ -29,13 +29,15 @@ from simularity.transfer.synchrotron import (
     thermal_synchrotron_emissivity,
 )
 from simularity.transfer.units import (
+    C_CM_S,
+    E_ESU,
     NU_230GHZ_HZ,
     brightness_temperature_planck,
     brightness_temperature_rj,
 )
 
-# CI maps stay below the documented 64² Python-reference grid so the offline
-# suite finishes inside the repository time budget.
+# CI maps use an explicit small grid so the offline suite finishes inside
+# the repository time budget. Production renders must pass size themselves.
 RIAF_CI_SIZE = 7
 RIAF_CI_FOV_M = 18.0
 FLUID_NORM_ATOL = 1.0e-8
@@ -186,6 +188,64 @@ def test_synchrotron_vanishes_when_pitch_sine_vanishes():
     assert thermal_synchrotron_absorptivity(NU_230GHZ_HZ, 1.0e5, 20.0, 0.0, 0.7) == 0.0
 
 
+def _direct_leung_emissivity(nu_hz, n_e, theta_e, b_gauss, sine):
+    """Independent Leung / Pandya j_ν using ``scipy.special.kn`` for K₂."""
+    nu_c = cyclotron_frequency_hz(b_gauss)
+    nu_s = (2.0 / 9.0) * nu_c * theta_e * theta_e * sine
+    x_ratio = nu_hz / nu_s
+    k2 = float(kn(2, 1.0 / theta_e))
+    shape = sqrt(x_ratio) + (2.0 ** (11.0 / 12.0)) * x_ratio ** (1.0 / 6.0)
+    return (
+        n_e
+        * sqrt(2.0)
+        * pi
+        * E_ESU
+        * E_ESU
+        * nu_s
+        / (3.0 * k2 * C_CM_S)
+        * (shape * shape)
+        * exp(-(x_ratio ** (1.0 / 3.0)))
+    )
+
+
+@pytest.mark.parametrize("theta_e", [1.0, 5.0, 10.0, 20.0])
+def test_synchrotron_absolute_emissivity_matches_direct_bessel(theta_e):
+    """Absolute j_ν and α_ν must match K₂ from kn, not a cancelled ratio."""
+    n_e, b_gauss, sine = 1.0e5, 30.0, 0.7
+    nu = NU_230GHZ_HZ
+    expected_j = _direct_leung_emissivity(nu, n_e, theta_e, b_gauss, sine)
+    j_nu = thermal_synchrotron_emissivity(nu, n_e, theta_e, b_gauss, sine)
+    alpha = thermal_synchrotron_absorptivity(nu, n_e, theta_e, b_gauss, sine)
+    brightness = planck_nu(nu, electron_temperature_k(theta_e))
+    assert expected_j > 0.0
+    assert j_nu == pytest.approx(expected_j, rel=1.0e-10)
+    assert alpha == pytest.approx(expected_j / brightness, rel=1.0e-10)
+    # The inverted kve scaling would suppress both coefficients by exp(−2/Θ_e).
+    inverted = expected_j * exp(-2.0 / theta_e)
+    assert abs(j_nu - expected_j) < abs(j_nu - inverted)
+
+
+def test_synchrotron_cold_maxwellian_stays_finite():
+    """Small Θ_e makes 1/K₂ huge; log-space assembly must stay finite."""
+    n_e, theta_e, b_gauss, sine = 1.0e4, 0.05, 20.0, 0.8
+    nu_c = cyclotron_frequency_hz(b_gauss)
+    nu_s = (2.0 / 9.0) * nu_c * theta_e * theta_e * sine
+    nu = 20.0 * nu_s
+    expected = _direct_leung_emissivity(nu, n_e, theta_e, b_gauss, sine)
+    j_nu = thermal_synchrotron_emissivity(nu, n_e, theta_e, b_gauss, sine)
+    alpha = thermal_synchrotron_absorptivity(nu, n_e, theta_e, b_gauss, sine)
+    brightness = planck_nu(nu, electron_temperature_k(theta_e))
+    assert expected > 0.0
+    assert isfinite(j_nu) and j_nu > 0.0
+    assert j_nu == pytest.approx(expected, rel=1.0e-8)
+    assert alpha == pytest.approx(expected / brightness, rel=1.0e-8)
+    # Colder still: kn(2, 1/Θ_e) underflows, but j_ν must remain finite.
+    cold_theta = 0.002
+    cold_nu = 20.0 * (2.0 / 9.0) * nu_c * cold_theta * cold_theta * sine
+    cold_j = thermal_synchrotron_emissivity(cold_nu, n_e, cold_theta, b_gauss, sine)
+    assert isfinite(cold_j) and cold_j > 0.0
+
+
 def test_kirchhoff_optically_thick_core_relaxes_to_planck():
     n_e, theta_e, b_gauss, sine = 5.0e8, 12.0, 40.0, 0.9
     nu = NU_230GHZ_HZ
@@ -218,10 +278,15 @@ def test_planck_and_brightness_temperature_limits():
     assert brightness_temperature_planck(0.0, nu) == 0.0
 
 
-def test_riaf_render_defaults_to_documented_resolution():
-    default = inspect.signature(render_riaf_230ghz).parameters["size"].default
-    assert default == RIAF_PRODUCTION_SIZE
-    assert default == 64
+def test_riaf_render_requires_explicit_resolution():
+    size_param = inspect.signature(render_riaf_230ghz).parameters["size"]
+    assert size_param.default is inspect.Parameter.empty
+    with pytest.raises(TypeError):
+        render_riaf_230ghz()
+    with pytest.raises(ValueError, match="positive integer"):
+        render_riaf_230ghz(size=0, workers=1)
+    with pytest.raises(ValueError, match="positive integer"):
+        render_riaf_230ghz(size=None, workers=1)
 
 
 @pytest.fixture(scope="module")
