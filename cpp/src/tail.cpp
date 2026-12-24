@@ -1,6 +1,7 @@
 #include "simularity/tail.hpp"
 
 #include "simularity/dop853.hpp"
+#include "simularity/polar.hpp"
 
 #include <cmath>
 #include <stdexcept>
@@ -138,6 +139,33 @@ TailResult extend_to_infinity(
         result.n_steps += sol.n_steps;
         result.n_eval += sol.nfev;
         if (!sol.success) {
+            if (sol.y.size() == 5) {
+                y = sol.y;
+                lam = sol.t;
+            }
+            const double chi_now = y[2];
+            const double p_chi_now = y[3];
+            if (!freeze && chi_now < 1e-6 && p_chi_now > 0.0 && !is_axis_crossing(L)) {
+                const TailCapResult cap = continue_tail_polar_cap(
+                    M, a, E, L, Q, K, y[0], y[1], chi_now, p_chi_now, y[4],
+                    hemisphere, rtol, atol, charge
+                );
+                result.n_eval += cap.n_eval;
+                y[0] = cap.u;
+                y[1] = cap.w;
+                y[2] = cap.chi;
+                y[3] = cap.p_chi;
+                y[4] = cap.phi;
+                lam += cap.ds;
+                result.pole_crossings += 1;
+                if (cap.reached_u0) {
+                    y[0] = 0.0;
+                    reached = true;
+                    w_final = y[1];
+                    break;
+                }
+                continue;
+            }
             throw std::runtime_error(std::string("tail integrator failed: ") + sol.failure);
         }
         y = sol.y;
@@ -149,6 +177,27 @@ TailResult extend_to_infinity(
             break;
         }
         if (!freeze && sol.event == "pole") {
+            if (!is_axis_crossing(L)) {
+                const TailCapResult cap = continue_tail_polar_cap(
+                    M, a, E, L, Q, K, y[0], y[1], y[2], y[3], y[4],
+                    hemisphere, rtol, atol, charge
+                );
+                result.n_eval += cap.n_eval;
+                y[0] = cap.u;
+                y[1] = cap.w;
+                y[2] = cap.chi;
+                y[3] = cap.p_chi;
+                y[4] = cap.phi;
+                lam += cap.ds;
+                result.pole_crossings += 1;
+                if (cap.reached_u0) {
+                    y[0] = 0.0;
+                    reached = true;
+                    w_final = y[1];
+                    break;
+                }
+                continue;
+            }
             const double p_chi_s = y[3];
             const double speed = std::fabs(p_chi_s) > 1e-30 ? std::fabs(p_chi_s) : 1e-30;
             const double ds = 2.0 * kPoleEpsilon / speed;

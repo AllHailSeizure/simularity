@@ -5,6 +5,7 @@
 #include "simularity/hamiltonian.hpp"
 
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace simularity {
@@ -25,6 +26,7 @@ struct DiscHit {
     std::optional<double> g_inf;
     std::optional<double> mu_em;
     int order = 0;
+    std::string status = "miss";
 };
 
 struct DiscTraceOptions {

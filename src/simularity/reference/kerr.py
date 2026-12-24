@@ -695,6 +695,43 @@ def _radial_mino(M, a, E, L, Q, K, r_o, p_r, tangential: bool, charge=0):
     return s, phi_r, "escaped", r_turn
 
 
+def _flat_central_sky(r_o, theta_o, phi_o, n_r, n_theta, n_phi, E, L, Q, K, p_r, p_theta):
+    """Straight-line sky of a Minkowski ray with vanishing impact parameter.
+
+    The Mino-time radial quadrature meets a quadruple root at the origin.
+    The Cartesian line is analytic: the backward ray leaves along ``-n``,
+    and the asymptotic angles are the spherical angles of that departure.
+    """
+    st, ct = _trig(theta_o)
+    sp, cp = mp.sin(phi_o), mp.cos(phi_o)
+    e_r = (st * cp, st * sp, ct)
+    e_th = (ct * cp, ct * sp, -st)
+    e_ph = (-sp, cp, mp.mpf(0))
+    source = tuple(
+        -n_r * e_r[i] - n_theta * e_th[i] - n_phi * e_ph[i]
+        for i in range(3)
+    )
+    theta = mp.acos(max(mp.mpf(-1), min(mp.mpf(1), source[2])))
+    phi = mp.atan2(source[1], source[0])
+    return {
+        "class": "escaped",
+        "theta": theta,
+        "phi": phi,
+        "turn": None,
+        "Mino": None,
+        "Phi_r": mp.mpf(0),
+        "S": mp.mpf(0),
+        "n_poles": 0,
+        "E": E,
+        "L": L,
+        "Q": Q,
+        "K": K,
+        "p_r": p_r,
+        "p_theta": p_theta,
+        "r_o": r_o,
+    }
+
+
 def sky(M, a, r_o, theta_o, phi_o, n_r, n_theta, n_phi, dps: int = 40, tangential: bool = False, charge=0):
     """Asymptotic ``(θ, φ_unwrapped, class)`` for one photon direction.
 
@@ -712,6 +749,8 @@ def sky(M, a, r_o, theta_o, phi_o, n_r, n_theta, n_phi, dps: int = 40, tangentia
     E, L, Q, K = launch["E"], launch["L"], launch["Q"], launch["K"]
     p_r, p_theta = launch["p_r"], launch["p_theta"]
     st, ct = launch["st"], launch["ct"]
+    if M == 0 and a == 0 and charge == 0 and K == 0:
+        return _flat_central_sky(r_o, theta_o, phi_o, n_r, n_theta, n_phi, E, L, Q, K, p_r, p_theta)
     mu0 = ct
     # dμ/ds = sinθ * p_θ  (backward).
     direction = p_theta
@@ -756,6 +795,8 @@ def _axial_static_launch(M, a, r_o, n_r, n_theta, n_phi, charge):
     fixed by the transverse direction; the signed departure is recovered
     later from the pole that the ray leaves.
     """
+    if r_o <= _outer_horizon(M, a, charge):
+        raise ReferenceError("axial observer is not outside the outer horizon")
     sigma = r_o * r_o + a * a
     delta = r_o * r_o - 2 * M * r_o + a * a + charge * charge
     if delta <= 0:
@@ -786,6 +827,12 @@ def sky_axial(M, a, r_o, n_r, n_theta, n_phi, dps: int = 40, south: bool = False
     energy, p_r, carter_q, carter_k, n_perp = _axial_static_launch(
         M, a, r_o, n_r, n_theta, n_phi, charge
     )
+    if M == 0 and a == 0 and charge == 0 and n_perp == 0:
+        theta_o = mp.pi if south else mp.mpf(0)
+        return _flat_central_sky(
+            r_o, theta_o, mp.mpf(0), n_r, n_theta, n_phi,
+            energy, mp.mpf(0), carter_q, carter_k, p_r, mp.mpf(0),
+        )
     s, phi_r, kind, r_turn = _radial_mino(
         M, a, energy, mp.mpf(0), carter_q, carter_k, r_o, p_r, False, charge
     )

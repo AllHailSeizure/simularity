@@ -288,10 +288,18 @@ class DiscHitMap:
     fov: float
     g_inf: np.ndarray | None = None
     camera_radius: float | None = None
+    status: np.ndarray | None = None
 
     @property
     def shape(self) -> tuple[int, int]:
         return self.hit.shape
+
+    def unresolved_count(self) -> int:
+        """Pixels whose integration did not establish a hit or a physical miss."""
+        if self.status is None:
+            return 0
+        resolved = np.isin(self.status, ("hit", "miss"))
+        return int(np.count_nonzero(~resolved))
 
 
 @dataclass(frozen=True)
@@ -359,6 +367,7 @@ def trace_disc_image(
         redshift_inf = np.asarray(batch["g_inf"], dtype=float).reshape(height, width)
         mu_em = np.asarray(batch["mu_em"], dtype=float).reshape(height, width)
         order = np.asarray(batch["order"], dtype=int).reshape(height, width)
+        status = np.asarray(batch["status"], dtype="U16").reshape(height, width)
         return DiscHitMap(
             hit,
             radius,
@@ -372,8 +381,10 @@ def trace_disc_image(
             float(fov),
             redshift_inf,
             float(camera.r),
+            status,
         )
     redshift_inf = np.full((height, width), np.nan)
+    status = np.full((height, width), "miss", dtype="U16")
     for j, i in np.ndindex(height, width):
         record = trace_disc_hit(
             camera,
@@ -385,6 +396,7 @@ def trace_disc_image(
             backend=backend,
         )
         order[j, i] = record.order
+        status[j, i] = record.status
         if not record.hit:
             continue
         hit[j, i] = True
@@ -406,6 +418,7 @@ def trace_disc_image(
         float(fov),
         redshift_inf,
         float(camera.r),
+        status,
     )
 
 
@@ -416,6 +429,18 @@ def _require_hit_map(hit_map: DiscHitMap) -> None:
             raise ValueError("hit-map arrays must share one image shape")
     if hit_map.g_inf is not None and hit_map.g_inf.shape != shape:
         raise ValueError("hit-map arrays must share one image shape")
+    if hit_map.status is not None and hit_map.status.shape != shape:
+        raise ValueError("hit-map arrays must share one image shape")
+
+
+def require_resolved_hit_map(hit_map: DiscHitMap) -> None:
+    """Refuse a map that still contains unresolved disc integrations."""
+    _require_hit_map(hit_map)
+    unresolved = hit_map.unresolved_count()
+    if unresolved:
+        raise RuntimeError(
+            f"disc hit map has {unresolved} unresolved pixels; refusing to use an incomplete map"
+        )
 
 
 def continuum_bolometric_intensity(

@@ -170,6 +170,9 @@ def _display_hit_map(hit_map: DiscHitMap) -> DiscHitMap:
         hit_map.y,
         hit_map.delta_omega,
         hit_map.fov,
+        hit_map.g_inf,
+        hit_map.camera_radius,
+        hit_map.status,
     )
 
 

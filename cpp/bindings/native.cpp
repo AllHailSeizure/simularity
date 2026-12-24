@@ -206,6 +206,7 @@ py::dict disc_hit_to_dict(const DiscHit& hit) {
     out["g_inf"] = hit.g_inf.has_value() ? py::cast(*hit.g_inf) : py::none();
     out["mu_em"] = hit.mu_em.has_value() ? py::cast(*hit.mu_em) : py::none();
     out["order"] = hit.order;
+    out["status"] = hit.status;
     return out;
 }
 
@@ -218,6 +219,7 @@ py::dict disc_batch_to_arrays(const std::vector<DiscHit>& hits) {
     py::array_t<double> redshift_inf(n);
     py::array_t<double> mu_em(n);
     py::array_t<int> order(n);
+    py::list status;
     auto h = hit.mutable_unchecked<1>();
     auto r = radius.mutable_unchecked<1>();
     auto p = phi.mutable_unchecked<1>();
@@ -235,6 +237,7 @@ py::dict disc_batch_to_arrays(const std::vector<DiscHit>& hits) {
         gi(i) = record.g_inf.has_value() ? *record.g_inf : nan;
         m(i) = record.mu_em.has_value() ? *record.mu_em : nan;
         o(i) = record.order;
+        status.append(record.status);
     }
     py::dict out;
     out["hit"] = hit;
@@ -244,6 +247,7 @@ py::dict disc_batch_to_arrays(const std::vector<DiscHit>& hits) {
     out["g_inf"] = redshift_inf;
     out["mu_em"] = mu_em;
     out["order"] = order;
+    out["status"] = status;
     return out;
 }
 

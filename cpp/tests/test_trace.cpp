@@ -408,6 +408,74 @@ int main() {
     const CartesianTraceResult nonfinite = trace_launch(camera, nan_p, bad);
     check(nonfinite.ray_class == "unresolved", "non-finite launch is unresolved");
 
+    {
+        const double cases[2][2] = {{6.0, 1e-9}, {10.0, -1e-9}};
+        for (const auto& item : cases) {
+            const double radius = item[0];
+            const double slope = item[1];
+            const CartesianObserver camera =
+                CartesianObserver::from_bl(1.0, 0.0, radius, 1.5707963267948966, 0.0, 0.0, "static");
+            const Vec3 direction{slope, 0.0, std::sqrt(1.0 - slope * slope)};
+            const LocalLaunch launch = camera.launch(direction);
+            const CartesianConstants constants = constants_from_ks(
+                camera.geometry, camera.event.x, camera.event.y, camera.event.z, launch.p_cov
+            );
+            const Classification classified = classify_radial(
+                1.0, 0.0, constants.r, constants.p_r, constants.E, constants.L, constants.Q
+            );
+            check(classified.kind == RayClass::Escaped, "near-tangent Schwarzschild ray classifies as escaped");
+            const CartesianTraceResult traced = trace_observer(camera, direction, topt);
+            check(traced.ray_class == "escaped", "near-tangent Schwarzschild ray escapes");
+        }
+        const double photon = 3.0 * std::sqrt(3.0);
+        const Classification critical = classify_radial(1.0, 0.0, 3.0, 0.0, 1.0, photon, 0.0);
+        check(critical.kind == RayClass::Critical, "Schwarzschild photon-orbit double root stays critical");
+        for (double radius : {2.5, 6.0, 10.0}) {
+            for (double slope : {-1e-3, -1e-9, 0.0, 1e-9, 1e-3}) {
+                const CartesianObserver camera =
+                    CartesianObserver::from_bl(1.0, 0.0, radius, 1.5707963267948966, 0.0, 0.0, "static");
+                const Vec3 direction{slope, 0.0, std::sqrt(1.0 - slope * slope)};
+                const LocalLaunch launch = camera.launch(direction);
+                const CartesianConstants constants = constants_from_ks(
+                    camera.geometry, camera.event.x, camera.event.y, camera.event.z, launch.p_cov
+                );
+                const Classification classified = classify_radial(
+                    1.0, 0.0, constants.r, constants.p_r, constants.E, constants.L, constants.Q
+                );
+                check(
+                    classified.kind == RayClass::Escaped || classified.kind == RayClass::Captured
+                        || classified.kind == RayClass::Critical,
+                    "radial sweep classifies"
+                );
+                if (radius > 3.0 && constants.p_r < 0.0) {
+                    check(classified.kind == RayClass::Escaped, "outward exterior Schwarzschild ray escapes");
+                }
+            }
+        }
+    }
+
+    {
+        const CartesianObserver camera =
+            CartesianObserver::from_bl(1.0, 0.0, 10.0, 1.5707963267948966, 0.0, 0.0, "static");
+        TraceOptions near = topt;
+        near.handoff_r = 200.0;
+        TraceOptions far = topt;
+        far.handoff_r = 400.0;
+        const Vec3 axis_dir{5e-13, 1.0, 0.0};
+        const double norm = std::sqrt(axis_dir[0] * axis_dir[0] + axis_dir[1] * axis_dir[1] + axis_dir[2] * axis_dir[2]);
+        const Vec3 unit{axis_dir[0] / norm, axis_dir[1] / norm, axis_dir[2] / norm};
+        const CartesianTraceResult near_ray = trace_observer(camera, unit, near);
+        const CartesianTraceResult far_ray = trace_observer(camera, unit, far);
+        check(near_ray.ray_class == "escaped", "near-axis C++ tail escapes at 200 M");
+        check(far_ray.ray_class == "escaped", "near-axis C++ tail escapes at 400 M");
+        if (near_ray.theta.has_value() && far_ray.theta.has_value() && near_ray.phi.has_value()
+            && far_ray.phi.has_value()) {
+            const double dth = *near_ray.theta - *far_ray.theta;
+            const double dph = *near_ray.phi - *far_ray.phi;
+            check(std::hypot(dth, dph) < 1e-8, "near-axis C++ tail sky is stable across handoff radii");
+        }
+    }
+
     if (g_failures) {
         std::cerr << g_failures << " trace checks failed\n";
         return 1;

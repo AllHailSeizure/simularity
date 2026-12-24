@@ -18,6 +18,7 @@ import numpy as np
 from scipy.integrate import solve_ivp
 
 from simularity.bl.geodesic.hamiltonian import POLE_EPSILON
+from simularity.bl.geodesic.polar import PolarContinuationError, continue_tail_polar_cap, is_axis_crossing
 
 
 def _w2(E: float, B: float, M: float, K: float, a: float, Q: float, u: float, charge: float = 0.0) -> float:
@@ -145,6 +146,28 @@ def extend_to_infinity(
         n_steps += max(len(sol.t) - 1, 0)
         n_eval += int(sol.nfev)
         if sol.status < 0:
+            last = sol.y[:, -1] if sol.y.size else y
+            chi_now = float(last[2])
+            p_chi_now = float(last[3])
+            if (not freeze) and chi_now < 1e-6 and p_chi_now > 0.0 and not is_axis_crossing(L):
+                try:
+                    cap = continue_tail_polar_cap(
+                        M, a, E, L, Q, K,
+                        float(last[0]), float(last[1]), chi_now, p_chi_now, float(last[4]),
+                        hemisphere_box[0], rtol, atol, charge,
+                    )
+                except PolarContinuationError as err:
+                    raise RuntimeError(f"polar continuation failed: {err}") from err
+                n_eval += int(cap["n_eval"])
+                y = np.array([cap["u"], cap["w"], cap["chi"], cap["p_chi"], cap["phi"]], dtype=float)
+                lam = float(sol.t[-1]) + float(cap["ds"]) if len(sol.t) else lam + float(cap["ds"])
+                crossings += 1
+                if cap["reached_u0"]:
+                    y[0] = 0.0
+                    reached = True
+                    w_final = float(y[1])
+                    break
+                continue
             raise RuntimeError(f"tail integrator failed: {sol.message}")
         y = sol.y[:, -1].copy()
         lam = float(sol.t[-1])
@@ -157,7 +180,30 @@ def extend_to_infinity(
             break
         if not freeze and sol.t_events and len(sol.t_events) > 1 and len(sol.t_events[1]):
             y = sol.y_events[1][-1].copy()
-            # Analytic crossing back out to χ = ε, φ → φ+π.
+            if not is_axis_crossing(L):
+                try:
+                    cap = continue_tail_polar_cap(
+                        M, a, E, L, Q, K,
+                        float(y[0]), float(y[1]), float(y[2]), float(y[3]), float(y[4]),
+                        hemisphere_box[0], rtol, atol, charge,
+                    )
+                except PolarContinuationError as err:
+                    raise RuntimeError(f"polar continuation failed: {err}") from err
+                n_eval += int(cap["n_eval"])
+                y[0] = cap["u"]
+                y[1] = cap["w"]
+                y[2] = cap["chi"]
+                y[3] = cap["p_chi"]
+                y[4] = cap["phi"]
+                lam += float(cap["ds"])
+                crossings += 1
+                if cap["reached_u0"]:
+                    y[0] = 0.0
+                    reached = True
+                    w_final = float(y[1])
+                    break
+                continue
+            # Genuine axis crossing (L = 0): analytic passage, φ → φ+π.
             # dχ/ds = -p_χ, and p_χ > 0 while χ is decreasing.
             p_chi_s = float(y[3])
             speed = abs(p_chi_s) if abs(p_chi_s) > 1e-30 else 1e-30

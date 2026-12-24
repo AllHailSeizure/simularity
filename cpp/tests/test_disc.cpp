@@ -122,9 +122,33 @@ int main() {
         const DiscHit hit = trace_disc_observer(camera, unit, disc, options);
         check(hit.hit, "turning-point ray that dips inside the gap still hits the disc");
         check(hit.order == 1, "turning-point hit is the first lensed image");
+        check(hit.status == "hit", "turning-point hit status");
         if (hit.r.has_value()) {
             check_near(*hit.r, 7.51, 0.02, "turning-point hit radius");
         }
+    }
+
+    {
+        const ThinDisc disc(1.0, 0.0, 20.0);
+        const CartesianObserver camera =
+            CartesianObserver::from_bl(1.0, 0.0, 40.0, 3.141592653589793 / 6.0, 0.0, 0.0, "static");
+        DiscTraceOptions options;
+        options.rtol = 1e-10;
+        options.atol = 1e-12;
+        const DiscHit miss = trace_disc_observer(camera, Vec3{0.0, 0.0, 1.0}, disc, options);
+        check(!miss.hit, "outward inclined ray misses the disc");
+        check(miss.status == "miss", "confirmed miss keeps miss status");
+
+        options.lam_max = 1.0;
+        const DiscHit limited = trace_disc_observer(camera, Vec3{-1.0, 0.0, 0.0}, disc, options);
+        check(!limited.hit, "short affine budget is not a hit");
+        check(limited.status == "affine_limit", "short affine budget is unresolved");
+
+        options.lam_max = 1.0e6;
+        options.nfev_max = 1;
+        const DiscHit failed = trace_disc_observer(camera, Vec3{-1.0, 0.0, 0.0}, disc, options);
+        check(!failed.hit, "exhausted function evaluations are not a hit");
+        check(failed.status == "solver_failure", "failed integration is unresolved");
     }
 
     if (g_failures) {
