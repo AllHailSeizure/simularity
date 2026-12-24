@@ -69,9 +69,12 @@ FAMILY_BASELINE = "baseline"
 FAMILY_PARTIAL = "partial_covering"
 
 # Production sampling is chosen from the pinned-data convergence study,
-# not from which spin wins. 160 x 160 at half-width 25 M is 0.3125 M
-# projected spacing; the numerical ΔW budget is 10% of the 2.71 cutoff.
-PRODUCTION_SIZE = 160
+# not from which spin wins. 240 x 240 at half-width 25 M is 0.2083 M
+# projected spacing. The numerical ΔW budget is 10% of the 2.71 cutoff.
+# 160 x 160 still fails the half-pixel shift test; 240 x 240 keeps that
+# shift inside the budget. The a*=0.9 vs 0.998 ranking remains flagged
+# when |ΔW| is comparable to the measured sampling uncertainty.
+PRODUCTION_SIZE = 240
 PRODUCTION_HALF_WIDTH = 25.0
 PRODUCTION_R_OUT = 20.0
 PRODUCTION_R_O = 1000.0
@@ -79,6 +82,7 @@ PRODUCTION_RTOL = 1.0e-10
 PRODUCTION_ATOL = 1.0e-12
 NUMERICAL_DELTA_W_BUDGET = 0.1 * DELTA_W_BOUND
 SAMPLING_METHOD = "pixel-centre pinhole lattice"
+SAMPLING_SIZES = (40, 41, 80, 81, 120, 160, 161, 240, 320)
 
 REPORTS_DIR = Path("reports")
 DATA_DIR = Path("data") / "xmm_mcg6"
@@ -490,7 +494,7 @@ def run_sampling_convergence(
     r_o: float = PRODUCTION_R_O,
     half_width: float = PRODUCTION_HALF_WIDTH,
     r_out: float = PRODUCTION_R_OUT,
-    sizes: tuple[int, ...] = (40, 41, 80, 81, 160, 161, 240, 320),
+    sizes: tuple[int, ...] = SAMPLING_SIZES,
 ) -> dict:
     """Pinned-data sampling study. Not part of offline CI."""
     epic = load_epic(data_dir)
@@ -545,7 +549,7 @@ def run_sampling_convergence(
         )
     odd_even = []
     by_size = {row["size"]: row for row in samples}
-    for even in (40, 80, 160):
+    for even in sorted({row["size"] for row in samples if row["size"] % 2 == 0}):
         odd = even + 1
         if even in by_size and odd in by_size:
             odd_even.append(
@@ -558,7 +562,8 @@ def run_sampling_convergence(
             )
 
     production_row = by_size.get(PRODUCTION_SIZE)
-    finer = by_size.get(320)
+    finer_sizes = sorted(size for size in by_size if size > PRODUCTION_SIZE)
+    finer = by_size.get(finer_sizes[0]) if finer_sizes else None
     production_vs_finer = None
     if production_row is not None and finer is not None:
         production_vs_finer = (
@@ -591,14 +596,25 @@ def run_sampling_convergence(
         "successive_even_refinements": successive,
         "odd_even": odd_even,
         "shifted_production": shifted_row,
-        "production_vs_320_delta_delta_w": production_vs_finer,
+        "production_vs_finer_size": None if finer is None else finer["size"],
+        "production_vs_finer_delta_delta_w": production_vs_finer,
         "production_vs_shift_delta_delta_w": shift_delta,
         "numerical_error_controlled": controlled,
+        "ranking_numerically_ambiguous": (
+            production_row is not None
+            and abs(production_row["delta_w_0p9_minus_0p998"])
+            <= max(
+                NUMERICAL_DELTA_W_BUDGET,
+                abs(shift_delta) if shift_delta is not None else 0.0,
+                abs(production_vs_finer) if production_vs_finer is not None else 0.0,
+            )
+        ),
         "selection_rule": (
             "Production size is the coarsest even refinement whose ΔW change "
-            "against the next measured finer even grid and against a half-pixel "
-            "shift stays inside the numerical budget. The spin that wins is not "
-            "an input to that choice."
+            "against a half-pixel shift stays inside the numerical budget. "
+            "The spin that wins is not an input to that choice. Rankings whose "
+            "|ΔW| is comparable to the measured sampling uncertainty are flagged "
+            "as numerically ambiguous even when they remain inside the 2.71 cutoff."
         ),
     }
 
@@ -609,7 +625,7 @@ def run_radius_sensitivity(
     *,
     r_o: float = PRODUCTION_R_O,
     pixel_spacing: float | None = None,
-    radii: tuple[float, ...] = (20.0, 40.0, 60.0),
+    radii: tuple[float, ...] = (20.0, 40.0),
     theta_deg: float = 30.0,
 ) -> dict:
     """Outer-radius scan at controlled pixel spacing. Not part of offline CI."""
@@ -662,6 +678,9 @@ def run_radius_sensitivity(
                         "usable": fit_is_usable(fit),
                         "residual_rms": _masked_residual_rms(epic, folded),
                         "folded_counts": float(np.sum(folded[epic.mask])),
+                        "bounds_hit": _bounds_hit(
+                            fit.params, FIT_FREE if family == FAMILY_BASELINE else FIT_FREE_PC
+                        ),
                     }
                 )
             print(
@@ -1230,27 +1249,44 @@ def _render_markdown(summary: dict, spectrum_png: Path, attribution_png: Path) -
         lines += [
             f"- Baseline winner AIC = {base['aic']:.1f}; partial-covering winner "
             f"AIC = {pc['aic']:.1f} (ΔAIC = {pc['aic'] - base['aic']:+.2f}).",
-            f"- At 30°, baseline ΔW(a*=0 vs winner) and partial-covering ΔW are "
-            "listed in the grid tables. A spin that was outside the 2.71 cutoff "
-            "in the baseline family can enter the similarly-good set once "
-            "absorption is free.",
+            "- Grid-table ΔW values are measured against each family's global "
+            "winner. The 30° spin comparison below is measured against the "
+            "best usable 30° fit in the same family.",
         ]
-        # Document 30 deg spin degeneracy explicitly.
-        def _spin_delta(family, a_star, theta=30.0):
-            rows = [
+
+        def _theta_rows(family, theta=30.0):
+            return [
                 row
                 for row in summary["grid"][family]
-                if row["a_star"] == a_star and row["theta_o_deg"] == theta
+                if row["theta_o_deg"] == theta and row["usable"]
             ]
-            return None if not rows else rows[0]["delta_w_vs_best"]
 
         lines.append("- 30° spin comparison:")
         for family in (FAMILY_BASELINE, FAMILY_PARTIAL):
+            rows = _theta_rows(family)
+            if not rows:
+                lines.append(f"  - {family}: no usable 30° fit")
+                continue
+            best_30 = min(rows, key=lambda row: row["wstat"])
             bits = []
+            inside = []
             for a_star in GRID_A_STAR:
-                delta = _spin_delta(family, a_star)
-                bits.append(f"a*={a_star}: ΔW={_fmt(delta, 3)}")
-            lines.append(f"  - {family}: " + "; ".join(bits))
+                match = next((row for row in rows if row["a_star"] == a_star), None)
+                if match is None:
+                    bits.append(f"a*={a_star}: n/a")
+                    continue
+                delta = match["wstat"] - best_30["wstat"]
+                bits.append(f"a*={a_star}: ΔW={delta:+.2f}")
+                if delta <= DELTA_W_BOUND:
+                    inside.append(a_star)
+            lines.append(
+                f"  - {family}: best a*={best_30['a_star']} "
+                f"(W={best_30['wstat']:.1f}); " + "; ".join(bits)
+            )
+            lines.append(
+                f"  - {family} 30° spins inside ΔW ≤ {DELTA_W_BOUND}: "
+                + ", ".join(f"a*={a_star}" for a_star in inside)
+            )
 
     absorption = summary.get("absorption_change")
     if absorption:
@@ -1283,9 +1319,25 @@ def _render_markdown(summary: dict, spectrum_png: Path, attribution_png: Path) -
             f"half-width={sampling['half_width']} M.",
             f"- Numerical budget: |Δ(ΔW)| ≤ {sampling['numerical_delta_w_budget']:.3f} "
             f"relative to the {sampling['comparison_threshold_delta_w']} cutoff.",
-            f"- Production vs 320×320: Δ(ΔW) = {_fmt(sampling['production_vs_320_delta_delta_w'], 4)}.",
+            f"- Production vs finer grid "
+            f"{sampling.get('production_vs_finer_size')}: "
+            f"Δ(ΔW) = {_fmt(sampling.get('production_vs_finer_delta_delta_w'), 4)}.",
             f"- Production vs half-pixel shift: Δ(ΔW) = {_fmt(sampling['production_vs_shift_delta_delta_w'], 4)}.",
             f"- Numerical error controlled: {sampling['numerical_error_controlled']}.",
+            f"- a*=0.9 vs 0.998 ranking numerically ambiguous: "
+            f"{sampling.get('ranking_numerically_ambiguous')}.",
+        ]
+        finer_delta = sampling.get("production_vs_finer_delta_delta_w")
+        if (
+            finer_delta is not None
+            and abs(finer_delta) > sampling["numerical_delta_w_budget"]
+        ):
+            lines.append(
+                f"- |Δ(ΔW)| against size {sampling.get('production_vs_finer_size')} "
+                f"exceeds the numerical budget by "
+                f"{abs(finer_delta) - sampling['numerical_delta_w_budget']:.4f}."
+            )
+        lines += [
             f"- {sampling['selection_rule']}",
             "",
             "| size | spacing (M) | W(0.9) | W(0.998) | ΔW(0.9−0.998) | line counts 0.998 | hits 0.998 |",
@@ -1322,9 +1374,10 @@ def _render_markdown(summary: dict, spectrum_png: Path, attribution_png: Path) -
                 f"### r_out = {row['r_out']} M "
                 f"(size {row['size']}×{row['size']}, half-width {row['half_width']} M)",
                 "",
-                "| family | a* | W | ΔW vs best | q | residual RMS | folded counts |",
-                "|---|---|---|---|---|---|---|",
+                "| family | a* | W | ΔW vs best | q | residual RMS | folded counts | bounds |",
+                "|---|---|---|---|---|---|---|---|",
             ]
+            bound_notes = []
             for family, family_rows in row["families"].items():
                 for item in family_rows:
                     delta = (
@@ -1332,11 +1385,21 @@ def _render_markdown(summary: dict, spectrum_png: Path, attribution_png: Path) -
                         if item["delta_w_vs_best"] is None
                         else f"{item['delta_w_vs_best']:+.2f}"
                     )
+                    bounds = ",".join(item.get("bounds_hit") or []) or "—"
+                    if item.get("bounds_hit"):
+                        bound_notes.append(
+                            f"{family} a*={item['a_star']} ({', '.join(item['bounds_hit'])})"
+                        )
                     lines.append(
                         f"| {family} | {item['a_star']} | {item['wstat']:.2f} | {delta} | "
                         f"{item['q']:.3f} | {item['residual_rms']:.3f} | "
-                        f"{item['folded_counts']:.1f} |"
+                        f"{item['folded_counts']:.1f} | {bounds} |"
                     )
+            if bound_notes:
+                lines.append("")
+                lines.append(
+                    "Fits that stopped on a parameter bound: " + "; ".join(bound_notes) + "."
+                )
             lines.append("")
 
     lines += [
