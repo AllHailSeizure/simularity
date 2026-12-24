@@ -1,13 +1,13 @@
 """Unpolarized backward transfer, slab limits, r_g scaling and Gold tests."""
 
 import inspect
-from math import exp, isclose
+from math import exp, inf, isclose
 
 import numpy as np
 import pytest
 
 from simularity.ks.camera import pinhole_view
-from simularity.ks.geometry import Geometry, metric
+from simularity.ks.geometry import Geometry, kerr_radius, metric
 from simularity.transfer.camera import (
     far_field_observer,
     render_gold_test,
@@ -284,6 +284,48 @@ def test_distant_camera_ray_reaches_escape():
     )
     assert ray.stop in {"escape", "capture", "tau_cut"}
     assert ray.intensity_nu > 0.0
+
+
+class _InnerDomainMedium(_ConstantMedium):
+    """Uniform absorber that rejects samples inside the stopping radius."""
+
+    def __init__(self, r_stop: float, spin: float = 0.0):
+        super().__init__(j_nu=0.0, alpha_nu=1.0e-16)
+        self.r_stop = float(r_stop)
+        self.spin = float(spin)
+        self.min_radius = inf
+
+    def fluid_state(self, x, y, z):
+        radius = kerr_radius(x, y, z, self.spin)
+        self.min_radius = min(self.min_radius, radius)
+        if radius < self.r_stop:
+            raise ValueError(f"sampled inside stopping radius: {radius}")
+        return super().fluid_state(x, y, z)
+
+
+def test_capture_clips_transfer_at_the_inner_stop():
+    """A captured ray must not sample or accumulate inside ``r_stop``."""
+    geometry = Geometry(1.0, 0.0, 0.0)
+    observer = far_field_observer(geometry, 200.0, 60.0)
+    r_stop = 10.0
+    medium = _InnerDomainMedium(r_stop)
+    state0 = launch_state(observer, pinhole_view(0.0, 0.0))
+    ray = integrate_ray(
+        geometry,
+        state0,
+        observer.u,
+        medium,
+        r_g_cm=1.0,
+        nu_obs_hz=1.0,
+        r_obs=200.0,
+        r_stop=r_stop,
+        r_escape=200.0,
+        tau_cut=1.0e6,
+    )
+    assert ray.stop == "capture"
+    assert ray.r_min == pytest.approx(r_stop, abs=1.0e-6)
+    assert medium.min_radius >= r_stop
+    assert ray.optical_depth > 0.0
 
 
 def test_escape_clips_transfer_at_the_camera_sphere():

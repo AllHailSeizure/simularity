@@ -215,6 +215,27 @@ def _escape_fraction(
     return hi
 
 
+def _inner_fraction(
+    geometry: Geometry,
+    start: np.ndarray,
+    end: np.ndarray,
+    r_stop: float,
+) -> float:
+    """Fraction of a linear substep at which the ray first reaches ``r_stop``."""
+    if _radius(geometry, start) <= r_stop:
+        return 0.0
+    lo = 0.0
+    hi = 1.0
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        sample = (1.0 - mid) * start + mid * end
+        if _radius(geometry, sample) <= r_stop:
+            hi = mid
+        else:
+            lo = mid
+    return hi
+
+
 def _sample_invariants(
     geometry: Geometry,
     medium: TransferMedium,
@@ -345,10 +366,17 @@ def integrate_ray(
                 dlam_geom = (b - a) * (t1 - t0)
                 lam_end = t0 + b * (t1 - t0)
                 r_end = _radius(geometry, sb)
+                captured = (not geometry.flat) and r_end <= r_stop
+                if captured:
+                    frac = _inner_fraction(geometry, sa, sb, r_stop)
+                    sb = (1.0 - frac) * sa + frac * sb
+                    dlam_geom *= frac
+                    lam_end = t0 + (a + frac * (b - a)) * (t1 - t0)
+                    r_end = _radius(geometry, sb)
                 seen_end = seen_inside or (
                     r_end < start_radius - 1e-6 * max(geometry.M, 1.0)
                 )
-                escaped = _has_escaped(
+                escaped = (not captured) and _has_escaped(
                     geometry,
                     sb,
                     lam=lam_end,
@@ -363,6 +391,11 @@ def integrate_ray(
                     lam_end = t0 + (a + frac * (b - a)) * (t1 - t0)
                 mid = 0.5 * (sa + sb)
                 r_mid = _radius(geometry, mid)
+                # A Cartesian chord can dip inside r_stop even after the
+                # endpoint is clipped; keep the sample on the valid side.
+                if captured and r_mid <= r_stop:
+                    mid = sa
+                    r_mid = _radius(geometry, mid)
                 if r_emit is not None and r_mid > r_emit:
                     j_inv, alpha_inv = 0.0, 0.0
                 else:
@@ -389,7 +422,7 @@ def integrate_ray(
                     state = sb
                     lam = lam_end
                     break
-                if not geometry.flat and r_here <= r_stop:
+                if captured or (not geometry.flat and r_here <= r_stop):
                     stop = "capture"
                     state = sb
                     lam = lam_end
