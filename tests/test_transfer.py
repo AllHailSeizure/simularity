@@ -2,6 +2,7 @@
 
 import inspect
 from math import exp, inf, isclose
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -326,6 +327,93 @@ def test_capture_clips_transfer_at_the_inner_stop():
     assert ray.r_min == pytest.approx(r_stop, abs=1.0e-6)
     assert medium.min_radius >= r_stop
     assert ray.optical_depth > 0.0
+
+
+def _radial_state(state, radius):
+    moved = np.asarray(state, dtype=float).copy()
+    current = float(np.linalg.norm(moved[1:4]))
+    moved[1:4] *= float(radius) / current
+    return moved
+
+
+def test_solver_failure_uses_last_valid_state_not_historical_rmin(monkeypatch):
+    """A later integrator failure must not be rewritten as capture by r_min."""
+    geometry = Geometry(1.0, 0.0, 0.0)
+    observer = far_field_observer(geometry, 200.0, 90.0)
+    r_stop = 10.0
+    medium = _ConstantMedium(j_nu=0.0, alpha_nu=0.0)
+    state0 = launch_state(observer, pinhole_view(0.0, 0.0))
+    calls = {"n": 0}
+
+    def fake_solve(_fun, t_span, y0, **_kwargs):
+        calls["n"] += 1
+        start = np.asarray(y0, dtype=float)
+        if calls["n"] == 1:
+            inward = _radial_state(start, r_stop + 0.05)
+            return SimpleNamespace(
+                status=0,
+                message="",
+                t=np.array([t_span[0], t_span[1]], dtype=float),
+                y=np.column_stack([start, inward]),
+            )
+        retreated = _radial_state(start, 50.0)
+        return SimpleNamespace(
+            status=-1,
+            message="forced failure",
+            t=np.array([t_span[0], t_span[0] + 0.1], dtype=float),
+            y=np.column_stack([start, retreated]),
+        )
+
+    monkeypatch.setattr("simularity.transfer.integrator.solve_ivp", fake_solve)
+    ray = integrate_ray(
+        geometry,
+        state0,
+        observer.u,
+        medium,
+        r_g_cm=1.0,
+        nu_obs_hz=1.0,
+        r_obs=200.0,
+        r_stop=r_stop,
+        r_escape=200.0,
+        tau_cut=1.0e6,
+    )
+    assert calls["n"] == 2
+    assert ray.r_min == pytest.approx(r_stop + 0.05, abs=1.0e-9)
+    assert ray.stop == "solver_failure"
+
+
+def test_solver_failure_near_horizon_gap_is_capture(monkeypatch):
+    """Capture is allowed only when the last valid state sits on the horizon gap."""
+    geometry = Geometry(1.0, 0.0, 0.0)
+    observer = far_field_observer(geometry, 200.0, 90.0)
+    r_stop = 10.0
+    medium = _ConstantMedium(j_nu=0.0, alpha_nu=0.0)
+    state0 = launch_state(observer, pinhole_view(0.0, 0.0))
+
+    def fake_solve(_fun, t_span, y0, **_kwargs):
+        start = np.asarray(y0, dtype=float)
+        last = _radial_state(start, r_stop + 5.0e-4)
+        return SimpleNamespace(
+            status=-1,
+            message="forced failure",
+            t=np.array([t_span[0], t_span[0] + 0.1], dtype=float),
+            y=np.column_stack([start, last]),
+        )
+
+    monkeypatch.setattr("simularity.transfer.integrator.solve_ivp", fake_solve)
+    ray = integrate_ray(
+        geometry,
+        state0,
+        observer.u,
+        medium,
+        r_g_cm=1.0,
+        nu_obs_hz=1.0,
+        r_obs=200.0,
+        r_stop=r_stop,
+        r_escape=200.0,
+        tau_cut=1.0e6,
+    )
+    assert ray.stop == "capture"
 
 
 def test_escape_clips_transfer_at_the_camera_sphere():

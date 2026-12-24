@@ -340,11 +340,16 @@ def integrate_ray(
         )
         if solution.status < 0 or solution.y.size == 0:
             # Backward Kerr–Schild momenta diverge as a captured ray approaches
-            # r₊. If the solver cannot take another step already inside the
-            # near-horizon gap, classify the ray as captured rather than incomplete.
+            # r₊. Classify capture only from the last valid solver state, and
+            # only when that state already sits on the published horizon gap.
+            # An earlier close approach must not hide a later failure.
+            last_state = state
+            if solution.y.size:
+                last_state = np.asarray(solution.y[:, -1], dtype=float)
+            last_radius = kerr_radius_of(geometry, last_state)
             if (
                 not geometry.flat
-                and min(radius, r_min) <= r_stop + 0.1 * max(geometry.M, 1.0)
+                and last_radius <= r_stop + 1.0e-3 * max(geometry.M, 1.0)
             ):
                 stop = "capture"
             else:
