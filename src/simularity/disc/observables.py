@@ -267,7 +267,14 @@ def planck_specific_intensity(energy, temperature, bolometric_intensity):
 
 @dataclass(frozen=True)
 class DiscHitMap:
-    """Pinhole hit map with disc hit fields and camera solid angles."""
+    """Pinhole hit map with disc hit fields and camera solid angles.
+
+    ``g_inf`` carries the exact asymptotic Killing redshift of each hit
+    (M6.1). It is ``None`` only for maps built before M6 or by hand;
+    ``trace_disc_image`` always fills it. ``camera_radius`` is the
+    camera's Kerr radius in units of ``M``; the M6.1 physical-units
+    bridge needs it to convert pinhole solid angles to physical ones.
+    """
 
     hit: np.ndarray
     r: np.ndarray
@@ -279,6 +286,8 @@ class DiscHitMap:
     y: np.ndarray
     delta_omega: np.ndarray
     fov: float
+    g_inf: np.ndarray | None = None
+    camera_radius: float | None = None
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -347,9 +356,24 @@ def trace_disc_image(
         radius = np.asarray(batch["r"], dtype=float).reshape(height, width)
         phi = np.asarray(batch["phi"], dtype=float).reshape(height, width)
         redshift = np.asarray(batch["g"], dtype=float).reshape(height, width)
+        redshift_inf = np.asarray(batch["g_inf"], dtype=float).reshape(height, width)
         mu_em = np.asarray(batch["mu_em"], dtype=float).reshape(height, width)
         order = np.asarray(batch["order"], dtype=int).reshape(height, width)
-        return DiscHitMap(hit, radius, phi, redshift, mu_em, order, xs, ys, omega, float(fov))
+        return DiscHitMap(
+            hit,
+            radius,
+            phi,
+            redshift,
+            mu_em,
+            order,
+            xs,
+            ys,
+            omega,
+            float(fov),
+            redshift_inf,
+            float(camera.r),
+        )
+    redshift_inf = np.full((height, width), np.nan)
     for j, i in np.ndindex(height, width):
         record = trace_disc_hit(
             camera,
@@ -367,8 +391,22 @@ def trace_disc_image(
         radius[j, i] = record.r
         phi[j, i] = record.phi
         redshift[j, i] = record.g
+        redshift_inf[j, i] = record.g_inf
         mu_em[j, i] = record.mu_em
-    return DiscHitMap(hit, radius, phi, redshift, mu_em, order, xs, ys, omega, float(fov))
+    return DiscHitMap(
+        hit,
+        radius,
+        phi,
+        redshift,
+        mu_em,
+        order,
+        xs,
+        ys,
+        omega,
+        float(fov),
+        redshift_inf,
+        float(camera.r),
+    )
 
 
 def _require_hit_map(hit_map: DiscHitMap) -> None:
@@ -376,6 +414,8 @@ def _require_hit_map(hit_map: DiscHitMap) -> None:
     for name in ("r", "phi", "g", "mu_em", "order", "x", "y", "delta_omega"):
         if getattr(hit_map, name).shape != shape:
             raise ValueError("hit-map arrays must share one image shape")
+    if hit_map.g_inf is not None and hit_map.g_inf.shape != shape:
+        raise ValueError("hit-map arrays must share one image shape")
 
 
 def continuum_bolometric_intensity(

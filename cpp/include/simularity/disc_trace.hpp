@@ -22,6 +22,7 @@ struct DiscHit {
     std::optional<double> r;
     std::optional<double> phi;
     std::optional<double> g;
+    std::optional<double> g_inf;
     std::optional<double> mu_em;
     int order = 0;
 };

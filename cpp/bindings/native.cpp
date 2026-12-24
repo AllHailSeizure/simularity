@@ -203,6 +203,7 @@ py::dict disc_hit_to_dict(const DiscHit& hit) {
     out["r"] = hit.r.has_value() ? py::cast(*hit.r) : py::none();
     out["phi"] = hit.phi.has_value() ? py::cast(*hit.phi) : py::none();
     out["g"] = hit.g.has_value() ? py::cast(*hit.g) : py::none();
+    out["g_inf"] = hit.g_inf.has_value() ? py::cast(*hit.g_inf) : py::none();
     out["mu_em"] = hit.mu_em.has_value() ? py::cast(*hit.mu_em) : py::none();
     out["order"] = hit.order;
     return out;
@@ -214,12 +215,14 @@ py::dict disc_batch_to_arrays(const std::vector<DiscHit>& hits) {
     py::array_t<double> radius(n);
     py::array_t<double> phi(n);
     py::array_t<double> redshift(n);
+    py::array_t<double> redshift_inf(n);
     py::array_t<double> mu_em(n);
     py::array_t<int> order(n);
     auto h = hit.mutable_unchecked<1>();
     auto r = radius.mutable_unchecked<1>();
     auto p = phi.mutable_unchecked<1>();
     auto g = redshift.mutable_unchecked<1>();
+    auto gi = redshift_inf.mutable_unchecked<1>();
     auto m = mu_em.mutable_unchecked<1>();
     auto o = order.mutable_unchecked<1>();
     const double nan = std::numeric_limits<double>::quiet_NaN();
@@ -229,6 +232,7 @@ py::dict disc_batch_to_arrays(const std::vector<DiscHit>& hits) {
         r(i) = record.r.has_value() ? *record.r : nan;
         p(i) = record.phi.has_value() ? *record.phi : nan;
         g(i) = record.g.has_value() ? *record.g : nan;
+        gi(i) = record.g_inf.has_value() ? *record.g_inf : nan;
         m(i) = record.mu_em.has_value() ? *record.mu_em : nan;
         o(i) = record.order;
     }
@@ -237,6 +241,7 @@ py::dict disc_batch_to_arrays(const std::vector<DiscHit>& hits) {
     out["r"] = radius;
     out["phi"] = phi;
     out["g"] = redshift;
+    out["g_inf"] = redshift_inf;
     out["mu_em"] = mu_em;
     out["order"] = order;
     return out;

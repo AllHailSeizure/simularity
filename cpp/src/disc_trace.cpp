@@ -251,6 +251,9 @@ DiscHit hit_from_state(
     hit.phi = bl.phi;
     hit.g = k_u_obs / k_u_disc;
     const double e_em = -k_u_disc;
+    // Asymptotic Killing redshift g_inf = E / e_em with E = -p_T conserved
+    // along the full Kerr geodesic; no finite-r_o observer factor is removed.
+    hit.g_inf = -p_cov[0] / e_em;
     double mu_em = std::fabs(p_cov[3]) / e_em;
     mu_em = std::min(1.0, std::max(0.0, mu_em));
     hit.mu_em = mu_em;
