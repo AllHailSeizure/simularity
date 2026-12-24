@@ -24,6 +24,8 @@ simularity = "simularity.cli:main"
 
 [project.optional-dependencies]
 dev = ["build", "pytest", "twine", "scikit-build-core", "pybind11"]
+# OGIP FITS decoding for the XMM-Newton comparison (M6).
+xmm = ["astropy>=6"]
 
 [project.urls]
 Repository = "https://github.com/AllHailSeizure/simularity"

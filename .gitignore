@@ -10,6 +10,8 @@ dist/
 
 # Full-precision simulation archives stay local.
 *.npz
+# Raw XMM-Newton downloads and the M6 hit-map cache stay local.
+data/
 renders/m2/**/*.npy
 renders/m5/**/*.npy
 renders/m2/512/
