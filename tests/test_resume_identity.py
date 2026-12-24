@@ -14,9 +14,9 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from m1 import suite
-from m1.configs import CONFIG_ORDER
-from m1.settings import LADDER
+from simularity.bl.geodesic import suite
+from simularity.bl.geodesic.configs import CONFIG_ORDER
+from simularity.bl.geodesic.settings import LADDER
 
 
 def _fake_image():

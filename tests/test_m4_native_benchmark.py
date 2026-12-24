@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from m3.benchmark import hardware_record, speedup_factor
-from m3.native_benchmark import (
+from simularity.ks.benchmark import hardware_record, speedup_factor
+from simularity.ks.native_benchmark import (
     FIXED_CHEAP,
     fixed_cheap_passed,
-    historical_m3_summary,
-    load_historical_m3,
+    historical_cartesian_summary,
+    load_historical_cartesian_timing,
     run_native_benchmark,
     write_markdown,
     write_reports,
@@ -48,12 +48,12 @@ def test_fixed_cheap_passed_requires_the_measured_rung():
 
 
 def test_historical_m3_summary_reads_committed_baseline():
-    payload = load_historical_m3(Path("reports/m3_timing.json"))
-    summary = historical_m3_summary(payload)
+    payload = load_historical_cartesian_timing(Path("reports/m3_timing.json"))
+    summary = historical_cartesian_summary(payload)
     assert summary["available"] is True
     assert summary["cheap"]["name"] == "mid"
     assert summary["full_c0_1024"]["wall_seconds"] > 0.0
-    missing = historical_m3_summary(None)
+    missing = historical_cartesian_summary(None)
     assert missing["available"] is False
 
 
@@ -78,7 +78,7 @@ def test_fast_head_to_head_writes_measured_reports(tmp_path):
     assert "backend=\"cpp\"" in text or 'backend="cpp"' in text
     assert "Historical #35 baseline" in text
     assert f"{totals['python_wall_seconds']:.3f}" in text
-    assert "python3 -m m3.native_benchmark" in text
+    assert "python3 -m simularity.ks.native_benchmark" in text
     written = write_markdown(payload)
     wall = payload["matched"]["configs"][0]["python"]["wall_seconds"]
     assert f"{wall:.3f}" in written

@@ -7,13 +7,13 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from m2.observer import Event
-from m3.backend import BACKEND_CPP
-from m3.camera import CartesianObserver
-from m5.disc import ThinDisc
-from m5.display import png_is_valid
-from m5.observables import trace_disc_image
-from m5.production import (
+from simularity.bl.observer.observer import Event
+from simularity.ks.backend import BACKEND_CPP
+from simularity.ks.camera import CartesianObserver
+from simularity.disc.disc import ThinDisc
+from simularity.disc.display import png_is_valid
+from simularity.disc.observables import trace_disc_image
+from simularity.disc.production import (
     INCLINATIONS,
     SPINS,
     camera_for,
@@ -159,7 +159,7 @@ def test_write_markdown_includes_validation_table(tmp_path):
     path = tmp_path / "m5_thin_disc.md"
     write_markdown(payload, path, tmp_path)
     text = path.read_text()
-    assert "M5 thin-disc display suite" in text
+    assert "Thin-disc display suite" in text
     assert "Validation summary" in text
     assert "backend=\"cpp\"" in text
     assert "PASS" in text

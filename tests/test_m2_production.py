@@ -12,11 +12,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from m1.render_identity import cache_provenance, source_commit
-from m2.configs import M2_FOV, M2_VIEWS, VIEW_ORDER, configuration_record, view_by_name
-from m2.observer import Event, Observer
-from m2 import render
-from m3.benchmark import M2_VIEWS as BENCHMARK_VIEWS
+from simularity.bl.geodesic.render_identity import cache_provenance, source_commit
+from simularity.bl.observer.configs import OBSERVER_FOV, OBSERVER_VIEWS, VIEW_ORDER, configuration_record, view_by_name
+from simularity.bl.observer.observer import Event, Observer
+from simularity.bl.observer import render
+from simularity.ks.benchmark import OBSERVER_VIEWS as BENCHMARK_VIEWS
 
 
 def test_source_commit_matches_this_checkout():
@@ -56,7 +56,7 @@ def test_source_commit_ignores_unrelated_parent_git(tmp_path):
 
 
 def test_export_resume_without_git_commit_renders_once(tmp_path, monkeypatch):
-    monkeypatch.setattr("m1.render_identity.source_commit", lambda root=None: None)
+    monkeypatch.setattr("simularity.bl.geodesic.render_identity.source_commit", lambda root=None: None)
     observer = Observer(Event(0, 0, 10), "boost", [0.2, 0, 0])
     calls = []
     real_render = render.render
@@ -90,7 +90,7 @@ def test_export_resume_rerenders_when_code_digest_changes(tmp_path, monkeypatch)
 
     monkeypatch.setattr(render, "render", wrapped)
     monkeypatch.setattr(
-        "m1.render_identity.code_identity",
+        "simularity.bl.geodesic.render_identity.code_identity",
         lambda root=None: "changed-code-digest",
     )
     render.export(tmp_path, observer, 3, pi / 2, resume=True)
@@ -101,11 +101,11 @@ def test_frozen_seventeen_view_table():
     record = configuration_record()
     assert record["n_views"] == 17
     assert record["fov_deg"] == 100.0
-    assert VIEW_ORDER == tuple(view["name"] for view in M2_VIEWS)
+    assert VIEW_ORDER == tuple(view["name"] for view in OBSERVER_VIEWS)
     assert [view["name"] for view in BENCHMARK_VIEWS] == list(VIEW_ORDER)
     assert {"D0", "D1", "D_flat_longitudinal"} <= set(VIEW_ORDER)
     assert {"D5_outward", "D10_outward", "D11_outward", "D_off_equatorial"} <= set(VIEW_ORDER)
-    assert M2_FOV == pytest.approx(record["views"][0]["fov"])
+    assert OBSERVER_FOV == pytest.approx(record["views"][0]["fov"])
     d4 = view_by_name("D4")
     assert d4["r"] == 6.0 and d4["a"] == 0.0
     assert "marginally stable" in d4["stability"]
@@ -130,10 +130,10 @@ def test_frozen_seventeen_view_table():
 
 
 def test_m3_export_resume_without_git_commit_renders_once(tmp_path, monkeypatch):
-    from m3.camera import CartesianObserver
-    from m3.render import export, render as m3_render
+    from simularity.ks.camera import CartesianObserver
+    from simularity.ks.render import export, render as m3_render
 
-    monkeypatch.setattr("m1.render_identity.source_commit", lambda root=None: None)
+    monkeypatch.setattr("simularity.bl.geodesic.render_identity.source_commit", lambda root=None: None)
     camera = CartesianObserver.from_bl(Event(0, 0, 10), "zamo")
     calls = []
     real_render = m3_render
@@ -142,7 +142,7 @@ def test_m3_export_resume_without_git_commit_renders_once(tmp_path, monkeypatch)
         calls.append(1)
         return real_render(*args, **kwargs)
 
-    monkeypatch.setattr("m3.render.render", wrapped)
+    monkeypatch.setattr("simularity.ks.render.render", wrapped)
     export(tmp_path, camera, 3, pi / 2, backend="python", resume=True)
     export(tmp_path, camera, 3, pi / 2, backend="python", resume=True)
     assert calls == [1]
@@ -174,7 +174,7 @@ def _stub_production_payload() -> dict:
 
 def test_installed_package_writes_outputs_outside_site_packages(tmp_path, monkeypatch):
     """Wheel regeneration must not write renders, reports, or logs into site-packages."""
-    from m2 import production
+    from simularity.bl.observer import production
 
     install = tmp_path / "site-packages"
     install.mkdir()
@@ -207,7 +207,7 @@ def test_installed_package_writes_outputs_outside_site_packages(tmp_path, monkey
 
 
 def test_cli_output_dir_selects_writable_root(tmp_path, monkeypatch):
-    from m2 import production
+    from simularity.bl.observer import production
 
     seen = {}
 
@@ -221,7 +221,7 @@ def test_cli_output_dir_selects_writable_root(tmp_path, monkeypatch):
 
 
 def test_checkout_output_root_is_repository_root():
-    from m2 import production
+    from simularity.bl.observer import production
 
     repo = Path(__file__).resolve().parents[1]
     assert production.default_output_root() == repo
@@ -255,7 +255,7 @@ def _fake_render_result(view, size, rung, *, unresolved: int):
 
 
 def test_single_pass_unresolved_frame_fails_cli(monkeypatch):
-    from m2 import production
+    from simularity.bl.observer import production
 
     def fake_render(view, size, rung, *, workers, resume=True, root=None):
         return _fake_render_result(view, size, rung, unresolved=1)
@@ -291,7 +291,7 @@ def test_single_pass_unresolved_frame_fails_cli(monkeypatch):
 
 
 def test_single_pass_resolved_frame_passes_without_comparison(monkeypatch):
-    from m2 import production
+    from simularity.bl.observer import production
 
     def fake_render(view, size, rung, *, workers, resume=True, root=None):
         return _fake_render_result(view, size, rung, unresolved=0)
@@ -310,7 +310,7 @@ def test_single_pass_resolved_frame_passes_without_comparison(monkeypatch):
 
 
 def test_rescore_compares_only_recorded_views(tmp_path, monkeypatch):
-    from m2 import production
+    from simularity.bl.observer import production
 
     payload = _stub_production_payload()
     payload["passes"] = {
@@ -349,7 +349,7 @@ def test_rescore_compares_only_recorded_views(tmp_path, monkeypatch):
 
 
 def test_rescore_requires_both_rungs_for_recorded_views(tmp_path, monkeypatch):
-    from m2 import production
+    from simularity.bl.observer import production
 
     payload = _stub_production_payload()
     payload["passes"] = {
@@ -386,7 +386,7 @@ def _comparison_stub(view) -> dict:
 
 
 def test_single_pass_keeps_only_frame_metrics(monkeypatch):
-    from m2 import production
+    from simularity.bl.observer import production
 
     refs = {}
 
@@ -414,7 +414,7 @@ def test_single_pass_keeps_only_frame_metrics(monkeypatch):
 
 
 def test_two_pass_compares_and_releases_each_view(monkeypatch):
-    from m2 import production
+    from simularity.bl.observer import production
 
     refs = {}
     compared = []

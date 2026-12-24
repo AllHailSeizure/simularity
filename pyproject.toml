@@ -33,7 +33,7 @@ Issues = "https://github.com/AllHailSeizure/simularity/issues"
 minimum-version = "0.10"
 build-dir = "build/{wheel_tag}"
 cmake.build-type = "Release"
-wheel.packages = ["m1", "m2", "m3", "m5", "reference", "simularity"]
+wheel.packages = ["src/simularity"]
 
 [tool.scikit-build.cmake.define]
 # Wheel builds skip the C++ test binaries; CI still builds them with CTest.

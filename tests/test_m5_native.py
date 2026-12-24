@@ -5,18 +5,18 @@ from math import cos, pi, radians, sin
 import numpy as np
 import pytest
 
-from m2.observer import Event, Observer
-from m3.axial import pinhole_view
-from m3.backend import BACKEND_CPP, BACKEND_PYTHON
-from m3.camera import CartesianObserver
-from m5.disc import ThinDisc
-from m5.observables import (
+from simularity.bl.observer.observer import Event, Observer
+from simularity.ks.axial import pinhole_view
+from simularity.ks.backend import BACKEND_CPP, BACKEND_PYTHON
+from simularity.ks.camera import CartesianObserver
+from simularity.disc.disc import ThinDisc
+from simularity.disc.observables import (
     continuum_bolometric_intensity,
     line_spectrum,
     observed_flux,
     trace_disc_image,
 )
-from m5.trace import inner_stop_radius, outer_stop_radius, trace_disc_hit
+from simularity.disc.trace import inner_stop_radius, outer_stop_radius, trace_disc_hit
 
 RTOL = 1e-10
 ATOL = 1e-12

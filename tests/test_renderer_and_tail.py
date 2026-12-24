@@ -14,25 +14,25 @@ import math
 import sys
 from pathlib import Path
 
-from m1.angles import great_circle
-from m1.camera import (
+from simularity.bl.geodesic.angles import great_circle
+from simularity.bl.geodesic.camera import (
     alpha_of,
     build_tetrad,
     direction_scale,
     launch_from_pinhole,
     schwarzschild_b,
 )
-from m1.configs import CONFIGS, CRITICAL_EXTENTS_DEG
-from m1.critical import horizontal_image_extents_deg
-from m1.flatsky import flat_sky
-from m1.hamiltonian import backward_field, hamiltonian_contraction
-from m1.integrator import RTOL_FLOOR, effective_rtol, integrate_backward
-from m1.metric import sigma_delta
-from m1.potentials import RayClass, classify_radial, exterior_roots
-from m1.settings import H_TOL, K_ABS_TOL, K_REL_TOL, K_SWITCH, VALIDATION_ATOL, VALIDATION_RTOL
-from m1.trace import trace_pinhole
-from reference.kerr import sky_pinhole
-from reference.schwarzschild import sky_direction
+from simularity.bl.geodesic.configs import CONFIGS, CRITICAL_EXTENTS_DEG
+from simularity.bl.geodesic.critical import horizontal_image_extents_deg
+from simularity.bl.geodesic.flatsky import flat_sky
+from simularity.bl.geodesic.hamiltonian import backward_field, hamiltonian_contraction
+from simularity.bl.geodesic.integrator import RTOL_FLOOR, effective_rtol, integrate_backward
+from simularity.bl.geodesic.metric import sigma_delta
+from simularity.bl.geodesic.potentials import RayClass, classify_radial, exterior_roots
+from simularity.bl.geodesic.settings import H_TOL, K_ABS_TOL, K_REL_TOL, K_SWITCH, VALIDATION_ATOL, VALIDATION_RTOL
+from simularity.bl.geodesic.trace import trace_pinhole
+from simularity.reference.kerr import sky_pinhole
+from simularity.reference.schwarzschild import sky_direction
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT = ROOT / "reports" / "renderer_components.md"
@@ -289,7 +289,7 @@ def run_extents() -> dict:
 
 def run_tolerances() -> dict:
     source = inspect.getsource(integrate_backward)
-    module = inspect.getsource(sys.modules["m1.integrator"])
+    module = inspect.getsource(sys.modules["simularity.bl.geodesic.integrator"])
     suppressed = "filterwarnings" in module or "simplefilter" in module
     requested = 1e-16
     effective = effective_rtol(requested)

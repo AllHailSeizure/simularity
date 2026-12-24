@@ -13,7 +13,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from reference.validation import run_reference
+from simularity.reference.validation import run_reference
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT = ROOT / "reports" / "r1_r5.md"

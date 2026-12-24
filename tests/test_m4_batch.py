@@ -7,14 +7,14 @@ import math
 import numpy as np
 import pytest
 
-from m1.settings import V3_ANGLE, VALIDATION_ATOL, VALIDATION_RTOL
-from m2.observer import Event
-from m3.backend import require_backend, results_from_batch, trace_batch, trace_observer
-from m3.camera import CartesianObserver
-from m3.render import render, trace
-from m3.validate import validate
+from simularity.bl.geodesic.settings import V3_ANGLE, VALIDATION_ATOL, VALIDATION_RTOL
+from simularity.bl.observer.observer import Event
+from simularity.ks.backend import require_backend, results_from_batch, trace_batch, trace_observer
+from simularity.ks.camera import CartesianObserver
+from simularity.ks.render import render, trace
+from simularity.ks.validate import validate
 
-import m3._native as native
+import simularity.ks._native as native
 
 
 def _camera():
@@ -121,7 +121,7 @@ def test_backend_switch_matches_python_away_from_the_shadow_edge():
     py_ray, py_g = trace(camera, direction, 1e-10, 1e-12, backend="python")
     cpp_ray, cpp_g = trace(camera, direction, 1e-10, 1e-12, backend="cpp")
     assert py_ray.ray_class == cpp_ray.ray_class == "escaped"
-    from m1.angles import great_circle
+    from simularity.bl.geodesic.angles import great_circle
 
     assert great_circle(py_ray.theta, py_ray.phi, cpp_ray.theta, cpp_ray.phi) < V3_ANGLE
     assert cpp_g == pytest.approx(py_g, rel=1e-12)
@@ -138,7 +138,7 @@ def test_cpp_render_matches_python_classes_on_a_tiny_frame():
     assert np.array_equal(python["ray_class"][both_ordinary], cpp["ray_class"][both_ordinary])
     escaped = (python["ray_class"] == "escaped") & (cpp["ray_class"] == "escaped")
     assert escaped.any()
-    from m1.angles import great_circle
+    from simularity.bl.geodesic.angles import great_circle
 
     for j, i in np.argwhere(escaped):
         assert great_circle(python["theta"][j, i], python["phi"][j, i], cpp["theta"][j, i], cpp["phi"][j, i]) < V3_ANGLE
@@ -220,7 +220,7 @@ def test_python_and_cpp_batches_share_r_min_and_turn(label, camera_factory, dire
 
 
 def test_cpp_render_identity_changes_with_native_fingerprint(monkeypatch):
-    from m3.render import render_identity
+    from simularity.ks.render import render_identity
 
     camera = _camera()
     kwargs = dict(
@@ -234,7 +234,7 @@ def test_cpp_render_identity_changes_with_native_fingerprint(monkeypatch):
     assert "native" not in python_identity
     cpp_identity = render_identity(camera, 4, math.pi / 2, backend="cpp", **kwargs)
     assert isinstance(cpp_identity["native"], str) and len(cpp_identity["native"]) == 64
-    monkeypatch.setattr("m3.render._native_engine_identity", lambda: "0" * 64)
+    monkeypatch.setattr("simularity.ks.render._native_engine_identity", lambda: "0" * 64)
     changed = render_identity(camera, 4, math.pi / 2, backend="cpp", **kwargs)
     assert changed["native"] == "0" * 64
     assert changed != cpp_identity
@@ -274,9 +274,9 @@ def test_results_from_batch_accepts_python_and_cpp_backends():
 
 
 def test_native_observer_preserves_cartesian_event():
-    from m3.backend import native_observer
-    from m3.charts import BLEvent, bl_to_ks
-    from m3.geometry import Geometry
+    from simularity.ks.backend import native_observer
+    from simularity.ks.charts import BLEvent, bl_to_ks
+    from simularity.ks.geometry import Geometry
 
     geometry = Geometry(1.0, 0.8, 0.6)
     event = bl_to_ks(geometry, BLEvent(0.0, 10.0, math.pi / 2, 0.0))
@@ -289,11 +289,11 @@ def test_native_observer_preserves_cartesian_event():
 
 
 def test_native_v1_flat_identity():
-    from m1.angles import great_circle
-    from m1.configs import CONFIGS
-    from m1.flatsky import flat_sky
-    from m1.settings import V1_ANGLE
-    from m3.axial import observer_for_configuration, pinhole_view
+    from simularity.bl.geodesic.angles import great_circle
+    from simularity.bl.geodesic.configs import CONFIGS
+    from simularity.bl.geodesic.flatsky import flat_sky
+    from simularity.bl.geodesic.settings import V1_ANGLE
+    from simularity.ks.axial import observer_for_configuration, pinhole_view
 
     cfg = CONFIGS["C0"]
     camera = observer_for_configuration(cfg, "zamo")
@@ -315,12 +315,12 @@ def test_fast_native_validate_backend_cpp():
 
 def test_axial_v12_cpp_catches_wrong_native_classes(monkeypatch):
     """Axial V12 must score native classes inside and outside the shadow."""
-    from m1.camera import alpha_of
-    from m1.settings import V5_ANGLE
-    from m3.axial import axial_observer, check_v12
-    from m3.configs import C7_AXIAL
-    from m3.critical import axial_curve_for_observer
-    import m3.axial as axial
+    from simularity.bl.geodesic.camera import alpha_of
+    from simularity.bl.geodesic.settings import V5_ANGLE
+    from simularity.ks.axial import axial_observer, check_v12
+    from simularity.ks.configs import C7_AXIAL
+    from simularity.ks.critical import axial_curve_for_observer
+    import simularity.ks.axial as axial
 
     observer = axial_observer(C7_AXIAL)
     curve = axial_curve_for_observer(observer)
@@ -358,8 +358,8 @@ def test_axial_v12_cpp_catches_wrong_native_classes(monkeypatch):
 
 def test_native_v6_fails_when_horizontal_sign_reversed(monkeypatch):
     """Schwarzschild V5 is even in L, so V6 must score signed native L/E."""
-    from m1.configs import CONFIGS
-    import m3.native_validate as native_validate
+    from simularity.bl.geodesic.configs import CONFIGS
+    import simularity.ks.native_validate as native_validate
 
     cfg = CONFIGS["C1"]
     passed, detail = native_validate.score_v6(cfg)
@@ -379,7 +379,7 @@ def test_native_v6_fails_when_horizontal_sign_reversed(monkeypatch):
 
 
 def test_native_batch_cli_helpers_default_workers():
-    from m3.backend import default_workers
+    from simularity.ks.backend import default_workers
 
     assert default_workers(2) == 2
     with pytest.raises(ValueError, match="workers"):

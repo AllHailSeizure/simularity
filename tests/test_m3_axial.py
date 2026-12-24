@@ -5,10 +5,10 @@ from math import pi, radians
 import numpy as np
 import pytest
 
-from m1.angles import great_circle
-from m1.configs import CONFIGS
-from m1.settings import V3_ANGLE, V5_ANGLE
-from m3.axial import (
+from simularity.bl.geodesic.angles import great_circle
+from simularity.bl.geodesic.configs import CONFIGS
+from simularity.bl.geodesic.settings import V3_ANGLE, V5_ANGLE
+from simularity.ks.axial import (
     axial_observer,
     check_circular_shadow,
     check_v3,
@@ -22,12 +22,12 @@ from m3.axial import (
     shadow_radii,
     trace_pinhole,
 )
-from m2.observer import Event
-from m3.camera import CartesianObserver
-from m3.configs import C7_AXIAL, C7_AXIAL_SOUTH, C7_INCLINATION_SEQUENCE_DEG
-from m3.critical import axial_curve_for_observer, axial_shadow_angle
-from m3.geometry import Geometry
-from m3.trace import CHART_BOYER_LINDQUIST, CHART_KERR_SCHILD, trace_launch, trace_observer
+from simularity.bl.observer.observer import Event
+from simularity.ks.camera import CartesianObserver
+from simularity.ks.configs import C7_AXIAL, C7_AXIAL_SOUTH, C7_INCLINATION_SEQUENCE_DEG
+from simularity.ks.critical import axial_curve_for_observer, axial_shadow_angle
+from simularity.ks.geometry import Geometry
+from simularity.ks.trace import CHART_BOYER_LINDQUIST, CHART_KERR_SCHILD, trace_launch, trace_observer
 
 
 def test_c7_axial_configuration_matches_the_planning_view():

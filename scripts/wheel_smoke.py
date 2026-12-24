@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from importlib.metadata import files
 from pathlib import Path
 
 
@@ -23,14 +24,14 @@ def _isolate_from_source_tree() -> None:
         if not entry:
             continue
         path = Path(entry).resolve()
-        if (path / "CMakeLists.txt").is_file() and (path / "m3").is_dir():
+        if (path / "CMakeLists.txt").is_file() and (path / "src" / "simularity").is_dir():
             continue
         if path.name == "scripts" and (path.parent / "CMakeLists.txt").is_file():
             continue
         cleaned.append(entry)
     sys.path[:] = cleaned
     cwd = Path.cwd().resolve()
-    if (cwd / "CMakeLists.txt").is_file() and (cwd / "m3").is_dir():
+    if (cwd / "CMakeLists.txt").is_file() and (cwd / "src" / "simularity").is_dir():
         os.chdir(tempfile.mkdtemp(prefix="simularity-wheel-"))
 
 
@@ -47,22 +48,25 @@ def main() -> int:
 
     import numpy as np
 
-    import m1
-    import m2
-    import m3
-    import m3._native as native
-    import reference
-    from m2.observer import Event
-    from m3.camera import CartesianObserver
-    from m3.render import render, trace
+    import simularity.bl.geodesic
+    import simularity.bl.observer
+    import simularity.disc
+    import simularity.ks._native as native
+    import simularity.reference
+    from simularity.bl.observer.observer import Event
+    from simularity.ks.camera import CartesianObserver
+    from simularity.ks.render import render, trace
 
-    _assert_installed(m1, "m1")
-    _assert_installed(m2, "m2")
-    _assert_installed(m3, "m3")
-    _assert_installed(reference, "reference")
-    native_path = _assert_installed(native, "m3._native")
+    for entry in files("simularity") or ():
+        top = entry.parts[0]
+        if top not in {"simularity", ".."} and not (
+            top.startswith("simularity-") and top.endswith(".dist-info")
+        ):
+            raise SystemExit(f"unexpected installed distribution path: {entry}")
+    _assert_installed(simularity, "simularity")
+    native_path = _assert_installed(native, "simularity.ks._native")
     if native_path.suffix not in {".so", ".pyd", ".dylib"}:
-        raise SystemExit(f"m3._native has unexpected suffix: {native_path}")
+        raise SystemExit(f"simularity.ks._native has unexpected suffix: {native_path}")
 
     camera = CartesianObserver.from_bl(Event(1.0, 0.9, 10.0), "static")
     direction = camera.pointing(outward=True)
