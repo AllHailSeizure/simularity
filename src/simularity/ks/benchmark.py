@@ -63,7 +63,7 @@ HISTORICAL_M1 = {
     "cores": 4,
     "core_hours": 36985.9 * 4 / 3600.0,
     "note": (
-        "Historical M1 Boyer–Lindquist two-pass 1024² C0–C9 wall time on four "
+        "Historical Boyer–Lindquist two-pass 1024² C0–C9 wall time on four "
         "cores. Not a same-machine measurement from this timing run."
     ),
 }
@@ -278,7 +278,7 @@ def configuration_camera(cfg: Configuration) -> CartesianObserver:
 
 
 def native_configuration_camera(cfg: Configuration):
-    """Native C++ camera for a milestone configuration."""
+    """Native C++ camera for a Boyer–Lindquist camera preset."""
     native = native_module()
     return native.CartesianObserver.from_bl(
         cfg.M,

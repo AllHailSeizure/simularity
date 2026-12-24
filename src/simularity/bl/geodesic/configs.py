@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Configuration:
-    """One milestone-1 camera configuration.
+    """One Boyer–Lindquist camera configuration.
 
     ``M``, ``a`` and ``charge`` are in geometrized units. C0 uses a fiducial length with
     ``M = a = 0`` and ``r_o = 50`` fiducial units.

@@ -1,6 +1,6 @@
 """Exact axial cameras, circular-shadow checks and the C7 inclination limit.
 
-The milestone-1 renderer cannot seat an observer on ``sin θ = 0``. These
+The Boyer–Lindquist renderer cannot seat an observer on ``sin θ = 0``. These
 helpers build the Cartesian cameras for ``C7_axial`` and its south-pole
 twin, compare a traced shadow with the ``L = 0`` critical curve, and
 measure how the near-axis C7 sequence approaches that axial view.
@@ -75,7 +75,7 @@ def geometry_of(cfg: Configuration) -> Geometry:
 def observer_for_configuration(
     cfg: Configuration, model: str = "static", roll: float = 0.0
 ) -> CartesianObserver:
-    """Cartesian camera for a milestone configuration, including the poles."""
+    """Cartesian camera for a Boyer–Lindquist camera preset, including the poles."""
     return CartesianObserver.from_bl(
         Event(cfg.M, cfg.a, cfg.r_o, cfg.theta_o, cfg.phi_o, cfg.charge),
         model,
@@ -570,7 +570,7 @@ def format_inclination_sequence(rows: list[dict]) -> str:
 
 
 def run_axial_checks(cfg: Configuration = C7_AXIAL, *, backend: str = BACKEND_PYTHON) -> list[CheckResult]:
-    """Score the exact axial view with the milestone-1 V3–V5 and V10–V12 limits."""
+    """Score the exact axial view with the Boyer–Lindquist validation limits V3–V5 and V10–V12."""
     backend = require_backend(backend)
     observer = axial_observer(cfg)
     south = cfg.theta_o == math.pi

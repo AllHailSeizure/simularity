@@ -41,7 +41,7 @@ from simularity.bl.observer.configs import (
 )
 from simularity.bl.observer.critical import aberrate, shell
 from simularity.bl.observer.observer import Event, Observer
-from simularity.bl.observer.validate import validate as validate_m2
+from simularity.bl.observer.validate import validate as _validate_observer
 from simularity.ks.backend import BACKEND_CPP, default_workers
 from simularity.ks.camera import CartesianObserver
 from simularity.ks.render import FIELDS, export
@@ -385,7 +385,7 @@ def run_issue_18() -> dict:
     """Analytic Doppler, aberration and ZAMO checks, plus the native #18 suite."""
     from simularity.ks.native_validate import run_native_observer_checks
 
-    bl_rows = validate_m2()
+    bl_rows = _validate_observer()
     native_rows = run_native_observer_checks()
     rows = {}
     for prefix, source in (("bl", bl_rows), ("cpp", native_rows)):

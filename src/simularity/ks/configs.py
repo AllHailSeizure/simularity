@@ -1,4 +1,4 @@
-"""Exact axial cameras that sit beside the milestone-1 C0–C9 presets.
+"""Exact axial cameras that sit beside the Boyer–Lindquist C0–C9 presets.
 
 ``C7_axial`` is the planning view that C7 only approximates: the same
 spin, radius and field of view, with the observer on the north spin axis.

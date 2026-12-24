@@ -102,7 +102,7 @@ def direction_cosines(
 
     ``n_θ²`` may be negative when the constants are not visible at ``θ_o``.
     ``n_r`` is the positive square root when the photon is in the forward
-    image (the milestone-1 field of view).
+    camera field of view.
     """
     sin_th = math.sin(theta_o)
     cos_th = math.cos(theta_o)

@@ -1,7 +1,7 @@
 """Independent native C++20 validation against R1–R5, V1–V13, #18 and #34.
 
 ``python3 -m simularity.ks.native_validate`` runs the reference checks, scores the
-native tracer on the milestone-1 cameras, repeats the moving-observer
+native tracer on the Boyer–Lindquist camera presets, repeats the moving-observer
 suite on Cartesian native traces, and finishes with
 ``python3 -m simularity.ks.validate --backend cpp``.
 """
@@ -47,7 +47,7 @@ from simularity.ks.axial import observer_for_configuration, pinhole_view
 from simularity.ks.backend import BACKEND_CPP, native_module, trace_observer
 from simularity.ks.camera import CartesianObserver
 from simularity.ks.render import render, trace
-from simularity.ks.validate import validate as validate_m3
+from simularity.ks.validate import validate as _validate_cross_chart
 from simularity.reference.kerr import sky_pinhole
 from simularity.reference.schwarzschild import sky_direction
 from simularity.reference.validation import run_reference
@@ -76,7 +76,7 @@ def _camera(cfg) -> CartesianObserver:
 
 
 def _native_camera(cfg):
-    """Native C++ camera for a milestone configuration."""
+    """Native C++ camera for a Boyer–Lindquist camera preset."""
     native = native_module()
     model = "static" if cfg.M != 0.0 else "zamo"
     return native.CartesianObserver.from_bl(
@@ -769,7 +769,7 @@ def run_native_validation(*, fast_cross_chart: bool = False, image_size: int = 3
         print(f"{'PASS' if passed else 'FAIL'}  #18  {name:40}  {value:.6g} (limit {limit:g})", flush=True)
 
     print("Native #34 cross-chart validation", flush=True)
-    m3_report = validate_m3(fast=fast_cross_chart, backend=BACKEND_CPP)
+    m3_report = _validate_cross_chart(fast=fast_cross_chart, backend=BACKEND_CPP)
     print(f"{'PASS' if m3_report.passed else 'FAIL'}  #34  backend=cpp  failures={len(m3_report.failures)}", flush=True)
     for key, value in m3_report.worst.items():
         print(f"      worst {key}: {value:.6g}", flush=True)

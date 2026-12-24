@@ -4,7 +4,7 @@ Classification uses the roots of ``R(r)`` and the sign of the radial momentum
 in the backward tracing direction. It does not look at where an integration
 stopped.
 
-For every milestone-1 pinhole pixel the backward ray moves inward. An inward
+For every Boyer–Lindquist pinhole pixel the backward ray moves inward. An inward
 ray with an exterior turning point scatters there and escapes; an inward ray
 with no turning point between the observer and the outer horizon is captured.
 ``η < 0`` has no exterior root, so those inward pixels are captured.

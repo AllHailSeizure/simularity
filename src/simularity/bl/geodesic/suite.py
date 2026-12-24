@@ -1419,7 +1419,7 @@ def _write(report: Report, images: dict):
     LOGS.mkdir(parents=True, exist_ok=True)
     failures = report.failures()
     lines = [
-        "# Milestone 1 validation",
+        "# Boyer–Lindquist validation",
         "",
         f"Failures: {len(failures)}",
         "",

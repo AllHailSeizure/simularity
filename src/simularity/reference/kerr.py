@@ -490,7 +490,7 @@ def _advance_polar(a, E, L, Q, mu0, direction, s_total, sin0):
         repeated = abs(slope) <= mp.mpf(10) ** (-(mp.mp.dps - 6)) * slope_scale
         if kind in ("fixed", "equatorial") or (kind == "oscillatory" and repeated):
             if sin0 == 0:
-                raise ReferenceError("constant latitude on the axis is outside milestone 1")
+                raise ReferenceError("constant-latitude trajectories on the axis are unsupported")
             return mu0, mp.acos(mu0), s_total / (sin0 * sin0), 0
         if kind == "separatrix":
             # Released at the outer root, the ray falls toward the equator.
