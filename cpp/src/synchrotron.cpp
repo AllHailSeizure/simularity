@@ -3,6 +3,7 @@
 #include "simularity/transfer_units.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <initializer_list>
 #include <limits>
@@ -14,6 +15,9 @@ namespace {
 constexpr double kLeungMidCoeff = 1.88774862536338699328;  // 2^{11/12}
 constexpr double kExpCutoff = 700.0;
 constexpr double kPlanckRjSwitch = 1.0e-5;
+constexpr double kEulerGamma = 0.57721566490153286060651209;
+constexpr double kPi = 3.14159265358979323846;
+constexpr int kBesselQuadOrder = 48;
 
 double leung_prefactor() {
     return std::sqrt(2.0) * 3.14159265358979323846 * kEEsu * kEEsu / (3.0 * kCCmS);
@@ -43,7 +47,126 @@ double asymptotic_scaled_k2(double x) {
             break;
         }
     }
-    return std::sqrt(3.14159265358979323846 / (2.0 * x)) * sum;
+    return std::sqrt(kPi / (2.0 * x)) * sum;
+}
+
+double bessel_i0(double x) {
+    const double y = 0.25 * x * x;
+    double term = 1.0;
+    double sum = 1.0;
+    for (int k = 1; k <= 80; ++k) {
+        term *= y / (static_cast<double>(k) * static_cast<double>(k));
+        sum += term;
+        if (term < 1.0e-18 * sum) {
+            break;
+        }
+    }
+    return sum;
+}
+
+double bessel_i1(double x) {
+    const double y = 0.25 * x * x;
+    double term = 0.5 * x;
+    double sum = term;
+    for (int k = 1; k <= 80; ++k) {
+        term *= y / (static_cast<double>(k) * static_cast<double>(k + 1));
+        sum += term;
+        if (std::fabs(term) < 1.0e-18 * std::fabs(sum)) {
+            break;
+        }
+    }
+    return sum;
+}
+
+double bessel_k0_series(double x) {
+    const double y = 0.25 * x * x;
+    double term = 1.0;
+    double harmonic = 0.0;
+    double sum = 0.0;
+    for (int k = 1; k <= 80; ++k) {
+        term *= y / (static_cast<double>(k) * static_cast<double>(k));
+        harmonic += 1.0 / static_cast<double>(k);
+        const double piece = harmonic * term;
+        sum += piece;
+        if (std::fabs(piece) < 1.0e-18) {
+            break;
+        }
+    }
+    return -(std::log(0.5 * x) + kEulerGamma) * bessel_i0(x) + sum;
+}
+
+double bessel_k1_series(double x) {
+    const double y = 0.25 * x * x;
+    double term = 1.0;
+    double sum = (1.0 - 2.0 * kEulerGamma) * term;
+    double harmonic = 0.0;
+    for (int k = 1; k <= 80; ++k) {
+        term *= y / (static_cast<double>(k) * static_cast<double>(k + 1));
+        harmonic += 1.0 / static_cast<double>(k);
+        const double harmonic_next = harmonic + 1.0 / static_cast<double>(k + 1);
+        sum += (-2.0 * kEulerGamma + harmonic + harmonic_next) * term;
+        if (std::fabs(term) < 1.0e-18) {
+            break;
+        }
+    }
+    return 1.0 / x + std::log(0.5 * x) * bessel_i1(x) - 0.25 * x * sum;
+}
+
+double scaled_bessel_k2_series(double x) {
+    const double k0 = bessel_k0_series(x);
+    const double k1 = bessel_k1_series(x);
+    return std::exp(x) * (k0 + 2.0 * k1 / x);
+}
+
+struct GaussLegendre {
+    std::array<double, kBesselQuadOrder> nodes{};
+    std::array<double, kBesselQuadOrder> weights{};
+};
+
+const GaussLegendre& bessel_quadrature_rule() {
+    static const GaussLegendre rule = [] {
+        GaussLegendre table;
+        constexpr int n = kBesselQuadOrder;
+        for (int i = 0; i < n; ++i) {
+            double z = std::cos(kPi * (static_cast<double>(i) + 0.75) / (static_cast<double>(n) + 0.5));
+            double pp = 0.0;
+            for (int iter = 0; iter < 20; ++iter) {
+                double p1 = 1.0;
+                double p2 = 0.0;
+                for (int j = 1; j <= n; ++j) {
+                    const double p3 = p2;
+                    p2 = p1;
+                    p1 = ((2.0 * static_cast<double>(j) - 1.0) * z * p2
+                          - (static_cast<double>(j) - 1.0) * p3)
+                        / static_cast<double>(j);
+                }
+                pp = static_cast<double>(n) * (z * p1 - p2) / (z * z - 1.0);
+                const double z_prev = z;
+                z = z_prev - p1 / pp;
+                if (std::fabs(z - z_prev) < 1.0e-15) {
+                    break;
+                }
+            }
+            table.nodes[static_cast<std::size_t>(i)] = z;
+            table.weights[static_cast<std::size_t>(i)] = 2.0 / ((1.0 - z * z) * pp * pp);
+        }
+        return table;
+    }();
+    return rule;
+}
+
+double scaled_bessel_k2_quadrature(double x) {
+    // e^x K_2(x) = \int_0^\infty exp(-x (cosh t - 1)) cosh(2t) dt
+    const double tmax = std::acosh(1.0 + 45.0 / x) + 1.0;
+    const double half = 0.5 * tmax;
+    const GaussLegendre& rule = bessel_quadrature_rule();
+    double sum = 0.0;
+    for (int i = 0; i < kBesselQuadOrder; ++i) {
+        const double t = half * (rule.nodes[static_cast<std::size_t>(i)] + 1.0);
+        sum += rule.weights[static_cast<std::size_t>(i)] * std::exp(-x * (std::cosh(t) - 1.0))
+            * std::cosh(2.0 * t);
+    }
+    return sum * half;
 }
 
 double log_bessel_k2_inverse(double theta_e) {
@@ -79,14 +202,14 @@ double scaled_bessel_k2(double x) {
     if (!(x > 0.0) || !std::isfinite(x)) {
         throw std::invalid_argument("Bessel argument must be positive and finite");
     }
-    if (x < 600.0) {
-        const double k2 = std::cyl_bessel_k(2.0, x);
-        if (k2 > 0.0 && std::isfinite(k2)) {
-            const double scaled = k2 * std::exp(x);
-            if (std::isfinite(scaled) && scaled > 0.0) {
-                return scaled;
-            }
-        }
+    // libc++ on AppleClang does not provide std::cyl_bessel_k, so the scaled
+    // K_2 path stays portable: series for small x, quadrature at moderate x,
+    // and the asymptotic expansion in the cold tail.
+    if (x < 2.0) {
+        return scaled_bessel_k2_series(x);
+    }
+    if (x < 40.0) {
+        return scaled_bessel_k2_quadrature(x);
     }
     return asymptotic_scaled_k2(x);
 }

@@ -152,7 +152,9 @@ int main() {
         const double k2_scaled = scaled_bessel_k2(1.0 / theta_e);
         check(k2_scaled > 0.0 && std::isfinite(k2_scaled), "scaled K2 is finite at Theta_e = 20");
         check_rel(scaled_bessel_k2(1.0), 4.416770052333411, 1e-12, "scaled K2 matches the Theta_e = 1 normalisation");
-        check(std::isfinite(scaled_bessel_k2(500.0)), "scaled K2 stays finite in the cold tail");
+        check_rel(scaled_bessel_k2(0.05), 840.4925105049377, 1e-12, "scaled K2 matches the Theta_e = 20 series regime");
+        check_rel(scaled_bessel_k2(20.0), 0.30708742635125486, 1e-12, "scaled K2 matches the cold Theta_e = 0.05 quadrature regime");
+        check_rel(scaled_bessel_k2(500.0), 0.05626028311071674, 1e-12, "scaled K2 stays finite and accurate in the cold tail");
         const double cold_j = thermal_synchrotron_emissivity(
             20.0 * (2.0 / 9.0) * cyclotron_frequency_hz(20.0) * 0.002 * 0.002 * 0.8,
             1.0e4,
