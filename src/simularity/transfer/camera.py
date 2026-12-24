@@ -1,0 +1,218 @@
+"""Far-field image formation for volumetric transfer.
+
+Gold et al. (2020) place a stationary camera at ``r_o = 1000 M`` with a
+``30 M × 30 M`` field of view. Pixel centres are laid out in that
+impact-parameter window and mapped onto Simularity's pinhole camera.
+A more distant camera, ``r_o ~ 10^4 M``, is available so finite-distance
+error can be checked independently of the published 1000 M setup.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
+
+import numpy as np
+
+from simularity.bl.observer.observer import Event
+from simularity.disc.observables import pixel_solid_angle
+from simularity.ks.camera import CartesianObserver, pinhole_view
+from simularity.ks.geometry import Geometry
+from simularity.transfer.gold2020 import (
+    GOLD_CAMERA_RADIUS_M,
+    GOLD_FAR_CAMERA_RADIUS_M,
+    GOLD_FOV_M,
+    GOLD_HORIZON_GAP_M,
+    GOLD_SPIN_INCLINATION_DEG,
+    gold_medium,
+    gold_test,
+)
+from simularity.transfer.integrator import (
+    DEFAULT_ATOL,
+    DEFAULT_RTOL,
+    DEFAULT_TAU_CUT,
+    integrate_ray,
+    launch_state,
+)
+from simularity.transfer.units import (
+    GOLD_DISTANCE_CM,
+    GOLD_MASS_CM,
+    GOLD_NU_OBS_HZ,
+    jansky_from_cgs,
+)
+
+
+@dataclass(frozen=True)
+class TransferImage:
+    """Stokes I image, optical depth and integrated flux."""
+
+    intensity_nu: np.ndarray
+    optical_depth: np.ndarray
+    solid_angle: np.ndarray
+    flux_cgs: float
+    flux_jy: float
+    camera_radius: float
+    fov_m: float
+    nu_obs_hz: float
+
+
+def far_field_observer(
+    geometry: Geometry,
+    camera_radius: float,
+    inclination_deg: float,
+    *,
+    phi: float = 0.0,
+    model: str = "static",
+) -> CartesianObserver:
+    """Stationary camera at finite radius, including the far-field regime."""
+    if camera_radius < 100.0 * geometry.M:
+        raise ValueError("far-field camera radius must be at least 100 geometric mass units")
+    theta = math.radians(inclination_deg)
+    event = Event(geometry.M, geometry.a, camera_radius, theta, phi, geometry.charge)
+    return CartesianObserver.from_bl(event, model)
+
+
+def impact_parameter_grid(
+    size: int, fov_m: float, camera_radius: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float, float]:
+    """Pinhole ``(x, y)`` whose asymptotic window spans ``fov_m × fov_m``.
+
+    At large camera radius the local pinhole coordinate satisfies
+    ``b ≈ r_o x``. The returned solid angles are the true pinhole measures.
+    """
+    if size < 1:
+        raise ValueError("image size must be positive")
+    if fov_m <= 0.0 or camera_radius <= 0.0:
+        raise ValueError("field of view and camera radius must be positive")
+    half = 0.5 * fov_m
+    edges = np.linspace(-half, half, size + 1)
+    centres = 0.5 * (edges[:-1] + edges[1:])
+    alpha, beta = np.meshgrid(centres, centres[::-1])
+    x = alpha / camera_radius
+    y = beta / camera_radius
+    dx = (fov_m / size) / camera_radius
+    dy = dx
+    omega = pixel_solid_angle(x, y, dx, dy)
+    return x, y, omega, dx, dy
+
+
+def _trace_pixel(payload):
+    """Worker entry: one camera pixel. Kept top-level so processes can pickle it."""
+    observer, medium, x, y, r_g_cm, nu_obs_hz, tau_cut, rtol, atol = payload
+    geometry = observer.geometry
+    camera_radius = observer.r
+    r_stop = 0.0 if geometry.flat else geometry.outer_horizon() + GOLD_HORIZON_GAP_M * geometry.M
+    direction = pinhole_view(float(x), float(y))
+    state0 = launch_state(observer, direction)
+    r_emit = getattr(medium, "r_max", None)
+    if r_emit is not None:
+        r_emit = float(r_emit) * geometry.M
+    ray = integrate_ray(
+        geometry,
+        state0,
+        observer.u,
+        medium,
+        r_g_cm=r_g_cm,
+        nu_obs_hz=nu_obs_hz,
+        r_obs=camera_radius,
+        r_stop=r_stop,
+        r_escape=camera_radius,
+        tau_cut=tau_cut,
+        rtol=rtol,
+        atol=atol,
+        r_emit=r_emit,
+    )
+    return ray.intensity_nu, ray.optical_depth
+
+
+def render_medium_image(
+    observer: CartesianObserver,
+    medium,
+    *,
+    size: int,
+    fov_m: float,
+    r_g_cm: float,
+    distance_cm: float,
+    nu_obs_hz: float,
+    tau_cut: float = DEFAULT_TAU_CUT,
+    rtol: float = DEFAULT_RTOL,
+    atol: float = DEFAULT_ATOL,
+    workers: int | None = None,
+) -> TransferImage:
+    """Render Stokes I and integrate ``F_ν = Σ I_ν ΔΩ``."""
+    if distance_cm <= 0.0:
+        raise ValueError("distance must be positive")
+    geometry = observer.geometry
+    camera_radius = observer.r
+    xs, ys, omega_local, _dx, _dy = impact_parameter_grid(size, fov_m, camera_radius)
+    intensity = np.zeros((size, size), dtype=float)
+    tau = np.zeros((size, size), dtype=float)
+    jobs = [
+        (observer, medium, float(xs[j, i]), float(ys[j, i]), r_g_cm, nu_obs_hz, tau_cut, rtol, atol)
+        for j in range(size)
+        for i in range(size)
+    ]
+    if workers is None:
+        workers = max(1, os.cpu_count() or 1)
+    if workers < 1:
+        raise ValueError("workers must be positive")
+    if workers == 1 or len(jobs) == 1:
+        results = [_trace_pixel(job) for job in jobs]
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(_trace_pixel, jobs, chunksize=1))
+    for index, (intensity_nu, optical_depth) in enumerate(results):
+        j, i = divmod(index, size)
+        intensity[j, i] = intensity_nu
+        tau[j, i] = optical_depth
+    # The finite camera records local solid angles ΔΩ. The sky solid angle
+    # of the same pixel at distance D is ΔΩ × ((r_o / M) r_g / D)².
+    sky_scale = ((camera_radius / geometry.M) * r_g_cm / distance_cm) ** 2
+    flux_cgs = float(np.sum(intensity * omega_local) * sky_scale)
+    return TransferImage(
+        intensity_nu=intensity,
+        optical_depth=tau,
+        solid_angle=omega_local,
+        flux_cgs=flux_cgs,
+        flux_jy=jansky_from_cgs(flux_cgs),
+        camera_radius=camera_radius,
+        fov_m=fov_m,
+        nu_obs_hz=nu_obs_hz,
+    )
+
+
+def render_gold_test(
+    index: int,
+    *,
+    size: int = 16,
+    camera_radius: float = GOLD_CAMERA_RADIUS_M,
+    fov_m: float = GOLD_FOV_M,
+    tau_cut: float = DEFAULT_TAU_CUT,
+    rtol: float = DEFAULT_RTOL,
+    atol: float = DEFAULT_ATOL,
+    workers: int | None = None,
+) -> TransferImage:
+    """Render one Gold analytic test at the published mass, distance and frequency."""
+    spec = gold_test(index)
+    observer = far_field_observer(
+        spec.geometry(), camera_radius, GOLD_SPIN_INCLINATION_DEG, model="static"
+    )
+    return render_medium_image(
+        observer,
+        gold_medium(index),
+        size=size,
+        fov_m=fov_m,
+        r_g_cm=GOLD_MASS_CM,
+        distance_cm=GOLD_DISTANCE_CM,
+        nu_obs_hz=GOLD_NU_OBS_HZ,
+        tau_cut=tau_cut,
+        rtol=rtol,
+        atol=atol,
+        workers=workers,
+    )
+
+
+def gold_far_camera_radius() -> float:
+    return GOLD_FAR_CAMERA_RADIUS_M
