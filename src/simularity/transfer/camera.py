@@ -108,8 +108,11 @@ def _trace_pixel(payload):
     direction = pinhole_view(float(x), float(y))
     state0 = launch_state(observer, direction)
     r_emit = getattr(medium, "r_max", None)
+    mass_geom = geometry.M if geometry.M > 0.0 else 1.0
     if r_emit is not None:
-        r_emit = float(r_emit) * geometry.M
+        r_emit = float(r_emit) * mass_geom
+    # A far-field round trip is about 2 r_o; keep a margin for lensed paths.
+    lam_max = max(2.0e4, 4.0 * camera_radius)
     ray = integrate_ray(
         geometry,
         state0,
@@ -123,8 +126,13 @@ def _trace_pixel(payload):
         tau_cut=tau_cut,
         rtol=rtol,
         atol=atol,
+        lam_max=lam_max,
         r_emit=r_emit,
     )
+    if ray.stop in {"affine_limit", "solver_failure"}:
+        raise RuntimeError(
+            f"camera ray at ({x}, {y}) stopped with {ray.stop} before capture or escape"
+        )
     return ray.intensity_nu, ray.optical_depth
 
 

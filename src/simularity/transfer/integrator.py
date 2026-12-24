@@ -318,7 +318,16 @@ def integrate_ray(
             max_step=chunk,
         )
         if solution.status < 0 or solution.y.size == 0:
-            stop = "solver_failure"
+            # Backward Kerr–Schild momenta diverge as a captured ray approaches
+            # r₊. If the solver cannot take another step already at the horizon
+            # gap, classify the ray as captured rather than incomplete.
+            if (
+                not geometry.flat
+                and radius <= r_stop + 1.0e-3 * max(geometry.M, 1.0)
+            ):
+                stop = "capture"
+            else:
+                stop = "solver_failure"
             break
         t_samples = solution.t
         for index in range(len(t_samples) - 1):

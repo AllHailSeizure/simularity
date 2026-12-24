@@ -244,6 +244,48 @@ def test_flat_image_flux_uses_unit_geometric_mass():
     assert image.flux_jy == pytest.approx(0.0)
 
 
+class _BoundedFlatMedium(_ConstantMedium):
+    r_max = 20.0
+
+
+def test_flat_medium_keeps_positive_emission_cutoff():
+    geometry = Geometry(0.0, 0.0, 0.0)
+    observer = far_field_observer(geometry, 100.0, 60.0)
+    image = render_medium_image(
+        observer,
+        _BoundedFlatMedium(j_nu=1.0e-4, alpha_nu=0.0),
+        size=2,
+        fov_m=10.0,
+        r_g_cm=1.0,
+        distance_cm=100.0,
+        nu_obs_hz=1.0,
+        workers=1,
+    )
+    assert image.intensity_nu.max() > 0.0
+    assert image.flux_jy > 0.0
+
+
+def test_distant_camera_ray_reaches_escape():
+    geometry = gold_test(2).geometry()
+    observer = far_field_observer(geometry, 30000.0, 60.0)
+    state0 = launch_state(observer, pinhole_view(0.0, 0.0))
+    ray = integrate_ray(
+        geometry,
+        state0,
+        observer.u,
+        gold_medium(2),
+        r_g_cm=GOLD_MASS_CM,
+        nu_obs_hz=GOLD_NU_OBS_HZ,
+        r_obs=30000.0,
+        r_stop=geometry.outer_horizon() + 1.0e-4,
+        r_escape=30000.0,
+        lam_max=max(2.0e4, 4.0 * 30000.0),
+        r_emit=80.0,
+    )
+    assert ray.stop in {"escape", "capture", "tau_cut"}
+    assert ray.intensity_nu > 0.0
+
+
 def test_escape_clips_transfer_at_the_camera_sphere():
     """A uniform flat medium must not accumulate past the escape radius."""
     geometry = Geometry(0.0, 0.0, 0.0)
