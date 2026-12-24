@@ -56,6 +56,12 @@ class DiscHit:
     direct image, ``1`` the first lensed underside, and ``2+`` higher-order
     photon-ring images. A miss leaves ``r``, ``phi``, ``g`` and ``mu_em``
     unset.
+
+    ``g_inf`` is the exact asymptotic Killing redshift ``E / (-k·u_em)``
+    from the photon's conserved Killing energy ``E = -p_T``. Unlike ``g``
+    it carries no finite-``r_o`` observer factor. It defaults to ``None``
+    only so pre-M6 positional constructions keep working; both backends
+    always set it on a hit.
     """
 
     hit: bool
@@ -64,6 +70,7 @@ class DiscHit:
     g: float | None
     mu_em: float | None
     order: int
+    g_inf: float | None = None
 
 
 def _miss(order: int) -> DiscHit:
@@ -321,9 +328,12 @@ def _hit_from_state(
         raise RuntimeError("disc emission energy vanished")
     g = k_u_obs / k_u_disc
     e_em = -k_u_disc
+    # Asymptotic Killing redshift g_inf = E / e_em with E = -p_T conserved
+    # along the full Kerr geodesic; no finite-r_o observer factor is removed.
+    g_inf = -float(p_cov[0]) / e_em
     mu_em = abs(float(p_cov[3])) / e_em
     mu_em = min(1.0, max(0.0, mu_em))
-    return DiscHit(True, radius, bl.phi, g, mu_em, order)
+    return DiscHit(True, radius, bl.phi, g, mu_em, order, g_inf)
 
 
 def _future_radial_velocity(geometry: Geometry, state: np.ndarray) -> float:
@@ -392,7 +402,7 @@ def _equatorial_radial_hit(
         state = state.copy()
         state[3] = 0.0
         hit = _hit_from_state(observer, disc, state, 0, state0[4:])
-        return DiscHit(True, edge, hit.phi, hit.g, hit.mu_em, hit.order)
+        return DiscHit(True, edge, hit.phi, hit.g, hit.mu_em, hit.order, hit.g_inf)
     # A turning equatorial ray can reverse before the disc. Count that as a
     # miss; the opaque annulus was never entered.
     _ = dr_future
@@ -545,6 +555,7 @@ def _disc_hit_from_payload(payload: dict) -> DiscHit:
     hit = bool(payload["hit"])
     if not hit:
         return DiscHit(False, None, None, None, None, int(payload["order"]))
+    g_inf = payload.get("g_inf")
     return DiscHit(
         True,
         float(payload["r"]),
@@ -552,6 +563,7 @@ def _disc_hit_from_payload(payload: dict) -> DiscHit:
         float(payload["g"]),
         float(payload["mu_em"]),
         int(payload["order"]),
+        None if g_inf is None else float(g_inf),
     )
 
 

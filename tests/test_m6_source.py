@@ -1,0 +1,203 @@
+"""M6.3 source-model component tests (absorption, continuum, lines)."""
+
+import numpy as np
+import pytest
+from scipy.integrate import quad
+
+from simularity.disc.observables import DiscHitMap
+from simularity.xmm.source import (
+    SourceModel,
+    SourceParameters,
+    _absorbed_power_law_binned,
+    gaussian_line_binned,
+    neutral_transmission,
+    partial_covering_transmission,
+    photoelectric_sigma_cm2,
+    power_law_binned,
+)
+from simularity.xmm.units import FE_KA_REST_KEV, PhysicalBridge
+
+
+def test_mm83_cross_section_table_values():
+    # sigma(E) = (c0 + c1 E + c2 E^2) E^-3 x 1e-24 per range.
+    assert photoelectric_sigma_cm2(np.array([1.0]))[0] == pytest.approx(
+        (120.6 + 169.3 - 47.7) * 1e-24, rel=1e-12
+    )
+    assert photoelectric_sigma_cm2(np.array([5.0]))[0] == pytest.approx(
+        (433.9 - 2.4 * 5.0 + 0.75 * 25.0) / 125.0 * 1e-24, rel=1e-12
+    )
+    # Outside the 0.03-10 keV table the cross-section is zero.
+    assert photoelectric_sigma_cm2(np.array([0.01, 20.0])).tolist() == [0.0, 0.0]
+
+
+def test_neutral_transmission_limits():
+    energy = np.array([0.5, 1.0, 5.0])
+    assert np.allclose(neutral_transmission(energy, 0.0), 1.0)
+    low = neutral_transmission(energy, 1.0e22)
+    high = neutral_transmission(energy, 1.0e24)
+    assert np.all(low <= 1.0) and np.all(low >= 0.0)
+    assert np.all(high <= low)
+    # Absorption falls with energy.
+    assert low[0] < low[1] < low[2]
+    with pytest.raises(ValueError, match="N_H"):
+        neutral_transmission(energy, -1.0)
+
+
+def test_partial_covering_transmission():
+    energy = np.array([1.0, 5.0])
+    assert np.allclose(partial_covering_transmission(energy, 1.0e24, 0.0), 1.0)
+    assert np.allclose(
+        partial_covering_transmission(energy, 1.0e24, 1.0),
+        neutral_transmission(energy, 1.0e24),
+    )
+    half = partial_covering_transmission(energy, 1.0e23, 0.5)
+    full = neutral_transmission(energy, 1.0e23)
+    assert np.allclose(half, 0.5 + 0.5 * full)
+    with pytest.raises(ValueError, match="0 <= f <= 1"):
+        partial_covering_transmission(energy, 1.0e20, 1.5)
+
+
+def test_power_law_binned_exact():
+    edges = np.array([1.0, 2.0, 4.0, 8.0])
+    gamma, k_cont = 1.9, 3.0e-3
+    binned = power_law_binned(edges, gamma, k_cont)
+    for index, (lo, hi) in enumerate(zip(edges[:-1], edges[1:])):
+        expected, _ = quad(lambda e: k_cont * e**-gamma, lo, hi, epsabs=0.0, epsrel=1e-13)
+        assert binned[index] == pytest.approx(expected, rel=1e-12)
+    # gamma = 1 logarithmic case.
+    log_bins = power_law_binned(edges, 1.0, k_cont)
+    assert log_bins[0] == pytest.approx(k_cont * np.log(2.0), rel=1e-14)
+    with pytest.raises(ValueError, match="non-negative"):
+        power_law_binned(edges, gamma, -1.0)
+
+
+def test_gaussian_line_binned_conserves_norm():
+    edges = np.linspace(4.0, 9.0, 501)
+    norm = 2.0e-4
+    binned = gaussian_line_binned(edges, 6.4, 0.05, norm)
+    # norm is the integrated line photon flux; the grid covers +/-25 sigma.
+    assert np.sum(binned) == pytest.approx(norm, rel=1e-10)
+    peak = np.argmax(binned)
+    centre = 0.5 * (edges[peak] + edges[peak + 1])
+    assert centre == pytest.approx(6.4, abs=0.01)
+
+
+def test_absorbed_power_law_matches_quadrature():
+    edges = np.linspace(2.0, 10.0, 33)
+    gamma, k_cont, n_h = 1.9, 1.0e-3, 5.0e21
+    binned = _absorbed_power_law_binned(
+        edges, gamma, k_cont, lambda e: neutral_transmission(e, n_h)
+    )
+    for index in (0, 10, 31):
+        expected, _ = quad(
+            lambda e: k_cont * e**-gamma * neutral_transmission(e, n_h),
+            edges[index],
+            edges[index + 1],
+            epsabs=0.0,
+            epsrel=1e-10,
+        )
+        assert binned[index] == pytest.approx(expected, rel=1e-6)
+
+
+def _toy_hit_map(shape=(4, 4), camera_radius=100.0):
+    """Small hand-built map with a g_inf gradient for line-profile checks."""
+    hit = np.ones(shape, dtype=bool)
+    g_inf = np.linspace(0.6, 1.0, shape[0] * shape[1]).reshape(shape)
+    return DiscHitMap(
+        hit=hit,
+        r=np.full(shape, 8.0),
+        phi=np.zeros(shape),
+        g=np.full(shape, 0.8),
+        mu_em=np.ones(shape),
+        order=np.zeros(shape, dtype=np.int64),
+        x=np.zeros(shape),
+        y=np.zeros(shape),
+        delta_omega=np.full(shape, 1.0e-6),
+        fov=0.1,
+        g_inf=g_inf,
+        camera_radius=camera_radius,
+    )
+
+
+def _toy_model(**overrides):
+    bridge = PhysicalBridge(3.0e6, 33.0, 0.00775)
+    options = {"bridge": bridge, "hit_map": _toy_hit_map()}
+    options.update(overrides)
+    return SourceModel(**options)
+
+
+def test_line_profile_normalized_to_k_line():
+    model = _toy_model()
+    edges = np.linspace(0.5, 10.0, 400)
+    params = SourceParameters(k_line=3.0e-4, n_h=0.0)
+    line = model.line_profile_binned(edges, params)
+    # n_h = 0: absorbed total equals k_line exactly.
+    assert np.sum(line) == pytest.approx(3.0e-4, rel=1e-12)
+    # Finite n_h reduces the total below k_line.
+    absorbed = model.line_profile_binned(edges, SourceParameters(k_line=3.0e-4, n_h=1.0e22))
+    assert 0.0 < np.sum(absorbed) < 3.0e-4
+
+
+def test_line_profile_scales_linearly_with_k_line():
+    model = _toy_model()
+    edges = np.linspace(0.5, 10.0, 400)
+    params = SourceParameters(k_line=1.0e-4, n_h=1.0e21)
+    doubled = model.line_profile_binned(edges, SourceParameters(k_line=2.0e-4, n_h=1.0e21))
+    base = model.line_profile_binned(edges, params)
+    assert np.allclose(doubled, 2.0 * base, rtol=1e-14)
+
+
+def test_line_profile_zero_when_no_flux():
+    model = _toy_model()
+    edges = np.linspace(0.5, 10.0, 400)
+    assert np.allclose(
+        model.line_profile_binned(edges, SourceParameters(k_line=0.0)), 0.0
+    )
+
+
+def test_narrow_core_at_host_redshift():
+    model = _toy_model()
+    z = model.bridge.redshift
+    edges = np.linspace(5.5, 7.0, 601)
+    params = SourceParameters(k_line=0.0, k_cont=0.0, k_narrow=1.0e-4, sigma_narrow=0.02)
+    components = model.components_binned(edges, params)
+    narrow = components["narrow"]
+    assert np.sum(narrow) > 0.0
+    peak = np.argmax(narrow)
+    centre = 0.5 * (edges[peak] + edges[peak + 1])
+    assert centre == pytest.approx(FE_KA_REST_KEV / (1.0 + z), abs=0.005)
+    # No GR broadening: essentially all flux within +/- 3 sigma.
+    mu = FE_KA_REST_KEV / (1.0 + z)
+    window = (edges[:-1] >= mu - 0.06) & (edges[1:] <= mu + 0.06)
+    assert np.sum(narrow[window]) / np.sum(narrow) > 0.99
+
+
+def test_components_sum_and_absorption_order():
+    model = _toy_model(use_partial_covering=True)
+    edges = np.linspace(2.0, 10.0, 200)
+    params = SourceParameters(
+        k_line=1.0e-4, k_cont=1.0e-3, k_narrow=5.0e-5, n_h=4.0e20,
+        n_h_pc=1.0e23, f_cover=0.4,
+    )
+    components = model.components_binned(edges, params)
+    total = model.binned_photon_flux(edges, params)
+    assert np.allclose(
+        total, components["line"] + components["continuum"] + components["narrow"]
+    )
+    # Partial covering suppresses the soft continuum more than the hard.
+    soft = edges[:-1] < 3.0
+    hard = edges[:-1] > 8.0
+    plain = _toy_model(use_partial_covering=False).components_binned(
+        edges, SourceParameters(k_cont=1.0e-3, n_h=4.0e20)
+    )["continuum"]
+    ratio_covered = components["continuum"] / plain
+    assert np.max(ratio_covered[soft]) < np.min(ratio_covered[hard])
+    assert np.all(ratio_covered >= 0.6 - 1e-12)  # 1 - f_cover floor
+
+
+def test_source_model_requires_g_inf():
+    hit_map = _toy_hit_map()
+    hit_map = DiscHitMap(**{**hit_map.__dict__, "g_inf": None})
+    model = SourceModel(bridge=PhysicalBridge(3.0e6, 33.0, 0.00775), hit_map=hit_map)
+    with pytest.raises(ValueError, match="g_inf"):
+        model.binned_photon_flux(np.linspace(1.0, 10.0, 50), SourceParameters())

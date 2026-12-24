@@ -98,6 +98,13 @@ int main() {
             const double expected =
                 std::sqrt(1.0 - 3.0 / *hit.r) / std::sqrt(1.0 - 2.0 / 50.0);
             check_near(*hit.g, expected, 2e-12, "face-on Schwarzschild redshift");
+            check(hit.g_inf.has_value(), "asymptotic redshift is set");
+            if (hit.g_inf.has_value()) {
+                check_near(
+                    *hit.g_inf, std::sqrt(1.0 - 3.0 / *hit.r), 2e-12,
+                    "face-on Schwarzschild asymptotic redshift"
+                );
+            }
             check(*hit.mu_em >= 0.0 && *hit.mu_em <= 1.0, "mu_em lies in [0, 1]");
         }
     }
