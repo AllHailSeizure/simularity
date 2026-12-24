@@ -25,6 +25,7 @@ from simularity.transfer.gold2020 import (
     GOLD_FAR_CAMERA_RADIUS_M,
     GOLD_FOV_M,
     GOLD_HORIZON_GAP_M,
+    GOLD_PRODUCTION_SIZE,
     GOLD_SPIN_INCLINATION_DEG,
     gold_medium,
     gold_test,
@@ -169,7 +170,9 @@ def render_medium_image(
         tau[j, i] = optical_depth
     # The finite camera records local solid angles ΔΩ. The sky solid angle
     # of the same pixel at distance D is ΔΩ × ((r_o / M) r_g / D)².
-    sky_scale = ((camera_radius / geometry.M) * r_g_cm / distance_cm) ** 2
+    # Flat space uses the same unit geometric mass as the affine conversion.
+    mass_geom = geometry.M if geometry.M > 0.0 else 1.0
+    sky_scale = ((camera_radius / mass_geom) * r_g_cm / distance_cm) ** 2
     flux_cgs = float(np.sum(intensity * omega_local) * sky_scale)
     return TransferImage(
         intensity_nu=intensity,
@@ -186,7 +189,7 @@ def render_medium_image(
 def render_gold_test(
     index: int,
     *,
-    size: int = 16,
+    size: int = GOLD_PRODUCTION_SIZE,
     camera_radius: float = GOLD_CAMERA_RADIUS_M,
     fov_m: float = GOLD_FOV_M,
     tau_cut: float = DEFAULT_TAU_CUT,
@@ -194,7 +197,12 @@ def render_gold_test(
     atol: float = DEFAULT_ATOL,
     workers: int | None = None,
 ) -> TransferImage:
-    """Render one Gold analytic test at the published mass, distance and frequency."""
+    """Render one Gold analytic test at the published mass, distance and frequency.
+
+    The default grid is the published 128² production resolution. Callers
+    that need a cheaper image, including the offline CI tests, pass ``size``
+    explicitly.
+    """
     spec = gold_test(index)
     observer = far_field_observer(
         spec.geometry(), camera_radius, GOLD_SPIN_INCLINATION_DEG, model="static"

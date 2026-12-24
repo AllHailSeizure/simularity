@@ -170,6 +170,51 @@ def _future_outward(geometry: Geometry, state: np.ndarray) -> bool:
         return False
 
 
+def _radius(geometry: Geometry, state: np.ndarray) -> float:
+    return kerr_radius(float(state[1]), float(state[2]), float(state[3]), geometry.a)
+
+
+def _has_escaped(
+    geometry: Geometry,
+    state: np.ndarray,
+    *,
+    lam: float,
+    r_escape: float,
+    start_radius: float,
+    seen_inside: bool,
+) -> bool:
+    """True once a camera ray has returned to the escape sphere."""
+    if lam <= 0.0:
+        return False
+    radius = _radius(geometry, state)
+    if radius < r_escape:
+        return False
+    if seen_inside:
+        return _future_outward(geometry, state)
+    return radius > start_radius + 1e-6 or radius >= r_escape
+
+
+def _escape_fraction(
+    geometry: Geometry,
+    start: np.ndarray,
+    end: np.ndarray,
+    r_escape: float,
+) -> float:
+    """Fraction of a linear substep at which the ray first reaches ``r_escape``."""
+    if _radius(geometry, start) >= r_escape:
+        return 0.0
+    lo = 0.0
+    hi = 1.0
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        sample = (1.0 - mid) * start + mid * end
+        if _radius(geometry, sample) >= r_escape:
+            hi = mid
+        else:
+            lo = mid
+    return hi
+
+
 def _sample_invariants(
     geometry: Geometry,
     medium: TransferMedium,
@@ -249,13 +294,16 @@ def integrate_ray(
         if tau >= tau_cut:
             stop = "tau_cut"
             break
-        if lam > 0.0 and radius >= r_escape and (seen_inside or radius > start_radius + 1e-6):
-            if seen_inside and _future_outward(geometry, state):
-                stop = "escape"
-                break
-            if (not seen_inside) and radius >= r_escape:
-                stop = "escape"
-                break
+        if _has_escaped(
+            geometry,
+            state,
+            lam=lam,
+            r_escape=r_escape,
+            start_radius=start_radius,
+            seen_inside=seen_inside,
+        ):
+            stop = "escape"
+            break
 
         chunk = _max_step(geometry, state)
         t_end = min(lam_max, lam + max(chunk, 1e-6))
@@ -285,18 +333,33 @@ def integrate_ray(
                 b = (sub + 1) / n_sub
                 sa = (1.0 - a) * y0 + a * y1
                 sb = (1.0 - b) * y0 + b * y1
-                mid = 0.5 * (sa + sb)
                 dlam_geom = (b - a) * (t1 - t0)
-                r_mid = kerr_radius(float(mid[1]), float(mid[2]), float(mid[3]), geometry.a)
+                lam_end = t0 + b * (t1 - t0)
+                r_end = _radius(geometry, sb)
+                seen_end = seen_inside or (
+                    r_end < start_radius - 1e-6 * max(geometry.M, 1.0)
+                )
+                escaped = _has_escaped(
+                    geometry,
+                    sb,
+                    lam=lam_end,
+                    r_escape=r_escape,
+                    start_radius=start_radius,
+                    seen_inside=seen_end,
+                )
+                if escaped:
+                    frac = _escape_fraction(geometry, sa, sb, r_escape)
+                    sb = (1.0 - frac) * sa + frac * sb
+                    dlam_geom *= frac
+                    lam_end = t0 + (a + frac * (b - a)) * (t1 - t0)
+                mid = 0.5 * (sa + sb)
+                r_mid = _radius(geometry, mid)
                 if r_emit is not None and r_mid > r_emit:
                     j_inv, alpha_inv = 0.0, 0.0
                 else:
-                    try:
-                        j_inv, alpha_inv, _nu = _sample_invariants(
-                            geometry, medium, mid, observer_u, nu_obs_hz
-                        )
-                    except (ValueError, RuntimeError):
-                        j_inv, alpha_inv = 0.0, 0.0
+                    j_inv, alpha_inv, _nu = _sample_invariants(
+                        geometry, medium, mid, observer_u, nu_obs_hz
+                    )
                 dlam_phys = affine_step_cgs(
                     dlam_geom,
                     r_g_cm=r_g_cm,
@@ -308,21 +371,24 @@ def integrate_ray(
                     intensity, tau, j_inv, alpha_inv, dlam_phys
                 )
                 n_steps += 1
-                r_here = kerr_radius(
-                    float(sb[1]), float(sb[2]), float(sb[3]), geometry.a
-                )
+                r_here = _radius(geometry, sb)
                 r_min = min(r_min, r_here)
                 if r_here < start_radius - 1e-6 * max(geometry.M, 1.0):
                     seen_inside = True
                 if tau >= tau_cut:
                     stop = "tau_cut"
                     state = sb
-                    lam = t0 + b * (t1 - t0)
+                    lam = lam_end
                     break
                 if not geometry.flat and r_here <= r_stop:
                     stop = "capture"
                     state = sb
-                    lam = t0 + b * (t1 - t0)
+                    lam = lam_end
+                    break
+                if escaped:
+                    stop = "escape"
+                    state = sb
+                    lam = lam_end
                     break
             else:
                 continue

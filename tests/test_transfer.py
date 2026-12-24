@@ -1,5 +1,6 @@
 """Unpolarized backward transfer, slab limits, r_g scaling and Gold tests."""
 
+import inspect
 from math import exp, isclose
 
 import numpy as np
@@ -7,11 +8,16 @@ import pytest
 
 from simularity.ks.camera import pinhole_view
 from simularity.ks.geometry import Geometry, metric
-from simularity.transfer.camera import far_field_observer, render_gold_test
+from simularity.transfer.camera import (
+    far_field_observer,
+    render_gold_test,
+    render_medium_image,
+)
 from simularity.transfer.fluid import FluidState, TransferCoefficients
 from simularity.transfer.gold2020 import (
     GOLD_EXACT_FLUX_JY,
     GOLD_FAR_CAMERA_RADIUS_M,
+    GOLD_PRODUCTION_SIZE,
     gold_four_velocity_ks,
     gold_medium,
     gold_test,
@@ -186,3 +192,77 @@ def test_gold_medium_vanishes_outside_cutoff():
     coeffs = medium.coefficients(fluid, np.array([-1.0, 0.0, 0.0, 1.0]), GOLD_NU_OBS_HZ)
     assert coeffs.j_nu == 0.0
     assert coeffs.alpha_nu == 0.0
+
+
+def test_gold_render_defaults_to_production_resolution():
+    default = inspect.signature(render_gold_test).parameters["size"].default
+    assert default == GOLD_PRODUCTION_SIZE
+    assert default == 128
+
+
+class _BrokenMedium:
+    def fluid_state(self, x, y, z):
+        raise ValueError("broken fluid sample")
+
+    def coefficients(self, fluid, k_cov, nu_hz):
+        raise ValueError("broken coefficients")
+
+
+def test_medium_failures_propagate():
+    geometry = Geometry(1.0, 0.0, 0.0)
+    observer = far_field_observer(geometry, 200.0, 60.0)
+    state0 = launch_state(observer, pinhole_view(0.0, 0.0))
+    with pytest.raises(ValueError, match="broken fluid sample"):
+        integrate_ray(
+            geometry,
+            state0,
+            observer.u,
+            _BrokenMedium(),
+            r_g_cm=GOLD_MASS_CM,
+            nu_obs_hz=GOLD_NU_OBS_HZ,
+            r_obs=200.0,
+            r_stop=geometry.outer_horizon() + 1.0e-4,
+            r_escape=200.0,
+            r_emit=80.0,
+        )
+
+
+def test_flat_image_flux_uses_unit_geometric_mass():
+    geometry = Geometry(0.0, 0.0, 0.0)
+    observer = far_field_observer(geometry, 100.0, 60.0)
+    image = render_medium_image(
+        observer,
+        _ConstantMedium(j_nu=0.0, alpha_nu=0.0),
+        size=2,
+        fov_m=10.0,
+        r_g_cm=1.0,
+        distance_cm=100.0,
+        nu_obs_hz=1.0,
+        workers=1,
+    )
+    assert np.all(np.isfinite(image.intensity_nu))
+    assert image.flux_jy == pytest.approx(0.0)
+
+
+def test_escape_clips_transfer_at_the_camera_sphere():
+    """A uniform flat medium must not accumulate past the escape radius."""
+    geometry = Geometry(0.0, 0.0, 0.0)
+    observer = far_field_observer(geometry, 100.0, 0.0)
+    medium = _ConstantMedium(j_nu=0.0, alpha_nu=1.0e-3)
+    state0 = launch_state(observer, pinhole_view(0.0, 0.0))
+    ray = integrate_ray(
+        geometry,
+        state0,
+        observer.u,
+        medium,
+        r_g_cm=1.0,
+        nu_obs_hz=1.0,
+        r_obs=100.0,
+        r_stop=0.0,
+        r_escape=100.0,
+        tau_cut=1.0e6,
+    )
+    assert ray.stop == "escape"
+    # Centre ray crosses the diameter, path length 200. Affine conversion
+    # uses unit r_g, unit mass and unit observed frequency.
+    assert ray.optical_depth == pytest.approx(0.2, rel=1e-3)
