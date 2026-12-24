@@ -56,6 +56,13 @@
     "galactic_n_h_cm2": 4.06e+20,
     "note": "For the power-law line emissivity (M, D_L) cancel into the fitted K_line; only the profile shape constrains (a*, theta_o, q)."
   },
+  "log10_params": [
+    "k_line",
+    "k_cont",
+    "k_narrow",
+    "n_h",
+    "n_h_pc"
+  ],
   "grid": [
     {
       "a_star": 0.0,
@@ -103,11 +110,11 @@
         "f_cover": 0.0
       },
       "errors": {
-        "q": 0.6713324615535319,
-        "k_line": 0.03377449470035015,
-        "gamma": 0.009862960919936558,
-        "k_cont": 0.0063217683370319615,
-        "k_narrow": 0.03664287337733705
+        "q": 0.6709766308945553,
+        "k_line": 0.03377228190425132,
+        "gamma": 0.009862585613141083,
+        "k_cont": 0.006321601921729821,
+        "k_narrow": 0.036642123368361666
       },
       "success": true,
       "delta_w_vs_best": 78.39675420385356,
@@ -308,11 +315,11 @@
         "f_cover": 0.0
       },
       "errors": {
-        "q": 0.7114962359980945,
-        "k_line": 0.08063589666084889,
-        "gamma": 0.00938653365417144,
-        "k_cont": 0.0061385405335998,
-        "k_narrow": 0.030959960596445294
+        "q": 0.7104804768871568,
+        "k_line": 0.08057196794746685,
+        "gamma": 0.009385515242075532,
+        "k_cont": 0.006138144799218614,
+        "k_narrow": 0.030959892706291448
       },
       "success": true,
       "delta_w_vs_best": 214.5732058566755,
@@ -503,5 +510,5 @@
     "spectrum": "reports/m6_xmm_mcg6_spectrum.png",
     "attribution": "reports/m6_xmm_mcg6_attribution.png"
   },
-  "runtime_s": 24.179766178131104
+  "runtime_s": 23.98624086380005
 }

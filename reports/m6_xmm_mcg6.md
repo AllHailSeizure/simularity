@@ -58,15 +58,17 @@ Downloads: `python3 scripts/fetch_xmm_mcg6.py` (NXSA AIO; checksums verified).
 
 | Parameter | Value | 1σ |
 |---|---|---|
-| q | 1.672 | 0.2303 |
-| k_line | 0.0001429 | 0.03241 |
-| gamma | 1.971 | 0.009784 |
-| k_cont | 0.01518 | 0.006537 |
+| q | 1.672 | ± 0.2303 |
+| k_line | 0.0001429 | ± 0.03241 dex |
+| gamma | 1.971 | ± 0.009784 |
+| k_cont | 0.01518 | ± 0.006537 dex |
 | n_h | 4.06e+20 | fixed |
-| k_narrow | 8.688e-06 | 0.1291 |
+| k_narrow | 8.688e-06 | ± 0.1291 dex |
 | sigma_narrow | 0.05 | fixed |
 | n_h_pc | 0 | fixed |
 | f_cover | 0 | fixed |
+
+Normalizations and columns (`k_line`, `k_cont`, `k_narrow`, `n_h`, `n_h_pc`) are fitted in log10 space: their 1σ uncertainties are in dex (multiplicative, ×/÷ 10^σ); all other errors are linear.
 
 ![observed vs folded spectrum](m6_xmm_mcg6_spectrum.png)
 
