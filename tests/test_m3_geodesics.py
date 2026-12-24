@@ -6,25 +6,25 @@ import numpy as np
 import pytest
 from scipy.integrate import solve_ivp
 
-from m1.angles import great_circle
-from m1.camera import PhotonLaunch
-from m1.metric import outer_horizon, sigma_delta
-from m1.potentials import RayClass, classify_radial, exterior_roots, radial_value
-from m1.trace import trace_launch as bl_trace_launch
-from m2.observer import Event, Observer
-from m2.render import trace as bl_trace
-from m3.camera import CartesianObserver
-from m3.charts import BLEvent, bl_to_ks, jacobian_bl_to_ks, transform_covector_bl_to_ks
-from m3.geometry import Geometry, inverse_metric, kerr_radius, principal_null_vector
-from m3.integrator import (
+from simularity.bl.geodesic.angles import great_circle
+from simularity.bl.geodesic.camera import PhotonLaunch
+from simularity.bl.geodesic.metric import outer_horizon, sigma_delta
+from simularity.bl.geodesic.potentials import RayClass, classify_radial, exterior_roots, radial_value
+from simularity.bl.geodesic.trace import trace_launch as bl_trace_launch
+from simularity.bl.observer.observer import Event, Observer
+from simularity.bl.observer.render import trace as bl_trace
+from simularity.ks.camera import CartesianObserver
+from simularity.ks.charts import BLEvent, bl_to_ks, jacobian_bl_to_ks, transform_covector_bl_to_ks
+from simularity.ks.geometry import Geometry, inverse_metric, kerr_radius, principal_null_vector
+from simularity.ks.integrator import (
     hamiltonian_rhs,
     hamiltonian_rhs_metric,
     integrate_hamiltonian,
     pack_state,
     radius_event,
 )
-from m3.render import export, trace
-from m3.trace import (
+from simularity.ks.render import export, trace
+from simularity.ks.trace import (
     CHART_BOYER_LINDQUIST,
     CHART_KERR_SCHILD,
     bl_colatitude,

@@ -6,10 +6,10 @@ import numpy as np
 import pytest
 from scipy.integrate import quad
 
-from m1.metric import delta_at, metric_at
-from m2.observer import Event, Observer
-from m3.camera import CartesianObserver
-from m3.charts import (
+from simularity.bl.geodesic.metric import delta_at, metric_at
+from simularity.bl.observer.observer import Event, Observer
+from simularity.ks.camera import CartesianObserver
+from simularity.ks.charts import (
     BLEvent,
     bl_jacobian_condition,
     bl_to_ks,
@@ -22,7 +22,7 @@ from m3.charts import (
     transform_vector_bl_to_ks,
     transform_vector_ks_to_bl,
 )
-from m3.geometry import (
+from simularity.ks.geometry import (
     Geometry,
     axial_angular_momentum,
     cartesian_distance,

@@ -6,14 +6,14 @@ from math import pi, sqrt
 import numpy as np
 import pytest
 
-from m1.critical import equatorial_photon_radius
-from m1.integrator import TraceResult
-from m1.potentials import RayClass, classify_radial
-from m1.render_identity import code_identity
-from m2 import render
-from m2.critical import aberrate, clear, shell
-from m2.observer import Event, Observer
-from m2.validate import validate
+from simularity.bl.geodesic.critical import equatorial_photon_radius
+from simularity.bl.geodesic.integrator import TraceResult
+from simularity.bl.geodesic.potentials import RayClass, classify_radial
+from simularity.bl.geodesic.render_identity import code_identity
+from simularity.bl.observer import render
+from simularity.bl.observer.critical import aberrate, clear, shell
+from simularity.bl.observer.observer import Event, Observer
+from simularity.bl.observer.validate import validate
 
 
 def test_acceptance():
@@ -124,15 +124,16 @@ def test_export_and_resume(tmp_path, monkeypatch):
 
 
 def test_source_hash(tmp_path):
-    for name in ("m1", "m2"):
+    for name in ("geodesic", "observer"):
         before = code_identity(tmp_path)
-        (tmp_path / name).mkdir()
-        (tmp_path / name / "camera.py").write_text("# edited")
+        domain = tmp_path / "src" / "simularity" / "bl" / name
+        domain.mkdir(parents=True)
+        (domain / "camera.py").write_text("# edited")
         assert code_identity(tmp_path) != before
 
 
 def test_archive_gate(tmp_path):
-    from m2.validate import validate_archive
+    from simularity.bl.observer.validate import validate_archive
 
     data = render.export(tmp_path, Observer(Event(1, 0, 10), "static"), 3, pi / 2)
     path = tmp_path / "fields.npz"

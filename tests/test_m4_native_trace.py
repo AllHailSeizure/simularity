@@ -9,14 +9,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from m1.angles import great_circle
-from m1.settings import H_TOL, K_ABS_TOL, K_REL_TOL, K_SWITCH, V3_ANGLE, VALIDATION_ATOL, VALIDATION_RTOL
-from m2.critical import aberrate
-from m2.observer import Event, Observer
-from m3.camera import CartesianObserver as PyObserver
-from m3.geometry import Geometry as PyGeometry
-from m3.integrator import hamiltonian_rhs as py_hamiltonian_rhs
-from m3.sample import (
+from simularity.bl.geodesic.angles import great_circle
+from simularity.bl.geodesic.settings import H_TOL, K_ABS_TOL, K_REL_TOL, K_SWITCH, V3_ANGLE, VALIDATION_ATOL, VALIDATION_RTOL
+from simularity.bl.observer.critical import aberrate
+from simularity.bl.observer.observer import Event, Observer
+from simularity.ks.camera import CartesianObserver as PyObserver
+from simularity.ks.geometry import Geometry as PyGeometry
+from simularity.ks.integrator import hamiltonian_rhs as py_hamiltonian_rhs
+from simularity.ks.sample import (
     CONSERVED_ABS,
     FAST_ABERRATION_EVENTS,
     NEAR_EDGE_EXCLUSION_DEG,
@@ -25,11 +25,11 @@ from m3.sample import (
     SAME_EVENT_FREQUENCY,
     SAME_EVENT_SKY,
 )
-from m3.trace import constants_from_ks, trace_launch as py_trace_launch
-from m3.validate import _separated
-from m2.critical import shell
+from simularity.ks.trace import constants_from_ks, trace_launch as py_trace_launch
+from simularity.ks.validate import _separated
+from simularity.bl.observer.critical import shell
 
-import m3._native as native
+import simularity.ks._native as native
 
 FIXTURE_PATH = Path(__file__).with_name("m4_baseline_fixtures.json")
 RTOL = 1e-10
@@ -95,7 +95,7 @@ def test_native_hamiltonian_rhs_matches_python():
 
 
 def test_native_classification_matches_python_on_fixture_launches():
-    from m1.potentials import classify_radial
+    from simularity.bl.geodesic.potentials import classify_radial
 
     payload = json.loads(FIXTURE_PATH.read_text())
     for ray in payload["rays"]:

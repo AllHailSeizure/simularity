@@ -3,7 +3,7 @@
 The pixel rule is unchanged: zero colour differences away from the shadow
 edge, and at most 1% of the shadow-edge pixels, with class masks compared
 separately. This script does not lower the resolution, the tolerance or the
-sample. It reads ``reports/calibrated_settings.json`` written by ``python -m m1``.
+sample. It reads ``reports/calibrated_settings.json`` written by ``python -m simularity.bl.geodesic``.
 
 Each finished configuration is recorded on its own, with the git commit,
 resolution, tolerances and SciPy version, before ``comparison.json`` is
@@ -29,19 +29,18 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-
-from m1.configs import CONFIG_ORDER, CONFIGS  # noqa: E402
-from m1.integrator import SCIPY_VERSION  # noqa: E402
-from m1.render import (  # noqa: E402
+from simularity.bl.geodesic.configs import CONFIG_ORDER, CONFIGS
+from simularity.bl.geodesic.integrator import SCIPY_VERSION
+from simularity.bl.geodesic.render import (
     colour_difference,
     render_configuration,
     shadow_edge,
     unresolved_population,
 )
-from m1.render_identity import identity_matches, render_identity  # noqa: E402
-from m1.settings import VALIDATION_ATOL, VALIDATION_RTOL  # noqa: E402
+from simularity.bl.geodesic.render_identity import identity_matches, render_identity
+from simularity.bl.geodesic.settings import VALIDATION_ATOL, VALIDATION_RTOL
+
+ROOT = Path(__file__).resolve().parents[1]
 
 WIDTH = 1024
 HEIGHT = 1024
@@ -221,7 +220,7 @@ def main(argv=None) -> int:
         settings = json.loads(settings_path.read_text())
         cheap = settings["cheap"]
     else:
-        raise SystemExit("run python -m m1 first so the cheap setting is calibrated")
+        raise SystemExit("run python -m simularity.bl.geodesic first so the cheap setting is calibrated")
     if cheap is None:
         raise SystemExit("the 512² calibration did not find a rung that meets the pixel rule")
     names = args or list(CONFIG_ORDER)

@@ -6,23 +6,23 @@ import numpy as np
 import pytest
 from scipy.integrate import solve_ivp
 
-from m1.critical import equatorial_photon_radius
-from m1.hamiltonian import POLE_EPSILON, backward_field
-from m1.metric import horizon_discriminant, outer_horizon
-from m1.potentials import classify_radial, radial_offset
-from m2.observer import Event, Observer
-from m3.camera import CartesianObserver
-from m3.charts import BLEvent, bl_to_ks
-from m3.geometry import Geometry
-from m3.trace import constants_from_ks
-from m5.disc import (
+from simularity.bl.geodesic.critical import equatorial_photon_radius
+from simularity.bl.geodesic.hamiltonian import POLE_EPSILON, backward_field
+from simularity.bl.geodesic.metric import horizon_discriminant, outer_horizon
+from simularity.bl.geodesic.potentials import classify_radial, radial_offset
+from simularity.bl.observer.observer import Event, Observer
+from simularity.ks.camera import CartesianObserver
+from simularity.ks.charts import BLEvent, bl_to_ks
+from simularity.ks.geometry import Geometry
+from simularity.ks.trace import constants_from_ks
+from simularity.disc.disc import (
     ThinDisc,
     circular_equatorial_velocity,
     four_velocity_norm,
     ks_disc_four_velocity,
     r_isco,
 )
-from m5.trace import inner_stop_radius, outer_stop_radius, trace_disc_hit
+from simularity.disc.trace import inner_stop_radius, outer_stop_radius, trace_disc_hit
 
 RTOL = 1e-10
 ATOL = 1e-12

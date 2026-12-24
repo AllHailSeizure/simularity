@@ -16,9 +16,9 @@ import pytest
 
 from dataclasses import replace
 
-from m1 import suite
-from m1.configs import CONFIGS
-from m1 import render_identity
+from simularity.bl.geodesic import suite
+from simularity.bl.geodesic.configs import CONFIGS
+from simularity.bl.geodesic import render_identity
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -89,7 +89,7 @@ def _load_render_final():
 
 
 def _fake_render(differ: bool = False, defect: str | None = None):
-    from m1.settings import VALIDATION_RTOL
+    from simularity.bl.geodesic.settings import VALIDATION_RTOL
 
     def render(cfg, width, height, rtol, atol, workers=None):
         is_cheap = rtol != VALIDATION_RTOL

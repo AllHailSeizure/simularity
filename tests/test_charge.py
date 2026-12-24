@@ -8,28 +8,28 @@ import mpmath as mp
 import numpy as np
 import pytest
 
-from m1.camera import launch_from_pinhole
-from m1.configs import CONFIGS
-from m1.critical import (
+from simularity.bl.geodesic.camera import launch_from_pinhole
+from simularity.bl.geodesic.configs import CONFIGS
+from simularity.bl.geodesic.critical import (
     capture_mask_curve,
     capture_mask_potential,
     equatorial_photon_radius,
     kerr_curve,
     spherical_photon_orbit,
 )
-from m1.hamiltonian import backward_field
-from m1.metric import metric_at, outer_horizon
-from m1.potentials import RayClass, classify_radial, radial_coefficients, radial_value
-from m1.render import render_configuration
-from m1.render_identity import configuration_parameters
-from m1.trace import sky_error, trace_pinhole
-from m2.critical import shell
-from m2.observer import Event, Observer
-from m2.render import export, trace
-from m2.validate import validate_archive
-from reference.kerr import sky, sky_pinhole
-from reference.kerr_ode import _field
-from reference.photon_shell import solve_equatorial_orbit
+from simularity.bl.geodesic.hamiltonian import backward_field
+from simularity.bl.geodesic.metric import metric_at, outer_horizon
+from simularity.bl.geodesic.potentials import RayClass, classify_radial, radial_coefficients, radial_value
+from simularity.bl.geodesic.render import render_configuration
+from simularity.bl.geodesic.render_identity import configuration_parameters
+from simularity.bl.geodesic.trace import sky_error, trace_pinhole
+from simularity.bl.observer.critical import shell
+from simularity.bl.observer.observer import Event, Observer
+from simularity.bl.observer.render import export, trace
+from simularity.bl.observer.validate import validate_archive
+from simularity.reference.kerr import sky, sky_pinhole
+from simularity.reference.kerr_ode import _field
+from simularity.reference.photon_shell import solve_equatorial_orbit
 
 
 def test_charge_bound_and_exterior():

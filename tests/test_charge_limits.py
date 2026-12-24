@@ -6,24 +6,24 @@ import mpmath as mp
 import numpy as np
 import pytest
 
-from m1.camera import PhotonLaunch, launch_from_local
-from m1.critical import (
+from simularity.bl.geodesic.camera import PhotonLaunch, launch_from_local
+from simularity.bl.geodesic.critical import (
     capture_mask_potential,
     horizontal_image_extents_deg,
     kerr_curve,
     shell_constants,
 )
-from m1.hamiltonian import backward_field, hamiltonian_contraction
-from m1.metric import outer_horizon, sigma_delta
-from m1.potentials import RayClass, classify_radial, exterior_roots, radial_value
-from m1.trace import sky_error, trace_launch, trace_pinhole
-from m2.critical import shell
-from m2.observer import Event, Observer
-from m2.render import trace
-from reference.kerr import sky
-from reference.kerr_ode import sky_pinhole_ode
-from reference.photon_shell import outer_horizon as reference_horizon
-from reference.photon_shell import solve_equatorial_orbit
+from simularity.bl.geodesic.hamiltonian import backward_field, hamiltonian_contraction
+from simularity.bl.geodesic.metric import outer_horizon, sigma_delta
+from simularity.bl.geodesic.potentials import RayClass, classify_radial, exterior_roots, radial_value
+from simularity.bl.geodesic.trace import sky_error, trace_launch, trace_pinhole
+from simularity.bl.observer.critical import shell
+from simularity.bl.observer.observer import Event, Observer
+from simularity.bl.observer.render import trace
+from simularity.reference.kerr import sky
+from simularity.reference.kerr_ode import sky_pinhole_ode
+from simularity.reference.photon_shell import outer_horizon as reference_horizon
+from simularity.reference.photon_shell import solve_equatorial_orbit
 
 
 @pytest.mark.parametrize("scale", [1.0, 2.0**-28, 2.0**-35])

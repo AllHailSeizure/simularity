@@ -69,14 +69,14 @@ jobs:
           if os.environ['REQUESTED_VERSION'] != version:
               raise SystemExit(f'Enter the version from pyproject.toml ({version}).')
           module_version = None
-          for node in ast.parse(Path('m1/__init__.py').read_text(encoding='utf-8')).body:
+          for node in ast.parse(Path('src/simularity/__init__.py').read_text(encoding='utf-8')).body:
               if isinstance(node, ast.Assign):
                   for target in node.targets:
                       if isinstance(target, ast.Name) and target.id == '__version__':
                           module_version = ast.literal_eval(node.value)
           if module_version != version:
               raise SystemExit(
-                  f'm1.__version__ is {module_version!r}; it must match pyproject.toml ({version}).'
+                  f'simularity.__version__ is {module_version!r}; it must match pyproject.toml ({version}).'
               )
           for filename in ('LICENSE', 'README.md'):
               path = Path(filename)
@@ -138,7 +138,7 @@ jobs:
               'cpp/src/trace.cpp',
               'cpp/include/simularity/trace.hpp',
               'scripts/wheel_smoke.py',
-              'm3/__init__.py',
+              'src/simularity/ks/__init__.py',
           )
           with tarfile.open(sdist) as archive:
               names = {

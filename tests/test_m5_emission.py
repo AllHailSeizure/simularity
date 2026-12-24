@@ -6,12 +6,12 @@ import numpy as np
 import pytest
 from scipy.integrate import quad
 
-from m1.camera import pinhole_xy
-from m2.observer import Event
-from m3.axial import pinhole_view
-from m3.camera import CartesianObserver
-from m5.disc import ThinDisc, r_isco
-from m5.flux import (
+from simularity.bl.geodesic.camera import pinhole_xy
+from simularity.bl.observer.observer import Event
+from simularity.ks.axial import pinhole_view
+from simularity.ks.camera import CartesianObserver
+from simularity.disc.disc import ThinDisc, r_isco
+from simularity.disc.flux import (
     effective_temperature,
     newtonian_flux_scale,
     page_thorne_f,
@@ -19,7 +19,7 @@ from m5.flux import (
     radiative_flux,
     radiative_flux_quadrature,
 )
-from m5.observables import (
+from simularity.disc.observables import (
     FE_KA_REST_KEV,
     DiscHitMap,
     angular_emission_factor,
@@ -39,7 +39,7 @@ from m5.observables import (
     planck_specific_intensity,
     trace_disc_image,
 )
-from m5.trace import trace_disc_hit
+from simularity.disc.trace import trace_disc_hit
 
 RTOL = 1e-7
 ATOL = 1e-9

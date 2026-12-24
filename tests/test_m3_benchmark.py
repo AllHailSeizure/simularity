@@ -8,14 +8,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from m1.camera import pinhole_xy
-from m1.configs import CONFIGS
-from m3.backend import trace_batch
-from m3.benchmark import (
+from simularity.bl.geodesic.camera import pinhole_xy
+from simularity.bl.geodesic.configs import CONFIGS
+from simularity.ks.backend import trace_batch
+from simularity.ks.benchmark import (
     CHEAP_CANDIDATES,
     HISTORICAL_M1,
-    M2_SAMPLE_NAMES,
-    M2_VIEWS,
+    OBSERVER_SAMPLE_NAMES,
+    OBSERVER_VIEWS,
     PIXEL_RULE,
     TIGHT,
     UNRESOLVED_ALLOWANCE,
@@ -27,7 +27,7 @@ from m3.benchmark import (
     configuration_camera,
     core_hours,
     default_workers,
-    estimate_m2_production,
+    estimate_observer_production,
     hardware_record,
     local_direction,
     matched_runs,
@@ -253,13 +253,13 @@ def test_calibration_and_projection_on_tiny_c3():
 
 
 def test_m2_views_include_d10_d11_and_outward_companions():
-    names = [view["name"] for view in M2_VIEWS]
-    assert len(M2_VIEWS) == 17
+    names = [view["name"] for view in OBSERVER_VIEWS]
+    assert len(OBSERVER_VIEWS) == 17
     assert {"D10", "D11", "D5_outward", "D10_outward", "D11_outward"} <= set(names)
-    assert {"D10", "D10_outward", "D11", "D11_outward"} <= set(M2_SAMPLE_NAMES)
-    d10 = next(view for view in M2_VIEWS if view["name"] == "D10")
+    assert {"D10", "D10_outward", "D11", "D11_outward"} <= set(OBSERVER_SAMPLE_NAMES)
+    d10 = next(view for view in OBSERVER_VIEWS if view["name"] == "D10")
     assert d10["a"] == 0.9 and d10["r"] == 1.8 and d10["model"] == "zamo"
-    d11 = next(view for view in M2_VIEWS if view["name"] == "D11_outward")
+    d11 = next(view for view in OBSERVER_VIEWS if view["name"] == "D11_outward")
     assert d11["outward"] is True and d11["model"] == "infall"
 
 
@@ -267,8 +267,8 @@ def test_cpp_profile_uses_native_engine(monkeypatch):
     def boom(*_args, **_kwargs):
         raise AssertionError("backend='cpp' profile must not call the Python tracer")
 
-    monkeypatch.setattr("m3.benchmark.trace_launch", boom)
-    monkeypatch.setattr("m3.trace.trace_launch", boom)
+    monkeypatch.setattr("simularity.ks.benchmark.trace_launch", boom)
+    monkeypatch.setattr("simularity.ks.trace.trace_launch", boom)
     profile = profile_inner_loop(rtol=1e-8, atol=1e-10, repeats=1, backend="cpp")
     assert profile["backend"] == "cpp"
     assert profile["kind"] == "native-cpp20"
@@ -347,7 +347,7 @@ def test_cpp_profile_uses_native_engine(monkeypatch):
             ),
             "validation": "native C++20 engine",
             "uncertainty": [],
-            "commands": ["python3 -m m3.benchmark --backend cpp"],
+            "commands": ["python3 -m simularity.ks.benchmark --backend cpp"],
         },
     })
     assert "## Inner-loop profile (native C++20)" in markdown
@@ -404,7 +404,7 @@ def test_renderer_trace_splits_cartesian_rhs_from_tail():
     # The old profiler divided a standalone lam_max=50 integrate by the full
     # renderer n_eval. The share here uses only the Cartesian integration.
     assert measured["n_eval"] > measured["cartesian_rhs_evals"]
-    estimate = estimate_m2_production(
+    estimate = estimate_observer_production(
         size=4,
         workers=1,
         cheap={"name": "bl-cheap", "rtol": 1e-8, "atol": 1e-10},
@@ -427,8 +427,8 @@ def test_fast_cli_writes_reports_from_measured_payload(tmp_path):
     assert data["hardware"]["workers"] == 1
     assert data["hardware"]["cache_state"]
     assert data["projection"]["gate"]["ran_full_two_pass_1024"] is False
-    assert "Historical M1" in text or "historical M1" in text
-    assert "python3 -m m3.benchmark" in text
+    assert "Historical Boyer–Lindquist budget" in text
+    assert "python3 -m simularity.ks.benchmark" in text
     assert payload["matched"]["configs"]
     written = write_markdown(payload)
     assert "Cartesian cheap calibration" in written
@@ -458,6 +458,6 @@ def test_fast_cpp_benchmark_profiles_native_engine_and_labels_assessment():
     markdown = write_markdown(payload)
     assert "Cartesian backend: `cpp`" in markdown
     assert "## Inner-loop profile (native C++20)" in markdown
-    assert "python3 -m m3.benchmark --backend cpp" in markdown
+    assert "python3 -m simularity.ks.benchmark --backend cpp" in markdown
     assert "SciPy DOP853" not in markdown
     assert "Same-workload Cartesian RHS" not in markdown

@@ -9,9 +9,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from m2.observer import Event
-from m3.camera import CartesianObserver as PyObserver
-from m3.charts import (
+from simularity.bl.observer.observer import Event
+from simularity.ks.camera import CartesianObserver as PyObserver
+from simularity.ks.charts import (
     BLEvent,
     KSEvent,
     bl_to_ks,
@@ -22,7 +22,7 @@ from m3.charts import (
     transform_vector_bl_to_ks,
     transform_vector_ks_to_bl,
 )
-from m3.geometry import (
+from simularity.ks.geometry import (
     Geometry as PyGeometry,
     inverse_metric,
     inverse_metric_and_derivatives,
@@ -30,10 +30,10 @@ from m3.geometry import (
     metric,
     metric_and_derivatives,
 )
-from m3.sample import FAST_CAMERAS, FROZEN_DIRECTIONS
-from m3.trace import constants_from_ks
+from simularity.ks.sample import FAST_CAMERAS, FROZEN_DIRECTIONS
+from simularity.ks.trace import constants_from_ks
 
-import m3._native as native
+import simularity.ks._native as native
 
 FIXTURE_PATH = Path(__file__).with_name("m4_baseline_fixtures.json")
 ABS_TOL = 1e-14
@@ -376,7 +376,7 @@ def _signed_equal(got, expected):
 
 
 def test_tiny_superextremal_geometry_is_rejected():
-    from m1.metric import horizon_discriminant
+    from simularity.bl.geodesic.metric import horizon_discriminant
 
     assert horizon_discriminant(1e-162, 2e-162, 0.0) == -5e-324
     with pytest.raises(ValueError, match="extremal bound"):
@@ -401,7 +401,7 @@ def test_tiny_superextremal_geometry_is_rejected():
     ],
 )
 def test_native_subnormal_discriminant_rounding(mass, spin, expected):
-    from m1.metric import horizon_discriminant
+    from simularity.bl.geodesic.metric import horizon_discriminant
 
     _signed_equal(horizon_discriminant(mass, spin, 0.0), expected)
     _signed_equal(native.horizon_discriminant(mass, spin, 0.0), expected)
@@ -409,7 +409,7 @@ def test_native_subnormal_discriminant_rounding(mass, spin, expected):
 
 def test_decimal_345_probe_is_extremal():
     from decimal import Decimal
-    from m1.metric import horizon_discriminant
+    from simularity.bl.geodesic.metric import horizon_discriminant
 
     mass, spin, charge = 5.000000000000005e16, 3.000000000000003e16, 4.000000000000004e16
     assert Decimal(str(mass)) ** 2 == Decimal(str(spin)) ** 2 + Decimal(str(charge)) ** 2
@@ -422,7 +422,7 @@ def test_decimal_345_probe_is_extremal():
 @pytest.mark.parametrize("scale", [1.0, 1e16, 1e20, 1e100, 1e-100])
 def test_scaled_345_triples_match_python_decimal_extremality(scale):
     from decimal import Decimal
-    from m1.metric import horizon_discriminant
+    from simularity.bl.geodesic.metric import horizon_discriminant
 
     mass, spin, charge = 5.0 * scale, 3.0 * scale, 4.0 * scale
     python_disc = horizon_discriminant(mass, spin, charge)
@@ -440,7 +440,7 @@ def test_scaled_345_triples_match_python_decimal_extremality(scale):
 
 
 def test_decimal_345_at_1e100_matches_python():
-    from m1.metric import horizon_discriminant
+    from simularity.bl.geodesic.metric import horizon_discriminant
 
     mass, spin, charge = 5e100, 3e100, 4e100
     assert horizon_discriminant(mass, spin, charge) == 0.0

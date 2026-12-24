@@ -12,8 +12,9 @@ on:
       - "cpp/**"
       - "CMakeLists.txt"
       - "pyproject.toml"
+      - "MANIFEST.in"
       - ".github/workflows/wheels.yml"
-      - "m3/**"
+      - "src/**"
       - "scripts/wheel_smoke.py"
 
 permissions:

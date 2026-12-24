@@ -16,10 +16,10 @@ os.environ["M1_V4_ANGLES"] = "1"
 
 from types import SimpleNamespace
 
-from m1.configs import CONFIGS
-from m1.integrator import TraceDiagnostics, TraceResult
-from m1.potentials import RayClass
-from m1 import suite
+from simularity.bl.geodesic.configs import CONFIGS
+from simularity.bl.geodesic.integrator import TraceDiagnostics, TraceResult
+from simularity.bl.geodesic.potentials import RayClass
+from simularity.bl.geodesic import suite
 
 ROOT = Path(__file__).resolve().parents[1]
 

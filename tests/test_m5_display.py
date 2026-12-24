@@ -5,8 +5,8 @@ from math import pi
 import numpy as np
 import pytest
 
-from m5.disc import ThinDisc
-from m5.display import (
+from simularity.disc.disc import ThinDisc
+from simularity.disc.display import (
     FIDUCIAL_T_MAX_K,
     blackbody_chromaticity,
     blackbody_rgb,
@@ -30,8 +30,8 @@ from m5.display import (
     xyz_to_linear_srgb,
     xyz_to_srgb,
 )
-from m5.flux import effective_temperature
-from m5.observables import DiscHitMap, pinhole_grid
+from simularity.disc.flux import effective_temperature
+from simularity.disc.observables import DiscHitMap, pinhole_grid
 
 
 def _synthetic_hit_map(
