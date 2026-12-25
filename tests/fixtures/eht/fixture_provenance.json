@@ -1,0 +1,10 @@
+{
+  "source_filename": "SR1_M87_2017_101_lo_hops_netcal_StokesI.csv",
+  "source_sha256": "6411680cdd4a0b6a651b56c8ada9069ae49659935877ff7e03acb9b173a80bb2",
+  "source_url": "https://raw.githubusercontent.com/eventhorizontelescope/2019-D01-01/27ae76aacb9067a83388395c3826012b97aac371/csv/SR1_M87_2017_101_lo_hops_netcal_StokesI.csv",
+  "scan_utc": "04.74305570",
+  "fixture_filename": "april11_lo_scan.csv",
+  "fixture_sha256": "c3dc755895b580e1158da4afdcf36ac979a558470c7b15baba13af1e6d8183c4",
+  "n_bytes": 1811,
+  "note": "Rows are copied verbatim from the verified April 11 2017 low-band CSV. No synthetic visibilities are added."
+}
