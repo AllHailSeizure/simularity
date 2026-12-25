@@ -1,0 +1,218 @@
+{
+  "hardware": {
+    "cpu_model": "Intel(R) Xeon(R) Processor",
+    "cpu_count": 4,
+    "logical_cores": 4,
+    "physical_cores": 4,
+    "workers": 4,
+    "platform": "Linux-6.12.120+-x86_64-with-glibc2.39",
+    "os": "Linux",
+    "os_release": "6.12.120+",
+    "python": "3.12.3",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "compiler": {
+      "command": "g++",
+      "version": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+      "detail": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."
+    },
+    "git_revision": "aa1d271c7476adaad49e6017bd173d5c2e8e0c61",
+    "master_commit": "3b5f730fd6c2ac54fb34f428bfc12027fa5e5de8",
+    "cache_state": "production 512\u00b2 RIAF render in memory",
+    "hostname": "cursor"
+  },
+  "provenance": {
+    "data_product": "2019-D01-01",
+    "release_commit": "27ae76aacb9067a83388395c3826012b97aac371",
+    "source": "M87",
+    "obs_date_utc": "2017-04-11",
+    "mjd": 57854,
+    "day_of_year": 101,
+    "pipeline": "EHT-HOPS",
+    "stage": "netcal",
+    "license": "Open Data Commons Public Domain Dedication and License (PDDL)",
+    "citation": "The Event Horizon Telescope Collaboration et al. 2019, First M87 EHT Results: Calibrated Data, product 2019-D01-01",
+    "doi_cyverse": "10.25739/g85n-f134",
+    "github_repo": "https://github.com/eventhorizontelescope/2019-D01-01",
+    "stations": {
+      "AA": "ALMA",
+      "AP": "APEX",
+      "AZ": "Submillimeter Telescope",
+      "JC": "James Clerk Maxwell Telescope",
+      "LM": "Large Millimeter Telescope",
+      "PV": "IRAM 30 m",
+      "SM": "Submillimeter Array"
+    },
+    "primary_band": "lo",
+    "products": {
+      "lo": {
+        "filename": "SR1_M87_2017_101_lo_hops_netcal_StokesI.csv",
+        "frequency_ghz": 227.0707,
+        "sha256": "6411680cdd4a0b6a651b56c8ada9069ae49659935877ff7e03acb9b173a80bb2",
+        "url": "https://raw.githubusercontent.com/eventhorizontelescope/2019-D01-01/27ae76aacb9067a83388395c3826012b97aac371/csv/SR1_M87_2017_101_lo_hops_netcal_StokesI.csv"
+      },
+      "hi": {
+        "filename": "SR1_M87_2017_101_hi_hops_netcal_StokesI.csv",
+        "frequency_ghz": 229.0707,
+        "sha256": "7710f9a5c830ded0749e4f52ced75438435faf8bfb0b6e11b9e3adec25489b92",
+        "url": "https://raw.githubusercontent.com/eventhorizontelescope/2019-D01-01/27ae76aacb9067a83388395c3826012b97aac371/csv/SR1_M87_2017_101_hi_hops_netcal_StokesI.csv"
+      }
+    },
+    "fixture": {
+      "filename": "april11_lo_scan.csv",
+      "scan_utc": "04.74305570",
+      "sha256": "c3dc755895b580e1158da4afdcf36ac979a558470c7b15baba13af1e6d8183c4",
+      "source_band": "lo"
+    }
+  },
+  "render": {
+    "size": 512,
+    "backend": "cpp",
+    "fov_m": 24.0,
+    "spin": 0.94,
+    "inclination_deg": 163.0,
+    "native_flux_jy": 0.43032841332417293,
+    "flux_scale": 1.1619032918083019,
+    "pixel_uas": 0.17902072210775852,
+    "plasma": {
+      "n_e0": 300000.0,
+      "theta_e0": 25.0,
+      "b0": 40.0,
+      "scale_height": 0.45,
+      "kappa_k": 0.85,
+      "kappa_ff": 0.25,
+      "b_geometry": "toroidal"
+    },
+    "zero_spacing_jy": 0.5
+  },
+  "comparison": {
+    "n_visibilities": 7447,
+    "frequency_ghz": 227.0707,
+    "median_abs_amp_residual_jy": 0.07665792358285152,
+    "rms_amp_residual_jy": 0.2630345620411123,
+    "n_triangles": 8895,
+    "median_abs_residual_deg": 32.610916514896005,
+    "rms_residual_deg": 70.35464810568823
+  },
+  "gold": {
+    "production_size": 128,
+    "parity_size": 16,
+    "tests": [
+      {
+        "index": 1,
+        "exact_flux_jy": 1.6465,
+        "cpp_128_flux_jy": 1.667642210395762,
+        "cpp_128_rel_error": 0.012840698691625822,
+        "python_16_flux_jy": 1.671770804272987,
+        "cpp_16_flux_jy": 1.6717708023827496,
+        "parity_rel_flux": 1.1306798259848694e-09,
+        "cpp_128_timing": {
+          "wall_seconds": 26.42912790599985,
+          "core_seconds": 105.56759800000009,
+          "core_hours": 0.029324332777777802
+        },
+        "python_16_timing": {
+          "wall_seconds": 27.90169561799985,
+          "core_seconds": 110.96072000000049,
+          "core_hours": 0.03082242222222236
+        }
+      },
+      {
+        "index": 2,
+        "exact_flux_jy": 1.436,
+        "cpp_128_flux_jy": 1.447813570516219,
+        "cpp_128_rel_error": 0.008226720415194295,
+        "python_16_flux_jy": 1.4488423328541158,
+        "cpp_16_flux_jy": 1.4488423328541138,
+        "parity_rel_flux": 1.3793091208127345e-15,
+        "cpp_128_timing": {
+          "wall_seconds": 20.69824001699999,
+          "core_seconds": 82.68790899999976,
+          "core_hours": 0.022968863611111046
+        },
+        "python_16_timing": {
+          "wall_seconds": 27.546376834000057,
+          "core_seconds": 109.43091999999933,
+          "core_hours": 0.03039747777777759
+        }
+      },
+      {
+        "index": 3,
+        "exact_flux_jy": 0.4418,
+        "cpp_128_flux_jy": 0.446178296663531,
+        "cpp_128_rel_error": 0.009910132783003522,
+        "python_16_flux_jy": 0.4473248574669014,
+        "cpp_16_flux_jy": 0.44732485746692324,
+        "parity_rel_flux": 4.876966274001112e-14,
+        "cpp_128_timing": {
+          "wall_seconds": 27.13756275300011,
+          "core_seconds": 108.3953760000004,
+          "core_hours": 0.030109826666666777
+        },
+        "python_16_timing": {
+          "wall_seconds": 29.531530532000033,
+          "core_seconds": 117.6424390000002,
+          "core_hours": 0.03267845527777783
+        }
+      },
+      {
+        "index": 4,
+        "exact_flux_jy": 0.271,
+        "cpp_128_flux_jy": 0.27308274684337225,
+        "cpp_128_rel_error": 0.007685412706170588,
+        "python_16_flux_jy": 0.2741550775030293,
+        "cpp_16_flux_jy": 0.2741550775030408,
+        "parity_rel_flux": 4.191353452041537e-14,
+        "cpp_128_timing": {
+          "wall_seconds": 28.481240400999923,
+          "core_seconds": 113.74148399999967,
+          "core_hours": 0.031594856666666574
+        },
+        "python_16_timing": {
+          "wall_seconds": 29.483053601999927,
+          "core_seconds": 117.12406800000008,
+          "core_hours": 0.032534463333333354
+        }
+      },
+      {
+        "index": 5,
+        "exact_flux_jy": 0.0255,
+        "cpp_128_flux_jy": 0.02580856495995166,
+        "cpp_128_rel_error": 0.012100586664771004,
+        "python_16_flux_jy": 0.02595518844791999,
+        "cpp_16_flux_jy": 0.02595518844796022,
+        "parity_rel_flux": 1.550044875828217e-12,
+        "cpp_128_timing": {
+          "wall_seconds": 26.834081210000022,
+          "core_seconds": 107.22302899999977,
+          "core_hours": 0.029784174722222157
+        },
+        "python_16_timing": {
+          "wall_seconds": 29.99552514700008,
+          "core_seconds": 118.80685499999936,
+          "core_hours": 0.03300190416666649
+        }
+      }
+    ]
+  },
+  "speedup": {
+    "size": 16,
+    "python": {
+      "wall_seconds": 33.220254011999714,
+      "core_seconds": 132.14368999999942,
+      "core_hours": 0.036706580555555396
+    },
+    "cpp": {
+      "wall_seconds": 0.6986352549997719,
+      "core_seconds": 2.768184000000474,
+      "core_hours": 0.0007689400000001317
+    },
+    "wall_speedup": 47.550211321658196,
+    "core_speedup": 47.73659915669507,
+    "python_flux_jy": 0.43101288248308456,
+    "cpp_flux_jy": 0.4310128821898458,
+    "flux_rel_diff": 6.803480325524899e-10
+  },
+  "runtime_s": 1092.715724231,
+  "platform": "Linux-6.12.120+-x86_64-with-glibc2.39"
+}
