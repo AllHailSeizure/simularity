@@ -1,8 +1,8 @@
 """Production 230 GHz M87* render, EHT comparison and report.
 
 Runs the native C++ transfer engine at 512 × 512, samples Fourier
-visibilities on the pinned April 11 2017 baselines, and writes
-``reports/m7_eht_230ghz.md`` together with PNG figures under
+visibilities on the pinned April 11 2017 baselines, and writes the
+230 GHz comparison report together with PNG figures under
 ``renders/``. Fetch the calibrated CSV files first with
 ``scripts/fetch_eht_m87.py``.
 """
@@ -14,7 +14,6 @@ import json
 import math
 import os
 import platform
-import resource
 import sys
 import time
 from pathlib import Path
@@ -69,6 +68,11 @@ PLASMA_KWARGS = {
 
 
 def _cpu_seconds() -> float:
+    """CPU time of this process and reaped children, including Windows."""
+    try:
+        import resource
+    except ImportError:
+        return float(time.process_time())
     usage = resource.getrusage(resource.RUSAGE_SELF)
     children = resource.getrusage(resource.RUSAGE_CHILDREN)
     return float(usage.ru_utime + usage.ru_stime + children.ru_utime + children.ru_stime)
