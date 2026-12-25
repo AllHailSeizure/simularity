@@ -169,7 +169,6 @@ def compare_closure_phases(table, model_lookup: dict) -> dict:
                     "residual_deg": math.degrees(delta),
                 }
             )
-            del lookup
     residual = np.asarray(residuals, dtype=float)
     return {
         "n_triangles": len(model_rows),
