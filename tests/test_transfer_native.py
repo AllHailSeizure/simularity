@@ -215,3 +215,34 @@ def test_custom_riaf_emission_matches_python_backend():
     assert python_image.optical_depth.max() == pytest.approx(0.0)
     assert default_image.optical_depth.max() > 1.0
     assert not np.allclose(python_image.intensity_nu, default_image.intensity_nu)
+
+
+class _ZeroDensityPlasma(RiafPlasma):
+    def electron_density(self, r: float, theta: float) -> float:
+        return 0.0
+
+
+def test_custom_riaf_plasma_matches_python_backend():
+    geometry = Geometry(1.0, 0.94, 0.0)
+    plasma = _ZeroDensityPlasma(geometry, n_e0=3.0e5, theta_e0=25.0, b0=40.0, scale_height=0.45)
+    medium = RiafMedium(plasma)
+    observer = far_field_observer(geometry, 1000.0, 60.0, model="static")
+    kwargs = dict(
+        size=2,
+        fov_m=18.0,
+        r_g_cm=GOLD_MASS_CM,
+        distance_cm=GOLD_DISTANCE_CM,
+        nu_obs_hz=NU_230GHZ_HZ,
+        workers=1,
+    )
+    python_image = render_medium_image(observer, medium, backend="python", **kwargs)
+    cpp_image = render_medium_image(observer, medium, backend="cpp", **kwargs)
+    assert python_image.intensity_nu.max() == 0.0
+    _assert_image_parity(python_image, cpp_image)
+    default_image = render_medium_image(
+        observer,
+        RiafMedium(RiafPlasma(geometry, n_e0=3.0e5, theta_e0=25.0, b0=40.0, scale_height=0.45)),
+        backend="python",
+        **kwargs,
+    )
+    assert default_image.intensity_nu.max() > 0.0

@@ -96,11 +96,15 @@ def native_riaf_medium(medium):
 
 def native_medium(medium):
     from simularity.transfer.gold2020 import GoldAnalyticMedium
-    from simularity.transfer.riaf import RiafMedium
+    from simularity.transfer.riaf import RiafMedium, RiafPlasma
 
-    if isinstance(medium, GoldAnalyticMedium):
+    if type(medium) is GoldAnalyticMedium:
         return native_gold_medium(medium)
-    if isinstance(medium, RiafMedium) and _native_riaf_emission(medium):
+    if (
+        type(medium) is RiafMedium
+        and type(medium.plasma) is RiafPlasma
+        and _native_riaf_emission(medium)
+    ):
         return native_riaf_medium(medium)
     return native_module().PyTransferMedium(medium)
 
