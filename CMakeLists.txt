@@ -40,6 +40,11 @@ add_library(simularity_core STATIC
     cpp/src/batch.cpp
     cpp/src/disc.cpp
     cpp/src/disc_trace.cpp
+    cpp/src/transfer_units.cpp
+    cpp/src/synchrotron.cpp
+    cpp/src/gold2020.cpp
+    cpp/src/riaf.cpp
+    cpp/src/transfer.cpp
 )
 target_include_directories(simularity_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cpp/include>
@@ -69,6 +74,10 @@ if(SIMULARITY_BUILD_TESTS)
     add_executable(simularity_disc_tests cpp/tests/test_disc.cpp)
     target_link_libraries(simularity_disc_tests PRIVATE simularity_core)
     add_test(NAME simularity_disc_tests COMMAND simularity_disc_tests)
+
+    add_executable(simularity_transfer_tests cpp/tests/test_transfer.cpp)
+    target_link_libraries(simularity_transfer_tests PRIVATE simularity_core)
+    add_test(NAME simularity_transfer_tests COMMAND simularity_transfer_tests)
 endif()
 
 option(SIMULARITY_BUILD_PYTHON "Build the pybind11 module simularity.ks._native" OFF)

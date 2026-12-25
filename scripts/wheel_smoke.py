@@ -94,6 +94,31 @@ def main() -> int:
     if not np.array_equal(python_frame["ray_class"], cpp_frame["ray_class"]):
         raise SystemExit("tiny C++ and Python class masks disagree")
 
+    from simularity.transfer.camera import render_gold_test, render_riaf_230ghz
+
+    gold_python = render_gold_test(1, size=2, workers=1, backend="python")
+    gold_cpp = render_gold_test(1, size=2, workers=1, backend="cpp")
+    if gold_python.intensity_nu.shape != (2, 2) or gold_cpp.intensity_nu.shape != (2, 2):
+        raise SystemExit("volumetric smoke renders must return 2² images")
+    if not np.all(np.isfinite(gold_cpp.intensity_nu)) or gold_cpp.intensity_nu.max() <= 0.0:
+        raise SystemExit("native Gold smoke render must produce a finite positive image")
+    gold_scale = max(float(np.max(np.abs(gold_python.intensity_nu))), 1.0e-30)
+    if float(np.max(np.abs(gold_cpp.intensity_nu - gold_python.intensity_nu))) / gold_scale > 5.0e-3:
+        raise SystemExit("native and Python Gold smoke images disagree")
+
+    riaf_cpp = render_riaf_230ghz(
+        size=2,
+        camera_radius=1000.0,
+        fov_m=18.0,
+        spin=0.94,
+        inclination_deg=60.0,
+        workers=1,
+        backend="cpp",
+        plasma_kwargs={"n_e0": 3.0e5, "theta_e0": 25.0, "b0": 40.0},
+    )
+    if riaf_cpp.image.intensity_nu.shape != (2, 2) or not np.all(np.isfinite(riaf_cpp.image.intensity_nu)):
+        raise SystemExit("native 230 GHz RIAF smoke render must return a finite 2² image")
+
     command = shutil.which("simularity", path=str(Path(sys.executable).parent))
     if command is None:
         raise SystemExit("installed simularity console script was not found")
@@ -108,6 +133,7 @@ def main() -> int:
                 raise SystemExit("CLI smoke run did not produce a resolved 2² class mask")
 
     print("wheel smoke: backend=python and backend=cpp both ran from", native_path)
+    print("wheel smoke: volumetric Gold and 230 GHz RIAF native paths ran")
     return 0
 
 

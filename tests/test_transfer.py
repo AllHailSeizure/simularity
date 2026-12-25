@@ -376,6 +376,7 @@ def test_solver_failure_uses_last_valid_state_not_historical_rmin(monkeypatch):
         r_stop=r_stop,
         r_escape=200.0,
         tau_cut=1.0e6,
+        backend="python",
     )
     assert calls["n"] == 2
     assert ray.r_min == pytest.approx(r_stop + 0.05, abs=1.0e-9)
@@ -412,6 +413,7 @@ def test_solver_failure_near_horizon_gap_is_capture(monkeypatch):
         r_stop=r_stop,
         r_escape=200.0,
         tau_cut=1.0e6,
+        backend="python",
     )
     assert ray.stop == "capture"
 

@@ -23,6 +23,15 @@ from scipy.integrate import solve_ivp
 from simularity.ks.geometry import Geometry, kerr_radius
 from simularity.ks.integrator import hamiltonian_rhs, kerr_radius_of, pack_state
 from simularity.ks.trace import constants_from_ks
+from simularity.transfer.backend import (
+    BACKEND_CPP,
+    BACKEND_PYTHON,
+    default_backend,
+    native_available,
+    native_camera,
+    native_medium,
+    require_backend,
+)
 from simularity.transfer.fluid import TransferMedium
 from simularity.transfer.units import affine_step_cgs
 
@@ -278,8 +287,46 @@ def integrate_ray(
     lam_max: float = 2.0e4,
     n_sub: int = 1,
     r_emit: float | None = None,
+    backend: str | None = None,
+    observer=None,
 ) -> RayTransferResult:
     """Trace one camera ray backward and accumulate ``(τ, ℐ)`` in one pass."""
+    if backend is None:
+        # The native ray entry point needs the camera that launched ``state0``.
+        # Callers that omit the observer keep the Python reference path.
+        backend = BACKEND_CPP if observer is not None and native_available() else BACKEND_PYTHON
+    else:
+        backend = require_backend(backend)
+    if backend == BACKEND_CPP:
+        if observer is None:
+            raise ValueError("backend='cpp' integrate_ray requires the camera observer")
+        from simularity.ks.backend import native_module
+
+        native = native_module()
+        payload = native.integrate_transfer_ray(
+            native_camera(observer),
+            np.asarray(state0, dtype=float),
+            native_medium(medium),
+            r_g_cm=r_g_cm,
+            nu_obs_hz=nu_obs_hz,
+            r_obs=r_obs,
+            r_stop=r_stop,
+            r_escape=r_escape,
+            tau_cut=tau_cut,
+            rtol=rtol,
+            atol=atol,
+            lam_max=lam_max,
+            n_sub=n_sub,
+            r_emit=r_emit,
+        )
+        return RayTransferResult(
+            intensity_invariant=float(payload["intensity_invariant"]),
+            optical_depth=float(payload["optical_depth"]),
+            intensity_nu=float(payload["intensity_nu"]),
+            stop=str(payload["stop"]),
+            n_steps=int(payload["n_steps"]),
+            r_min=float(payload["r_min"]),
+        )
     _finite(r_g_cm, nu_obs_hz, r_obs, r_stop, tau_cut, rtol, atol, lam_max)
     if tau_cut <= 0.0:
         raise ValueError("optical-depth cutoff must be positive")

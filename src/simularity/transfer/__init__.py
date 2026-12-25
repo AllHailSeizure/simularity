@@ -1,5 +1,6 @@
 """Unpolarized volumetric radiative transfer on Cartesian Kerr–Schild rays."""
 
+from simularity.transfer.backend import BACKEND_CPP, BACKEND_PYTHON, default_backend
 from simularity.transfer.camera import (
     CalibratedTransferImage,
     TransferImage,
@@ -51,6 +52,8 @@ from simularity.transfer.units import (
 )
 
 __all__ = [
+    "BACKEND_CPP",
+    "BACKEND_PYTHON",
     "DEFAULT_TAU_CUT",
     "GOLD_EXACT_FLUX_JY",
     "GOLD_TESTS",
@@ -70,6 +73,7 @@ __all__ = [
     "brightness_temperature_planck",
     "brightness_temperature_rj",
     "calibrate_transfer_image",
+    "default_backend",
     "far_field_observer",
     "gold_medium",
     "gold_test",
