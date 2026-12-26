@@ -1,0 +1,241 @@
+"""Offline physical-sky map, shift, lensing, license, and manifest tests."""
+
+from __future__ import annotations
+
+import json
+import math
+
+import numpy as np
+import pytest
+
+from simularity.sky.exr import read_exr_rgb, write_uncompressed_exr_rgb
+from simularity.sky.frames import (
+    ICRS_TO_GALACTIC,
+    bl_sky_to_icrs,
+    equatorial_unit_vectors,
+    galactic_to_icrs_matrix,
+    icrs_to_galactic,
+    icrs_to_galactic_matrix,
+)
+from simularity.sky.license import (
+    is_allowed_sky_map_license,
+    require_allowed_sky_map_license,
+)
+from simularity.sky.manifest import (
+    CONFIG_JSON_KEYS,
+    physical_sky_manifest,
+    validate_physical_sky_manifest,
+)
+from simularity.sky.milkyway import (
+    MILKYWAY_LICENSE,
+    MILKYWAY_SHA256,
+    MILKYWAY_URL,
+    load_milkyway_map,
+    milkyway_metadata,
+    sky_map_from_array,
+    synthetic_marker_map,
+)
+from simularity.sky.photometry import flux_from_magnitude
+from simularity.sky.project import (
+    einstein_radius,
+    image_plane_angles,
+    integrate_intensity,
+    observed_omega_grid,
+    pinhole_corner_directions,
+    point_source_magnification,
+    project_stars_quads,
+    quad_solid_angle_grid,
+    unlensed_corner_sky,
+    weak_field_corner_sky,
+)
+from simularity.sky.schema import StarCatalog, empty_stars
+from simularity.sky.shift import (
+    aberrate_direction,
+    combined_sky_radiance_xyz,
+    g_sky,
+    g_sky_from_photon,
+    g_sky_static_schwarzschild,
+    liouville_intensity,
+    minkowski_doppler,
+    scale_sky_xyz,
+    star_observed_xyz,
+)
+
+
+def test_icrs_galactic_rotation_is_orthonormal_and_round_trips():
+    rotation = icrs_to_galactic_matrix()
+    np.testing.assert_allclose(rotation @ rotation.T, np.eye(3), atol=1e-15)
+    np.testing.assert_allclose(rotation, ICRS_TO_GALACTIC)
+    np.testing.assert_allclose(galactic_to_icrs_matrix(), rotation.T)
+    galactic_centre = icrs_to_galactic(equatorial_unit_vectors([266.4051], [-28.936175])[0])
+    lon = math.degrees(math.atan2(galactic_centre[1], galactic_centre[0])) % 360.0
+    lat = math.degrees(math.asin(float(np.clip(galactic_centre[2], -1.0, 1.0))))
+    assert lon == pytest.approx(0.0, abs=0.05) or lon == pytest.approx(360.0, abs=0.05)
+    assert lat == pytest.approx(0.0, abs=0.05)
+
+
+def test_license_accepts_public_domain_and_cc_by_and_rejects_nc():
+    assert is_allowed_sky_map_license(MILKYWAY_LICENSE)
+    assert is_allowed_sky_map_license("CC BY 4.0")
+    assert is_allowed_sky_map_license("CC-BY-4.0")
+    assert not is_allowed_sky_map_license("CC BY-NC 4.0")
+    assert not is_allowed_sky_map_license("CC BY-NC-SA 3.0")
+    with pytest.raises(ValueError, match="NonCommercial"):
+        require_allowed_sky_map_license("CC BY-NC 4.0")
+    meta = milkyway_metadata()
+    assert meta["url"] == MILKYWAY_URL
+    assert meta["sha256"] == MILKYWAY_SHA256
+    assert meta["license"] == MILKYWAY_LICENSE
+    assert "NASA" in meta["credit"]
+    assert meta["frame"] == "ICRS"
+    assert np.allclose(meta["icrs_to_galactic"], ICRS_TO_GALACTIC)
+    assert meta["radiometry"]["xyz_units"] == "cd m^-2"
+    with pytest.raises(ValueError, match="NonCommercial"):
+        sky_map_from_array(np.ones((4, 8, 3)), provenance={"license": "CC BY-NC 4.0"})
+
+
+def test_synthetic_map_and_tiny_exr_round_trip(tmp_path):
+    sky = synthetic_marker_map(40.0, -10.0, width=32, height=16)
+    sample = sky.sample_xyz(40.0, -10.0)
+    offset = sky.sample_xyz(200.0, 40.0)
+    assert sample[1] > offset[1]
+    rgb = np.linspace(0.0, 1.0, 6 * 4 * 3, dtype=np.float32).reshape(4, 6, 3)
+    path = write_uncompressed_exr_rgb(tmp_path / "tiny.exr", rgb)
+    loaded = read_exr_rgb(path)
+    np.testing.assert_allclose(loaded, rgb, atol=1e-3)
+    mapped = load_milkyway_map(path=path)
+    assert mapped.pixels.shape == (4, 6, 3)
+    with pytest.raises(FileNotFoundError):
+        load_milkyway_map(tmp_path, fetch=False)
+
+
+def test_flat_spacetime_orientation_and_total_flux_conservation():
+    size = 24
+    fov = math.radians(40.0)
+    theta_o = math.radians(90.0)
+    phi_o = 0.0
+    corners = unlensed_corner_sky(size, fov, theta_o, phi_o)
+    omega = quad_solid_angle_grid(pinhole_corner_directions(size, fov))
+    # Optical axis looks toward -e_r, which at θ_o=90°, φ_o=0 is the -x ICRS axis: RA=180°.
+    axis = bl_sky_to_icrs(theta_o, phi_o + math.pi)
+    stars = empty_stars(1)
+    ra, dec = np.rad2deg(math.atan2(axis[1], axis[0])) % 360.0, math.degrees(
+        math.asin(float(np.clip(axis[2], -1.0, 1.0)))
+    )
+    stars["ra_deg"] = [ra]
+    stars["dec_deg"] = [dec]
+    stars["flux"] = [flux_from_magnitude(0.0)]
+    catalog = StarCatalog(stars)
+    intensity = project_stars_quads(
+        equatorial_unit_vectors(catalog.ra_deg, catalog.dec_deg),
+        catalog.flux,
+        corners,
+        omega,
+    )
+    recovered = integrate_intensity(intensity, omega)
+    assert recovered == pytest.approx(float(catalog.flux[0]), rel=1e-6)
+    peak = np.unravel_index(np.argmax(intensity), intensity.shape)
+    assert peak[0] == pytest.approx(size // 2, abs=1)
+    assert peak[1] == pytest.approx(size // 2, abs=1)
+
+    marker = synthetic_marker_map(ra, dec, width=64, height=32, peak=2.0)
+    centre = marker.sample_xyz(ra, dec)
+    assert centre[1] > 1.0
+
+
+def test_star_between_ray_centres_is_not_dropped():
+    size = 8
+    fov = math.radians(20.0)
+    corners = unlensed_corner_sky(size, fov, math.radians(90.0), 0.0)
+    omega = quad_solid_angle_grid(pinhole_corner_directions(size, fov))
+    # Place the star on a pixel corner so a centre-only nearest-ray splat can miss it.
+    corner = corners[size // 2, size // 2]
+    intensity = project_stars_quads(corner[None, :], np.array([1.0]), corners, omega)
+    assert integrate_intensity(intensity, omega) == pytest.approx(1.0, rel=1e-6)
+    assert np.count_nonzero(intensity) >= 1
+
+
+def test_schwarzschild_einstein_ring_and_point_source_magnification():
+    mass = 1.0
+    distance = 400.0
+    theta_e = einstein_radius(mass, distance)
+    assert theta_e == pytest.approx(math.sqrt(4.0 * mass / distance))
+    size = 65
+    fov = 6.0 * theta_e
+    omega = quad_solid_angle_grid(pinhole_corner_directions(size, fov))
+    corners = weak_field_corner_sky(size, fov, mass, distance)
+    source = np.array([[1.0, 0.0, 0.0]])
+    intensity = project_stars_quads(source, np.array([1.0]), corners, omega)
+    xx, yy = image_plane_angles(size, fov)
+    radius = np.hypot(xx, yy)
+    ring = intensity > 0.2 * intensity.max()
+    assert np.any(ring)
+    assert float(np.median(radius[ring])) == pytest.approx(theta_e, rel=0.12)
+
+    for u in (0.4, 1.0, 2.0):
+        beta = u * theta_e
+        source_u = np.array([[math.cos(beta), math.sin(beta), 0.0]])
+        image = project_stars_quads(source_u, np.array([1.0]), corners, omega)
+        recovered = integrate_intensity(image, omega)
+        assert recovered == pytest.approx(point_source_magnification(u), rel=0.15)
+
+
+def test_static_and_boosted_g_sky_and_aberration():
+    r_obs = 10.0
+    mass = 1.0
+    expected = 1.0 / math.sqrt(1.0 - 2.0 * mass / r_obs)
+    assert g_sky_static_schwarzschild(r_obs, mass) == pytest.approx(expected)
+    # Launch-normalized photon: E_obs = 1, E_inf = sqrt(1-2M/r).
+    e_inf = math.sqrt(1.0 - 2.0 * mass / r_obs)
+    p_cov = np.array([-e_inf, 0.0, 0.0, 0.0])
+    u_static = np.array([1.0 / e_inf, 0.0, 0.0, 0.0])
+    assert g_sky_from_photon(p_cov, u_static) == pytest.approx(expected)
+    assert g_sky(1.0, e_inf) == pytest.approx(expected)
+
+    beta = np.array([0.3, 0.0, 0.0])
+    toward = np.array([1.0, 0.0, 0.0])
+    away = np.array([-1.0, 0.0, 0.0])
+    assert minkowski_doppler(beta, toward) > 1.0
+    assert minkowski_doppler(beta, away) < 1.0
+    gamma = 1.0 / math.sqrt(1.0 - 0.09)
+    assert minkowski_doppler(beta, toward) == pytest.approx(gamma * 1.3)
+    aberrated = aberrate_direction(beta, np.array([0.0, 1.0, 0.0]))
+    # Aberration drags the apparent source toward the velocity.
+    assert aberrated[0] > 0.0
+    assert np.linalg.norm(aberrated) == pytest.approx(1.0)
+
+
+def test_liouville_scaling_and_combined_xyz_radiance():
+    frequency = 5.45e14
+    temperature = 5772.0
+    g = 1.2
+    shifted = liouville_intensity(frequency, g, temperature)
+    unshifted = liouville_intensity(frequency, 1.0, temperature)
+    assert shifted != pytest.approx(unshifted)
+    xyz = star_observed_xyz(temperature, g, flux=1.0, delta_omega_sr=1e-4)
+    assert xyz[1] > 0.0
+    background = np.array([0.2, 0.3, 0.1])
+    scaled = scale_sky_xyz(background, g)
+    np.testing.assert_allclose(scaled, background * g**4)
+    combined = combined_sky_radiance_xyz(background, xyz, g)
+    np.testing.assert_allclose(combined, scaled + xyz)
+
+
+def test_physical_sky_manifest_contract():
+    catalog = {"catalog": "hipparcos", "license": "CC-BY-NC-3.0 IGO"}
+    sky_map = milkyway_metadata()
+    manifest = physical_sky_manifest(sky_catalog=catalog, sky_map=sky_map)
+    validate_physical_sky_manifest(manifest)
+    assert manifest["schema_version"] == 1
+    assert manifest["capabilities"] == ["geodesic", "physical_sky"]
+    assert manifest["fields"]["g_sky"] == {"units": "dimensionless", "color_space": None}
+    assert manifest["fields"]["sky_radiance_xyz"] == {
+        "units": "cd m^-2",
+        "color_space": "CIE_1931_XYZ",
+    }
+    assert manifest["physical_scale"]["sky_catalog"]["catalog"] == "hipparcos"
+    assert manifest["physical_scale"]["sky_map"]["license"] == MILKYWAY_LICENSE
+    encoded = json.loads(json.dumps(manifest))
+    assert CONFIG_JSON_KEYS.isdisjoint(encoded)
+    with pytest.raises(ValueError, match="config_json"):
+        physical_sky_manifest(extra_fields={"spin": {"units": "M", "color_space": None}})
