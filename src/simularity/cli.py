@@ -68,6 +68,13 @@ def _parser():
     physics.add_argument(
         "--disc", action=argparse.BooleanOptionalAction, help="enable thin-disc tracing (default: off)"
     )
+    view = commands.add_parser("view", help="open the desktop viewer")
+    view.add_argument(
+        "path",
+        nargs="?",
+        type=Path,
+        help="finished .npz archive or run output directory",
+    )
     return parser
 
 
@@ -181,7 +188,14 @@ def _run(config, directory):
 
 def main(argv=None):
     parser = _parser()
-    args = vars(parser.parse_args(argv))
+    parsed = parser.parse_args(argv)
+    if parsed.command == "view":
+        try:
+            from simularity.viewer.qt import run_view
+            return int(run_view(parsed.path) or 0)
+        except ImportError as exc:
+            parser.error(str(exc))
+    args = vars(parsed)
     args.pop("command")
     config_path = args.pop("config")
     directory = args.pop("output_dir")
