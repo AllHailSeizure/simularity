@@ -26,6 +26,8 @@ simularity = "simularity.cli:main"
 dev = ["build", "pytest", "twine", "scikit-build-core", "pybind11"]
 # OGIP FITS decoding for the XMM-Newton comparison (M6).
 xmm = ["astropy>=6"]
+# iharm3d / KHARMA HDF5 dump reading.
+grmhd = ["h5py>=3.10"]
 
 [project.urls]
 Repository = "https://github.com/AllHailSeizure/simularity"
