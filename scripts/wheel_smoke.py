@@ -126,9 +126,11 @@ def main() -> int:
         raise SystemExit("native 230 GHz RIAF smoke render must return a finite 2² image")
 
     from simularity.instruments.eht import (
+        NOMINAL_BEAM_FWHM_UAS,
         convolve_circular_gaussian,
         sample_visibility_glambda,
         sky_coords_from_calibrated,
+        uas_to_radians,
     )
     from simularity.xmm import PhysicalBridge
 
@@ -136,12 +138,16 @@ def main() -> int:
     eht_vis = sample_visibility_glambda(eht_grid, np.array([0.0, 2.0]), np.array([0.0, 0.0]))
     if eht_vis.shape != (2,) or not np.all(np.isfinite(eht_vis)):
         raise SystemExit("EHT visibility smoke sampling must return finite complex visibilities")
-    eht_beam = convolve_circular_gaussian(eht_grid.flux_jy, eht_grid.pixel_uas, fwhm_uas=20.0)
+    eht_beam = convolve_circular_gaussian(
+        eht_grid.flux_jy,
+        fwhm_rad=uas_to_radians(NOMINAL_BEAM_FWHM_UAS),
+        pixel_rad=eht_grid.pixel_rad,
+    )
     if eht_beam.shape != (2, 2) or not np.all(np.isfinite(eht_beam)):
         raise SystemExit("EHT beam convolution smoke check must return a finite 2² image")
 
-    bridge = PhysicalBridge(mass_solar=1.0e6, distance_mpc=37.0, redshift=0.00775)
-    if not np.isfinite(bridge.gravitational_radius_cm) or bridge.gravitational_radius_cm <= 0.0:
+    bridge = PhysicalBridge(mass_msun=1.0e6, distance_l_mpc=37.0, redshift=0.00775)
+    if not np.isfinite(bridge.r_g_cm) or bridge.r_g_cm <= 0.0:
         raise SystemExit("XMM PhysicalBridge smoke check must produce a positive gravitational radius")
 
     command = shutil.which("simularity", path=str(Path(sys.executable).parent))
