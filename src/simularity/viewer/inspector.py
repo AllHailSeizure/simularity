@@ -1,0 +1,458 @@
+"""On-demand single-ray pixel inspector for loaded ``.npz`` archives.
+
+Given integer pixel coordinates ``(x, y)`` — column ``x`` and row ``y``
+from the top — the inspector rebuilds the camera from embedded
+``config_json``, re-traces that ray with step history, and reports
+classification, closest approach, winding, coordinate travel time,
+redshift, solver residuals and retrace verification.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from scipy.integrate import solve_ivp
+
+from simularity.bl.geodesic.render_identity import package_version, source_commit
+from simularity.bl.geodesic.trace import default_handoff
+from simularity.disc.disc import ThinDisc
+from simularity.disc.trace import inner_stop_radius, outer_stop_radius, trace_disc_hit
+from simularity.ks.charts import KSEvent, ks_to_bl
+from simularity.ks.geometry import (
+    axial_angular_momentum,
+    inverse_metric,
+    kerr_radius,
+    killing_energy,
+)
+from simularity.ks.integrator import hamiltonian_rhs, pack_state
+from simularity.ks.render import trace
+from simularity.ks.trace import capture_stop_radius
+from simularity.manifest import LoadedArchive, ManifestError, retrace_verification
+from simularity.viewer.archive import (
+    as_archive,
+    camera_from_config,
+    image_shape,
+    pixel_direction,
+    pixel_pinhole,
+    resolve_pixel,
+)
+
+_PARITY_RTOL = 1e-8
+_PARITY_ATOL = 1e-10
+
+
+@dataclass(frozen=True)
+class RayHistory:
+    """Sampled trajectory of one re-traced camera ray."""
+
+    lam: np.ndarray
+    r: np.ndarray
+    theta: np.ndarray
+    phi: np.ndarray
+    t: np.ndarray
+    cartesian: np.ndarray
+    momentum: np.ndarray
+
+
+@dataclass(frozen=True)
+class PixelInspection:
+    """Structured single-ray report for one archive pixel."""
+
+    column: int
+    row: int
+    pinhole_x: float
+    pinhole_y: float
+    ray_class: str
+    r_min: float | None
+    delta_phi: float | None
+    winding_turns: float | None
+    delta_t: float | None
+    g: float | None
+    theta: float | None
+    phi: float | None
+    hit: bool | None
+    hit_r: float | None
+    hit_phi: float | None
+    order: int | None
+    mu_em: float | None
+    g_inf: float | None
+    null_residual: float | None
+    energy_drift: float | None
+    angular_momentum_drift: float | None
+    verification: str
+    history: RayHistory
+    archive_values: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+def current_retrace_identity(config: dict[str, Any]) -> dict[str, Any]:
+    """Identity of the solver that would re-trace this archive now."""
+    return {
+        "backend": config.get("backend"),
+        "rtol": config.get("rtol"),
+        "atol": config.get("atol"),
+        "provenance": {
+            "package": "simularity",
+            "version": package_version(),
+            "commit": source_commit(),
+        },
+    }
+
+
+def _finite_or_none(value) -> float | None:
+    if value is None:
+        return None
+    number = float(value)
+    if not math.isfinite(number):
+        return None
+    return number
+
+
+def _close(left, right) -> bool:
+    if left is None and right is None:
+        return True
+    if left is None or right is None:
+        return False
+    left_nan = isinstance(left, float) and math.isnan(left)
+    right_nan = isinstance(right, float) and math.isnan(right)
+    if left_nan or right_nan:
+        return left_nan and right_nan
+    try:
+        return bool(np.isclose(float(left), float(right), rtol=_PARITY_RTOL, atol=_PARITY_ATOL, equal_nan=True))
+    except (TypeError, ValueError):
+        return left == right
+
+
+def _archive_pixel_values(archive: LoadedArchive, column: int, row: int) -> dict[str, Any]:
+    values = {}
+    for name, array in archive.arrays.items():
+        if name in {"config_json", "manifest_json"}:
+            continue
+        data = np.asarray(array)
+        if data.ndim >= 2 and data.shape[0] > row and data.shape[1] > column:
+            item = data[row, column]
+            if np.asarray(item).shape == ():
+                values[name] = item.item() if hasattr(item, "item") else item
+            else:
+                values[name] = np.asarray(item)
+    return values
+
+
+def _sample_bl(geometry, state: np.ndarray) -> tuple[float, float, float, float]:
+    event = KSEvent(float(state[0]), float(state[1]), float(state[2]), float(state[3]))
+    try:
+        bl = ks_to_bl(geometry, event)
+        return bl.r, bl.theta, bl.phi, bl.t
+    except ValueError:
+        radius = kerr_radius(event.x, event.y, event.z, geometry.a)
+        if event.x == 0.0 and event.y == 0.0:
+            theta = 0.0 if event.z >= 0.0 else math.pi
+        else:
+            sin_th = math.sqrt((event.x * event.x + event.y * event.y) / (radius * radius + geometry.a * geometry.a))
+            theta = math.atan2(sin_th, max(-1.0, min(1.0, event.z / radius)))
+        return radius, theta, math.nan, event.T
+
+
+def _null_residual(geometry, state: np.ndarray) -> float:
+    p = np.asarray(state[4:], dtype=float)
+    ginv = inverse_metric(geometry, float(state[1]), float(state[2]), float(state[3]))
+    return abs(float(p @ ginv @ p))
+
+
+def _trace_history(
+    camera,
+    direction,
+    *,
+    rtol: float,
+    atol: float,
+    disc: ThinDisc | None,
+    ray_class: str,
+) -> tuple[RayHistory, dict[str, float | None]]:
+    geometry = camera.geometry
+    launch = camera.launch(direction)
+    state0 = pack_state(camera.event.T, camera.event.x, camera.event.y, camera.event.z, launch.p_cov)
+    r_o = float(camera.r)
+
+    def rhs(_lam, state):
+        dT, dx, dy, dz, dpT, dpx, dpy, dpz = hamiltonian_rhs(
+            geometry,
+            float(state[1]),
+            float(state[2]),
+            float(state[3]),
+            float(state[4]),
+            float(state[5]),
+            float(state[6]),
+            float(state[7]),
+        )
+        return -np.array([dT, dx, dy, dz, dpT, dpx, dpy, dpz])
+
+    events = []
+    if disc is not None:
+        r_inner = inner_stop_radius(disc)
+        r_outer = outer_stop_radius(disc, r_o)
+
+        def inner(_lam, state):
+            return kerr_radius(float(state[1]), float(state[2]), float(state[3]), geometry.a) - r_inner
+
+        def outer(_lam, state):
+            return kerr_radius(float(state[1]), float(state[2]), float(state[3]), geometry.a) - r_outer
+
+        inner.terminal = True
+        inner.direction = -1.0
+        outer.terminal = True
+        outer.direction = 1.0
+        events.extend((inner, outer))
+    elif ray_class == "captured" and not geometry.flat:
+        stop = capture_stop_radius(geometry, r_o)
+
+        def capture(_lam, state):
+            return kerr_radius(float(state[1]), float(state[2]), float(state[3]), geometry.a) - stop
+
+        capture.terminal = True
+        capture.direction = -1.0
+        events.append(capture)
+    else:
+        handoff = default_handoff(r_o)
+
+        def escape(_lam, state):
+            return kerr_radius(float(state[1]), float(state[2]), float(state[3]), geometry.a) - handoff
+
+        escape.terminal = True
+        escape.direction = 1.0
+        events.append(escape)
+
+    try:
+        sol = solve_ivp(
+            rhs,
+            (0.0, 1.0e6),
+            state0,
+            method="DOP853",
+            rtol=rtol,
+            atol=atol,
+            events=events or None,
+            dense_output=False,
+        )
+        samples = sol.y.T if sol.y.size else state0.reshape(1, -1)
+        lam = sol.t if len(sol.t) else np.array([0.0])
+        if sol.t_events:
+            for times, states in zip(sol.t_events, sol.y_events):
+                if len(times):
+                    lam = np.append(lam, float(times[-1]))
+                    samples = np.vstack((samples, states[-1]))
+                    break
+    except (RuntimeError, ValueError):
+        samples = state0.reshape(1, -1)
+        lam = np.array([0.0])
+
+    radii = []
+    thetas = []
+    phis = []
+    times = []
+    residuals = []
+    energies = []
+    momenta = []
+    e0 = killing_energy(state0[4:])
+    l0 = axial_angular_momentum(state0[4:], float(state0[1]), float(state0[2]))
+    for state in samples:
+        radius, theta, phi, time = _sample_bl(geometry, state)
+        radii.append(radius)
+        thetas.append(theta)
+        phis.append(phi)
+        times.append(time)
+        residuals.append(_null_residual(geometry, state))
+        energies.append(killing_energy(state[4:]))
+        momenta.append(axial_angular_momentum(state[4:], float(state[1]), float(state[2])))
+
+    phi_arr = np.asarray(phis, dtype=float)
+    finite_phi = np.isfinite(phi_arr)
+    if np.count_nonzero(finite_phi) >= 2:
+        unwrapped = np.array(phi_arr, copy=True)
+        unwrapped[finite_phi] = np.unwrap(phi_arr[finite_phi])
+        delta_phi = float(unwrapped[finite_phi][-1] - unwrapped[finite_phi][0])
+    else:
+        delta_phi = None
+    t_arr = np.asarray(times, dtype=float)
+    delta_t = float(t_arr[-1] - t_arr[0]) if t_arr.size else None
+    r_arr = np.asarray(radii, dtype=float)
+    history = RayHistory(
+        lam=np.asarray(lam, dtype=float),
+        r=r_arr,
+        theta=np.asarray(thetas, dtype=float),
+        phi=phi_arr,
+        t=t_arr,
+        cartesian=np.asarray(samples[:, :4], dtype=float),
+        momentum=np.asarray(samples[:, 4:], dtype=float),
+    )
+    diagnostics = {
+        "r_min": float(np.nanmin(r_arr)) if r_arr.size else None,
+        "delta_phi": delta_phi,
+        "winding_turns": None if delta_phi is None else delta_phi / math.tau,
+        "delta_t": delta_t,
+        "null_residual": float(np.max(residuals)) if residuals else None,
+        "energy_drift": float(np.max(np.abs(np.asarray(energies) - e0))) if energies else None,
+        "angular_momentum_drift": float(np.max(np.abs(np.asarray(momenta) - l0))) if momenta else None,
+    }
+    return history, diagnostics
+
+
+def _parity_ok(archive_values: dict[str, Any], inspection_values: dict[str, Any]) -> bool:
+    if "ray_class" in archive_values:
+        if str(archive_values["ray_class"]) != str(inspection_values.get("ray_class")):
+            return False
+        if str(archive_values["ray_class"]) == "escaped":
+            for key in ("g", "theta", "phi"):
+                if key in archive_values and not _close(archive_values[key], inspection_values.get(key)):
+                    return False
+        elif "g" in archive_values:
+            archived_g = archive_values["g"]
+            if archived_g is not None and not (
+                isinstance(archived_g, float) and math.isnan(float(archived_g))
+            ):
+                if not _close(archived_g, inspection_values.get("g")):
+                    return False
+    if "hit" in archive_values:
+        if bool(archive_values["hit"]) != bool(inspection_values.get("hit")):
+            return False
+        if "order" in archive_values and int(archive_values["order"]) != int(inspection_values.get("order") or 0):
+            return False
+        if bool(archive_values["hit"]):
+            for key, other in (("g", "g"), ("r", "hit_r"), ("phi", "hit_phi"), ("mu_em", "mu_em"), ("g_inf", "g_inf")):
+                if key in archive_values and not _close(archive_values[key], inspection_values.get(other)):
+                    return False
+    if "g_sky" in archive_values and "g" not in archive_values:
+        if not _close(archive_values["g_sky"], inspection_values.get("g")):
+            return False
+    return True
+
+
+def inspect_pixel(
+    archive: LoadedArchive | str | Path,
+    pixel: tuple[int, int] | None = None,
+    *,
+    col: int | None = None,
+    row: int | None = None,
+    x: int | None = None,
+    y: int | None = None,
+) -> PixelInspection:
+    """Re-trace one archive pixel and report the ray diagnostics.
+
+    ``pixel=(x, y)`` uses image coordinates: ``x`` is the integer column
+    and ``y`` is the integer row from the top. Keyword ``col``/``row`` or
+    ``x``/``y`` are equivalent. Arrays are indexed ``[row, column]``.
+    """
+    loaded = as_archive(archive)
+    column, row_index = resolve_pixel(loaded, pixel, col=col, row=row, x=x, y=y)
+    config = loaded.config
+    camera = camera_from_config(config)
+    direction = pixel_direction(loaded, column, row_index)
+    pinhole_x, pinhole_y = pixel_pinhole(loaded, column, row_index)
+    backend = str(config.get("backend", "python"))
+    rtol = float(config.get("rtol", 1e-8))
+    atol = float(config.get("atol", 1e-10))
+    archive_values = _archive_pixel_values(loaded, column, row_index)
+
+    disc = None
+    if bool(config.get("disc")) or "thin_disc" in loaded.capabilities:
+        if float(config.get("charge", 0.0)) != 0.0:
+            raise ManifestError("thin-disc retrace requires charge == 0")
+        disc = ThinDisc(1.0, float(config["spin"]), float(config.get("disc_r_out", 20.0)))
+
+    result, g_trace = trace(
+        camera,
+        direction,
+        rtol,
+        atol,
+        sample_captured=True,
+        backend=backend,
+    )
+    ray_class = result.ray_class
+    theta = result.theta
+    phi = result.phi
+    g = float(g_trace) if g_trace is not None else math.nan
+
+    hit = None
+    hit_r = None
+    hit_phi = None
+    order = None
+    mu_em = None
+    g_inf = None
+    if disc is not None:
+        record = trace_disc_hit(
+            camera,
+            direction,
+            disc,
+            rtol=rtol,
+            atol=atol,
+            backend=backend,
+        )
+        hit = bool(record.hit)
+        order = int(record.order)
+        if record.hit:
+            hit_r = record.r
+            hit_phi = record.phi
+            g = record.g
+            mu_em = record.mu_em
+            g_inf = record.g_inf
+        else:
+            g = math.nan
+    history, diagnostics = _trace_history(
+        camera, direction, rtol=rtol, atol=atol, disc=disc, ray_class=ray_class
+    )
+    if diagnostics["r_min"] is None and result.r_min is not None:
+        diagnostics["r_min"] = result.r_min
+
+    inspection_values = {
+        "ray_class": ray_class,
+        "g": g,
+        "theta": theta,
+        "phi": phi,
+        "hit": hit,
+        "hit_r": hit_r,
+        "hit_phi": hit_phi,
+        "order": order,
+        "mu_em": mu_em,
+        "g_inf": g_inf,
+    }
+    provenance = retrace_verification(config, current_retrace_identity(config))
+    if not _parity_ok(archive_values, inspection_values):
+        verification = "mismatch"
+    else:
+        verification = provenance
+
+    return PixelInspection(
+        column=column,
+        row=row_index,
+        pinhole_x=pinhole_x,
+        pinhole_y=pinhole_y,
+        ray_class=ray_class,
+        r_min=diagnostics["r_min"],
+        delta_phi=diagnostics["delta_phi"],
+        winding_turns=diagnostics["winding_turns"],
+        delta_t=diagnostics["delta_t"],
+        g=_finite_or_none(g) if g is not None and not (isinstance(g, float) and math.isnan(g)) else (math.nan if g is not None else None),
+        theta=_finite_or_none(theta),
+        phi=_finite_or_none(phi),
+        hit=hit,
+        hit_r=_finite_or_none(hit_r),
+        hit_phi=_finite_or_none(hit_phi),
+        order=order,
+        mu_em=_finite_or_none(mu_em),
+        g_inf=_finite_or_none(g_inf),
+        null_residual=diagnostics["null_residual"],
+        energy_drift=diagnostics["energy_drift"],
+        angular_momentum_drift=diagnostics["angular_momentum_drift"],
+        verification=verification,
+        history=history,
+        archive_values=archive_values,
+        metadata={
+            "backend": backend,
+            "rtol": rtol,
+            "atol": atol,
+            "disc": disc is not None,
+            "image_shape": image_shape(loaded),
+        },
+    )
