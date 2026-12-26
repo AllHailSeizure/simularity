@@ -58,9 +58,28 @@ def covariant_derivative_along(
     return np.einsum("mab,a,b->m", gamma, direction, vector)
 
 
+def _local_geometric_length(geometry: Geometry, x: float, y: float, z: float) -> float:
+    """Characteristic length of the local Kerr–Schild geometry."""
+    lengths = [
+        abs(x),
+        abs(y),
+        abs(z),
+        abs(geometry.M),
+        abs(geometry.a),
+        abs(geometry.charge),
+    ]
+    try:
+        lengths.append(kerr_radius(x, y, z, geometry.a))
+    except ValueError:
+        pass
+    scale = max(lengths)
+    if not math.isfinite(scale) or scale <= 0.0:
+        raise ValueError("local geometric length must be positive")
+    return scale
+
+
 def _finite_difference_step(geometry: Geometry, x: float, y: float, z: float) -> float:
-    scale = max(1.0, abs(x), abs(y), abs(z), abs(geometry.M), abs(geometry.a))
-    return 1.0e-5 * scale
+    return 1.0e-5 * _local_geometric_length(geometry, x, y, z)
 
 
 def _connection_is_regular(geometry: Geometry, x: float, y: float, z: float) -> bool:
@@ -90,7 +109,7 @@ def _christoffel_derivative(
 ) -> np.ndarray:
     """``∂_axis Γ`` with a stencil that stays off the singular Kerr disk."""
     h = float(step)
-    scale = max(1.0, abs(x), abs(y), abs(z), abs(geometry.M), abs(geometry.a))
+    scale = _local_geometric_length(geometry, x, y, z)
     min_step = 1.0e-12 * scale
     for _ in range(24):
         plus = _shift(x, y, z, axis, h)

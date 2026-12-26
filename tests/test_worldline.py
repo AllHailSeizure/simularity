@@ -388,6 +388,33 @@ def test_zero_acceleration_callback_keeps_geodesic_interior_stop():
     assert launched.success
 
 
+def test_curvature_under_mass_and_coordinate_rescaling():
+    unit = Geometry(1.0, 0.0, 0.0)
+    scaled = Geometry(1.0e-6, 0.0, 0.0)
+    unit_ricci = np.einsum("rmrn->mn", riemann_up(unit, 6.0, 0.0, 0.0))
+    scaled_ricci = np.einsum("rmrn->mn", riemann_up(scaled, 6.0e-6, 0.0, 0.0))
+    scaled_curvature = scaled.M / (6.0e-6) ** 3
+    assert np.max(np.abs(unit_ricci)) < 1e-10
+    assert np.max(np.abs(scaled_ricci)) < 1e-6 * scaled_curvature
+
+    unit_position, unit_velocity, unit_tetrad = _timelike_frame(unit, 6.0, 0.0, 0.0)
+    scaled_position, scaled_velocity, scaled_tetrad = _timelike_frame(
+        scaled, 6.0e-6, 0.0, 0.0
+    )
+    unit_tides = tidal_eigenvalues(unit, unit_position, unit_velocity, unit_tetrad)
+    scaled_tides = tidal_eigenvalues(
+        scaled, scaled_position, scaled_velocity, scaled_tetrad
+    )
+    expected_unit = np.sort([-2.0 / 6.0**3, 1.0 / 6.0**3, 1.0 / 6.0**3])
+    np.testing.assert_allclose(np.sort(unit_tides), expected_unit, atol=1e-10)
+    np.testing.assert_allclose(
+        np.sort(scaled_tides) * (1.0e-6) ** 2,
+        expected_unit,
+        rtol=1e-6,
+        atol=0.0,
+    )
+
+
 def test_rejects_spacelike_launch():
     geometry = Geometry(1.0, 0.0, 0.0)
     with pytest.raises(ValueError, match="timelike"):
