@@ -46,6 +46,7 @@ from simularity.sky.project import (
     point_source_magnification,
     project_stars_quads,
     quad_solid_angle_grid,
+    spherical_quad_area,
     unlensed_corner_sky,
     weak_field_corner_sky,
 )
@@ -182,6 +183,28 @@ def test_star_between_ray_centres_is_not_dropped():
         ))) for j in range(size) for i in range(size)) for star in many]
     )
     assert integrate_intensity(projected, omega) == pytest.approx(float(np.count_nonzero(visible)), rel=1e-6)
+
+
+def _unit(vector):
+    vector = np.asarray(vector, dtype=float)
+    return vector / np.linalg.norm(vector)
+
+
+def test_fold_images_in_adjacent_oppositely_wound_quads_keep_full_flux():
+    # Two adjacent pixels whose source quads fold onto the same region.
+    a = _unit([1.0, -0.02, -0.02])
+    b = _unit([1.0, 0.02, -0.02])
+    c = _unit([1.0, 0.02, 0.02])
+    d = _unit([1.0, -0.02, 0.02])
+    corners = np.array([[a, b, a], [d, c, d]])
+    quad0 = np.stack((corners[0, 0], corners[0, 1], corners[1, 1], corners[1, 0]))
+    quad1 = np.stack((corners[0, 1], corners[0, 2], corners[1, 2], corners[1, 1]))
+    star = _unit(quad0.mean(axis=0))
+    omega_src = np.array([[spherical_quad_area(quad0), spherical_quad_area(quad1)]])
+    # Unit Jacobians: observed solid angle equals source solid angle.
+    intensity = project_stars_quads(star[None, :], np.array([1.0]), corners, omega_src)
+    assert integrate_intensity(intensity, omega_src) == pytest.approx(2.0, rel=1e-6)
+    np.testing.assert_allclose(intensity * omega_src, 1.0, rtol=1e-6)
 
 
 def test_schwarzschild_einstein_ring_and_point_source_magnification():

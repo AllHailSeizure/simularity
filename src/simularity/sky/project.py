@@ -194,15 +194,67 @@ def project_stars_quads(
         hits = hits_by_star[star_index]
         if not hits:
             continue
-        for component in _connected_components(hits):
+        star = np.asarray(star_vectors[star_index], dtype=float)
+        star = star / np.linalg.norm(star)
+        for component in _image_components(hits, star, quads):
             share = float(flux) / float(len(component))
             for j, i in component:
                 intensity[j, i] += share / omega_src[j, i]
     return intensity
 
 
-def _connected_components(hits) -> list[list[tuple[int, int]]]:
-    """Group pixel hits so a star on a shared edge is one image, not two."""
+def _quad_winding(corners) -> int:
+    """Sign of the spherical quad orientation."""
+    corners = np.asarray(corners, dtype=float)
+    signed = float(np.dot(corners[0], np.cross(corners[1], corners[2])))
+    signed += float(np.dot(corners[0], np.cross(corners[2], corners[3])))
+    return 1 if signed >= 0.0 else -1
+
+
+def _on_short_arc(a, b, point, eps: float) -> bool:
+    ab = math.acos(float(np.clip(np.dot(a, b), -1.0, 1.0)))
+    ap = math.acos(float(np.clip(np.dot(a, point), -1.0, 1.0)))
+    pb = math.acos(float(np.clip(np.dot(point, b), -1.0, 1.0)))
+    return ap + pb <= ab + eps
+
+
+def point_strictly_inside_spherical_quad(point, corners, eps: float = 1e-10) -> bool:
+    """True when a unit vector lies inside a quad and not on its boundary."""
+    corners = np.asarray(corners, dtype=float)
+    point = np.asarray(point, dtype=float)
+    if not point_in_spherical_quad(point, corners):
+        return False
+    for k in range(4):
+        a = corners[k]
+        b = corners[(k + 1) % 4]
+        normal = np.cross(a, b)
+        norm = float(np.linalg.norm(normal))
+        if norm <= 0.0:
+            continue
+        if abs(float(np.dot(normal, point))) / norm <= eps and _on_short_arc(a, b, point, eps):
+            return False
+    return True
+
+
+def _image_components(hits, star, quads) -> list[list[tuple[int, int]]]:
+    """Split shared-boundary hits, and keep strictly interior fold images separate."""
+    interior: list[tuple[int, int]] = []
+    boundary: list[tuple[int, int]] = []
+    windings: dict[tuple[int, int], int] = {}
+    for j, i in hits:
+        pixel = (int(j), int(i))
+        windings[pixel] = _quad_winding(quads[pixel])
+        if point_strictly_inside_spherical_quad(star, quads[pixel]):
+            interior.append(pixel)
+        else:
+            boundary.append(pixel)
+    components = [[pixel] for pixel in interior]
+    components.extend(_connected_components(boundary, windings))
+    return components
+
+
+def _connected_components(hits, windings=None) -> list[list[tuple[int, int]]]:
+    """Group shared-boundary hits of the same winding into one image."""
     remaining = {(int(j), int(i)) for j, i in hits}
     components: list[list[tuple[int, int]]] = []
     while remaining:
@@ -214,10 +266,13 @@ def _connected_components(hits) -> list[list[tuple[int, int]]]:
             for dj in (-1, 0, 1):
                 for di in (-1, 0, 1):
                     neighbour = (j + dj, i + di)
-                    if neighbour in remaining:
-                        remaining.remove(neighbour)
-                        stack.append(neighbour)
-                        component.append(neighbour)
+                    if neighbour not in remaining:
+                        continue
+                    if windings is not None and windings[neighbour] != windings[(j, i)]:
+                        continue
+                    remaining.remove(neighbour)
+                    stack.append(neighbour)
+                    component.append(neighbour)
         components.append(component)
     return components
 
