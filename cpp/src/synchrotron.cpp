@@ -433,14 +433,15 @@ double pfaff_hypergeometric_near_one(double kappa, double w) {
     return std::exp(log_term2) - std::exp(log_abs_term1);
 }
 
-double kappa_hypergeometric(double kappa, double width) {
-    // 2F1(kappa - 1/3, kappa + 1; kappa + 2/3; -kappa * width).
+double kappa_log_hypergeometric(double kappa, double width) {
+    // log 2F1(kappa - 1/3, kappa + 1; kappa + 2/3; -kappa * width).
     // z = -kappa * width is never positive. The Pfaff map sends z to
     // w = z/(z-1) in [0, 1), where the transformed series has non-negative
-    // terms and does not cancel.
+    // terms and does not cancel. The logarithm is kept so the compensating
+    // absorption power can restore a representable coefficient.
     const double z = -kappa * width;
     if (z == 0.0) {
-        return 1.0;
+        return 0.0;
     }
     if (z > 0.0 || !std::isfinite(z)) {
         return std::numeric_limits<double>::quiet_NaN();
@@ -453,13 +454,10 @@ double kappa_hypergeometric(double kappa, double width) {
         return std::numeric_limits<double>::quiet_NaN();
     }
     const double log_value = -(kappa + 1.0) * std::log1p(-z) + std::log(transformed);
-    if (log_value < -kExpCutoff) {
-        return 0.0;
-    }
     if (!std::isfinite(log_value)) {
         return std::numeric_limits<double>::quiet_NaN();
     }
-    return std::exp(log_value);
+    return log_value;
 }
 
 double bridge_coefficients(double low, double high, double exponent) {
@@ -501,13 +499,24 @@ double kappa_dimensionless_emissivity(double x_kappa, double sine, double kappa)
 }
 
 double kappa_dimensionless_absorptivity(double x_kappa, double kappa, double width) {
-    const double hyp = kappa_hypergeometric(kappa, width);
-    if (!std::isfinite(hyp) || hyp <= 0.0) {
+    const double log_hyp = kappa_log_hypergeometric(kappa, width);
+    if (!std::isfinite(log_hyp)) {
         return 0.0;
     }
-    const double a_low = std::pow(x_kappa, -2.0 / 3.0) * std::pow(3.0, 1.0 / 6.0) * (10.0 / 41.0)
-        * (2.0 * kPi) / std::pow(width * kappa, 10.0 / 3.0 - kappa) * (kappa - 2.0) * (kappa - 1.0)
-        * kappa / (3.0 * kappa - 1.0) * std::tgamma(5.0 / 3.0) * hyp;
+    // Keep the hypergeometric factor in log space through the compensating
+    // power (w kappa)^{kappa - 10/3}. Exponentiating first underflows for large kappa * width.
+    const double log_a_low = (-2.0 / 3.0) * std::log(x_kappa) + (1.0 / 6.0) * std::log(3.0)
+        + std::log(10.0 / 41.0) + std::log(2.0 * kPi)
+        + (kappa - 10.0 / 3.0) * (std::log(width) + std::log(kappa))
+        + std::log(kappa - 2.0) + std::log(kappa - 1.0) + std::log(kappa)
+        - std::log(3.0 * kappa - 1.0) + std::lgamma(5.0 / 3.0) + log_hyp;
+    if (!std::isfinite(log_a_low) || log_a_low < -kExpCutoff) {
+        return 0.0;
+    }
+    const double a_low = std::exp(log_a_low);
+    if (!std::isfinite(a_low)) {
+        throw std::overflow_error("kappa synchrotron absorptivity overflowed float64");
+    }
     const double a_high = std::pow(x_kappa, -(1.0 + kappa) / 2.0) * std::pow(kPi, 1.5) / 3.0
         * (kappa - 2.0) * (kappa - 1.0) * kappa / std::pow(width * kappa, 3.0)
         * (2.0 * std::tgamma(2.0 + kappa / 2.0) / (2.0 + kappa) - 1.0)

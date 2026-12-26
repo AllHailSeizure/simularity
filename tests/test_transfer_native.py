@@ -159,6 +159,33 @@ def test_native_kappa_twenty_small_width_matches_python_reference(nu_hz, sine):
     )
 
 
+def test_native_kappa_hundred_wide_width_matches_python_reference():
+    from math import isfinite
+
+    from simularity.ks._native import (
+        kappa_synchrotron_absorptivity as cpp_alpha,
+        kappa_synchrotron_emissivity as cpp_j,
+    )
+
+    kappa = 100.0
+    kappa_width = 20.0
+    sine = 0.7
+    j_py = kappa_synchrotron_emissivity(
+        NU_230GHZ_HZ, 1.0e5, 20.0, 30.0, sine, kappa, kappa_width
+    )
+    a_py = kappa_synchrotron_absorptivity(
+        NU_230GHZ_HZ, 1.0e5, 20.0, 30.0, sine, kappa, kappa_width
+    )
+    a_cpp = cpp_alpha(NU_230GHZ_HZ, 1.0e5, 20.0, 30.0, sine, kappa, kappa_width)
+    assert isfinite(a_py) and a_py > 0.0
+    assert a_py == pytest.approx(4.194073129919411e-14, rel=1.0e-10)
+    assert isfinite(a_cpp) and a_cpp > 0.0
+    assert cpp_j(NU_230GHZ_HZ, 1.0e5, 20.0, 30.0, sine, kappa, kappa_width) == pytest.approx(
+        j_py, rel=1.0e-10
+    )
+    assert a_cpp == pytest.approx(a_py, rel=1.0e-10)
+
+
 def test_native_kappa_rejects_invalid_values():
     from simularity.ks._native import kappa_synchrotron_emissivity as cpp_j
 

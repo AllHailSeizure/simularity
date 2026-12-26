@@ -376,18 +376,19 @@ def _pfaff_hypergeometric_near_one(kappa: float, w: float) -> float:
     return math.exp(log_term2) - math.exp(log_abs_term1)
 
 
-def _kappa_hypergeometric(kappa: float, width: float) -> float:
-    """``₂F₁(κ − 1/3, κ + 1; κ + 2/3; −κ w)``.
+def _kappa_log_hypergeometric(kappa: float, width: float) -> float:
+    """``log ₂F₁(κ − 1/3, κ + 1; κ + 2/3; −κ w)``.
 
     The argument ``z = −κ w`` is never positive. A direct power series
     alternates and loses the value to cancellation, so the evaluation uses
     the Pfaff map ``z ↦ z/(z − 1) ∈ [0, 1)``. The transformed series has
     non-negative terms. Near ``w = 1`` the ``1 − w`` connection formula
-    keeps the sum short.
+    keeps the sum short. The logarithm is returned so a later compensating
+    power can restore a representable absorption coefficient.
     """
     z = -kappa * width
     if z == 0.0:
-        return 1.0
+        return 0.0
     if z > 0.0 or not math.isfinite(z):
         return math.nan
     w = z / (z - 1.0)
@@ -400,10 +401,18 @@ def _kappa_hypergeometric(kappa: float, width: float) -> float:
     if not math.isfinite(transformed) or transformed <= 0.0:
         return math.nan
     log_value = -(kappa + 1.0) * math.log1p(-z) + math.log(transformed)
-    if log_value < -_EXP_CUTOFF:
-        return 0.0
     if not math.isfinite(log_value):
         return math.nan
+    return log_value
+
+
+def _kappa_hypergeometric(kappa: float, width: float) -> float:
+    """``₂F₁(κ − 1/3, κ + 1; κ + 2/3; −κ w)``."""
+    log_value = _kappa_log_hypergeometric(kappa, width)
+    if not math.isfinite(log_value):
+        return math.nan
+    if log_value < -_EXP_CUTOFF:
+        return 0.0
     return math.exp(log_value)
 
 
@@ -432,22 +441,30 @@ def _kappa_dimensionless_emissivity(
 def _kappa_dimensionless_absorptivity(
     x_kappa: float, kappa: float, width: float
 ) -> float:
-    hyp = _kappa_hypergeometric(kappa, width)
-    if not math.isfinite(hyp) or hyp <= 0.0:
+    log_hyp = _kappa_log_hypergeometric(kappa, width)
+    if not math.isfinite(log_hyp):
         return 0.0
-    a_low = (
-        x_kappa ** (-2.0 / 3.0)
-        * 3.0 ** (1.0 / 6.0)
-        * (10.0 / 41.0)
-        * (2.0 * math.pi)
-        / (width * kappa) ** (10.0 / 3.0 - kappa)
-        * (kappa - 2.0)
-        * (kappa - 1.0)
-        * kappa
-        / (3.0 * kappa - 1.0)
-        * float(gamma_fn(5.0 / 3.0))
-        * hyp
+    # Keep the hypergeometric factor in log space through the compensating
+    # power (w κ)^{κ − 10/3}. Exponentiating first underflows for large κ w.
+    log_a_low = (
+        (-2.0 / 3.0) * math.log(x_kappa)
+        + (1.0 / 6.0) * math.log(3.0)
+        + math.log(10.0 / 41.0)
+        + math.log(2.0 * math.pi)
+        + (kappa - 10.0 / 3.0) * (math.log(width) + math.log(kappa))
+        + math.log(kappa - 2.0)
+        + math.log(kappa - 1.0)
+        + math.log(kappa)
+        - math.log(3.0 * kappa - 1.0)
+        + math.lgamma(5.0 / 3.0)
+        + log_hyp
     )
+    if not math.isfinite(log_a_low) or log_a_low < -_EXP_CUTOFF:
+        return 0.0
+    try:
+        a_low = math.exp(log_a_low)
+    except OverflowError:
+        raise OverflowError("kappa synchrotron absorptivity overflowed float64") from None
     a_high = (
         x_kappa ** (-(1.0 + kappa) / 2.0)
         * math.pi ** 1.5

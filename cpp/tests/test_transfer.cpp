@@ -245,6 +245,25 @@ int main() {
             1.0e-10,
             "kappa=20 width=0.0445 absorptivity matches the stable hypergeometric value"
         );
+        const double kappa_wide = 100.0;
+        const double width_wide = 20.0;
+        const double alpha_wide = kappa_synchrotron_absorptivity(
+            2.3e11, n_e, theta_e, b_gauss, sine, kappa_wide, width_wide
+        );
+        check(alpha_wide > 0.0, "kappa=100 width=20 absorptivity is positive");
+        check(
+            std::isfinite(alpha_wide),
+            "kappa=100 width=20 absorptivity is finite"
+        );
+        // High-precision evaluation keeps log 2F1 (~ -759.22) through the
+        // compensating power (w kappa)^{kappa - 10/3}; exponentiating first
+        // underflows to 0.
+        check_rel(
+            alpha_wide,
+            4.194073129919411e-14,
+            1.0e-10,
+            "kappa=100 width=20 absorptivity matches the log-space hypergeometric value"
+        );
     }
 
     if (g_failures != 0) {

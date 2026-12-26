@@ -58,6 +58,17 @@ def test_kappa_hypergeometric_matches_high_precision_reference():
     assert isfinite(alpha) and alpha > 0.0
 
 
+def test_kappa_hundred_wide_width_keeps_finite_absorption():
+    """log ₂F₁ ≈ −759 underflows if exponentiated before the compensating power."""
+    kappa = 100.0
+    kappa_width = 20.0
+    alpha = kappa_synchrotron_absorptivity(
+        NU_230GHZ_HZ, N_E, THETA_E, B_GAUSS, 0.7, kappa, kappa_width
+    )
+    assert isfinite(alpha) and alpha > 0.0
+    assert alpha == pytest.approx(4.194073129919411e-14, rel=1.0e-10)
+
+
 @pytest.mark.parametrize("kappa", KAPPA_VALUES)
 @pytest.mark.parametrize("nu_hz", FREQUENCIES_HZ)
 @pytest.mark.parametrize("sine", PITCH_SINES)
