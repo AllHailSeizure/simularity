@@ -11,7 +11,12 @@ import pytest
 from simularity.sky.gaia import bright_subset_adql, parse_gaia_csv
 from simularity.sky.hipparcos import parse_hipparcos_file
 from simularity.sky.merge import count_duplicate_positions, merge_hipparcos_gaia
-from simularity.sky.photometry import ballesteros_teff, flux_from_magnitude
+from simularity.sky.photometry import (
+    ballesteros_teff,
+    flux_from_magnitude,
+    gaia_bp_rp_to_b_v,
+    gaia_g_to_johnson_v,
+)
 from simularity.sky.provenance import (
     GAIA_CITATION,
     GAIA_CREDIT,
@@ -124,6 +129,33 @@ def test_bright_star_fixture_coordinates_magnitudes_and_teff():
 def test_ballesteros_solar_anchor():
     teff = float(ballesteros_teff(SOLAR_BV))
     assert teff == pytest.approx(SOLAR_TEFF_K, abs=80.0)
+
+
+def test_gaia_colour_transforms_reject_out_of_range_bp_rp():
+    g_mag = np.array([8.0, 8.0, 8.0, 8.0])
+    bp_rp = np.array([-3.0, 6.0, 4.5, 0.65])
+    v_mag = gaia_g_to_johnson_v(g_mag, bp_rp)
+    b_v = gaia_bp_rp_to_b_v(bp_rp)
+    # Out-of-range G-V colours keep G as the V proxy.
+    assert v_mag[0] == pytest.approx(8.0)
+    assert v_mag[1] == pytest.approx(8.0)
+    # 4.5 is inside G-V but outside G-B / B-V.
+    assert v_mag[2] != pytest.approx(8.0)
+    assert np.isnan(b_v[0]) and np.isnan(b_v[1]) and np.isnan(b_v[2])
+    assert np.isfinite(b_v[3])
+    assert np.isfinite(v_mag[3])
+
+    csv_text = (
+        "source_id,ra,dec,phot_g_mean_mag,bp_rp,hip_id\n"
+        "20001,10.0,20.0,8.0,-3.0,\n"
+        "20002,11.0,21.0,8.0,6.0,\n"
+    )
+    catalog = parse_gaia_csv(csv_text)
+    assert len(catalog) == 2
+    np.testing.assert_allclose(catalog.mag, [8.0, 8.0])
+    assert np.all(np.isnan(catalog.b_v))
+    assert np.all(np.isnan(catalog.t_eff_k))
+    np.testing.assert_allclose(catalog.flux, flux_from_magnitude([8.0, 8.0]))
 
 
 def test_merge_keeps_hipparcos_bright_end_and_deduplicates():
