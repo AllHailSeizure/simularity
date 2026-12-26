@@ -260,6 +260,52 @@ def sky_map_from_array(
     )
 
 
+def _local_exr_metadata(path, rgb, provenance: dict | None = None) -> dict:
+    """Provenance for a caller-supplied EXR that is not the pinned NASA file."""
+    path = Path(path)
+    height, width = int(rgb.shape[0]), int(rgb.shape[1])
+    meta = {
+        "map": "local_exr",
+        "filename": path.name,
+        "source": str(path),
+        "sha256": sha256_file(path),
+        "bytes": int(path.stat().st_size),
+        "width": width,
+        "height": height,
+        "star_subtracted": False,
+        "colorspace": "scene-linear Rec.709 RGB",
+        "frame": "ICRS",
+        "projection": "plate carree",
+        "ra_increases": "left",
+        "center_ra_deg": 0.0,
+        "dec_top_deg": 90.0,
+        "radiometry": {
+            "source_units": "relative linear radiance",
+            "xyz_units": "cd m^-2",
+            "color_space": "CIE_1931_XYZ",
+            "luminance_scale_cd_m2": MILKYWAY_LUMINANCE_SCALE_CD_M2,
+            "note": (
+                "Local EXR pixels are treated as scene-linear RGB. "
+                "Linear Rec.709 RGB is converted to CIE 1931 XYZ and "
+                "multiplied by luminance_scale_cd_m2 so Y is photopic "
+                "luminance in cd m^-2."
+            ),
+        },
+    }
+    if provenance:
+        meta.update(provenance)
+    # Measured file identity always wins over caller-supplied claims.
+    meta["filename"] = path.name
+    meta["source"] = str(path)
+    meta["sha256"] = sha256_file(path)
+    meta["bytes"] = int(path.stat().st_size)
+    meta["width"] = width
+    meta["height"] = height
+    if meta.get("sha256") == MILKYWAY_SHA256:
+        raise RuntimeError("local EXR metadata helper received the pinned NASA checksum")
+    return meta
+
+
 def load_milkyway_map(
     cache_dir: Path | None = None,
     *,
@@ -267,19 +313,32 @@ def load_milkyway_map(
     force: bool = False,
     pixels=None,
     path=None,
+    provenance: dict | None = None,
 ) -> SkyMap:
     """Load the pinned Milky Way map, a local EXR, or an in-memory array.
 
     Pytest never sets ``fetch=True``. Synthetic arrays stay in CIE XYZ
-    unless the caller overrides ``color_space``.
+    unless the caller overrides ``color_space``. A local ``path`` keeps
+    the pinned NASA metadata only when its SHA-256 matches the pinned
+    panorama; otherwise the loaded file's checksum and dimensions are
+    recorded, with optional caller-supplied provenance.
     """
     if pixels is not None:
-        return sky_map_from_array(pixels)
+        return sky_map_from_array(pixels, provenance=provenance)
     if path is not None:
+        path = Path(path)
         rgb = read_exr_rgb(path)
         xyz = linear_rgb_to_xyz(rgb, luminance_scale_cd_m2=MILKYWAY_LUMINANCE_SCALE_CD_M2)
-        meta = milkyway_metadata()
-        meta["source"] = str(path)
+        if sha256_file(path) == MILKYWAY_SHA256:
+            meta = milkyway_metadata()
+            meta["source"] = str(path)
+            if rgb.shape != (MILKYWAY_HEIGHT, MILKYWAY_WIDTH, 3):
+                raise ValueError(
+                    f"{path}: pinned NASA EXR decoded as {rgb.shape}, "
+                    f"expected {(MILKYWAY_HEIGHT, MILKYWAY_WIDTH, 3)}"
+                )
+        else:
+            meta = _local_exr_metadata(path, rgb, provenance)
         return SkyMap(xyz, provenance=meta, color_space="CIE_1931_XYZ")
     cache_dir = Path(cache_dir) if cache_dir is not None else default_cache_dir()
     target = cache_dir / MILKYWAY_FILENAME

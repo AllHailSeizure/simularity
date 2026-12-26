@@ -28,14 +28,17 @@ from simularity.sky.manifest import (
     validate_physical_sky_manifest,
 )
 from simularity.sky.milkyway import (
+    MILKYWAY_HEIGHT,
     MILKYWAY_LICENSE,
     MILKYWAY_SHA256,
     MILKYWAY_URL,
+    MILKYWAY_WIDTH,
     load_milkyway_map,
     milkyway_metadata,
     sky_map_from_array,
     synthetic_marker_map,
 )
+from simularity.sky.provenance import sha256_file
 from simularity.sky.photometry import flux_from_magnitude
 from simularity.sky.project import (
     einstein_radius,
@@ -110,6 +113,25 @@ def test_synthetic_map_and_tiny_exr_round_trip(tmp_path):
     np.testing.assert_allclose(loaded, rgb, atol=1e-3)
     mapped = load_milkyway_map(path=path)
     assert mapped.pixels.shape == (4, 6, 3)
+    digest = sha256_file(path)
+    assert mapped.provenance["sha256"] == digest
+    assert mapped.provenance["sha256"] != MILKYWAY_SHA256
+    assert mapped.provenance["width"] == 6
+    assert mapped.provenance["height"] == 4
+    assert mapped.provenance["width"] != MILKYWAY_WIDTH
+    assert mapped.provenance["height"] != MILKYWAY_HEIGHT
+    assert mapped.provenance.get("map") == "local_exr"
+    assert mapped.provenance.get("star_subtracted") is False
+    assert mapped.provenance.get("license") != MILKYWAY_LICENSE
+    assert "NASA" not in str(mapped.provenance.get("license", ""))
+    labeled = load_milkyway_map(
+        path=path, provenance={"license": "CC BY 4.0", "credit": "local fixture"}
+    )
+    assert labeled.provenance["license"] == "CC BY 4.0"
+    assert labeled.provenance["credit"] == "local fixture"
+    assert labeled.provenance["sha256"] == digest
+    assert labeled.provenance["width"] == 6
+    assert labeled.provenance["height"] == 4
     zip_rgb = np.linspace(0.0, 1.0, 20 * 8 * 3, dtype=np.float32).reshape(20, 8, 3)
     zip_path = write_zip_exr_rgb(tmp_path / "tiny_zip.exr", zip_rgb)
     np.testing.assert_allclose(read_exr_rgb(zip_path), zip_rgb, atol=1e-3)
