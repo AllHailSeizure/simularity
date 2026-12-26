@@ -23,9 +23,11 @@ from simularity.ks.geometry import Geometry
 from simularity.ks.backend import default_workers, native_module
 from simularity.transfer.backend import (
     BACKEND_CPP,
+    grmhd_custom_emission,
     native_camera,
     native_medium,
     require_backend,
+    resolve_grmhd_backend,
 )
 from simularity.transfer.gold2020 import (
     GOLD_CAMERA_RADIUS_M,
@@ -171,7 +173,14 @@ def render_medium_image(
     """Render Stokes I and integrate ``F_ν = Σ I_ν ΔΩ``."""
     if distance_cm <= 0.0:
         raise ValueError("distance must be positive")
-    backend = require_backend(backend)
+    from simularity.transfer.grmhd.medium import GrmhdMedium
+
+    if type(medium) is GrmhdMedium:
+        backend = resolve_grmhd_backend(backend, medium)
+    else:
+        backend = require_backend(backend)
+    if grmhd_custom_emission(medium):
+        backend = require_backend("python")
     geometry = observer.geometry
     camera_radius = observer.r
     xs, ys, omega_local, _dx, _dy = impact_parameter_grid(size, fov_m, camera_radius)
