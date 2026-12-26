@@ -86,6 +86,8 @@ def schema_errors(instance, schema, root=None, path="$") -> list[str]:
             errors.append(f"{path}: items must be unique")
         if "minItems" in schema and len(instance) < schema["minItems"]:
             errors.append(f"{path}: expected at least {schema['minItems']} items")
+        if "maxItems" in schema and len(instance) > schema["maxItems"]:
+            errors.append(f"{path}: expected at most {schema['maxItems']} items")
         item_schema = schema.get("items")
         if isinstance(item_schema, dict):
             for index, item in enumerate(instance):

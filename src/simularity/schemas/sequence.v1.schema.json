@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AllHailSeizure/simularity/src/simularity/schemas/sequence.v1.schema.json",
+  "title": "Pure ingoing Kerr-Schild multi-frame sequence",
+  "description": "Canonical multi-frame sequence contract. Each frame is locked in ingoing Cartesian Kerr-Schild coordinates (T, x, y, z) with a contravariant camera tetrad (u_ks, e1_ks, e2_ks, e3_ks) and a per-frame scene override. Exterior Boyer-Lindquist camera keys are not part of the stored frame.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "frames"],
+  "properties": {
+    "schema_version": {
+      "description": "Version of the sequence document itself.",
+      "const": 1
+    },
+    "frames": {
+      "description": "Time-ordered or sweep-ordered frame states.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/frame" }
+    }
+  },
+  "$defs": {
+    "finite_number": {
+      "type": "number"
+    },
+    "ks_vector": {
+      "description": "Contravariant 4-vector in ingoing Cartesian Kerr-Schild coordinates (T, x, y, z).",
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": { "$ref": "#/$defs/finite_number" }
+    },
+    "disc": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "r_out": { "$ref": "#/$defs/finite_number" }
+      }
+    },
+    "sky": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "catalog": { "type": "string", "minLength": 1 },
+        "map": { "type": "string", "minLength": 1 }
+      }
+    },
+    "grmhd": {
+      "description": "Time-indexed GRMHD dump used by a fast-light movie frame.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "time": { "$ref": "#/$defs/finite_number" }
+      }
+    },
+    "scene": {
+      "description": "Per-frame scene overrides. Spin, disc, sky and GRMHD dump path live here so the frame never stores exterior-only Boyer-Lindquist camera keys.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "M": { "$ref": "#/$defs/finite_number" },
+        "spin": { "$ref": "#/$defs/finite_number" },
+        "charge": { "$ref": "#/$defs/finite_number" },
+        "disc": { "$ref": "#/$defs/disc" },
+        "sky": { "$ref": "#/$defs/sky" },
+        "grmhd": { "$ref": "#/$defs/grmhd" }
+      }
+    },
+    "frame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["T", "x", "y", "z", "u_ks", "e1_ks", "e2_ks", "e3_ks", "scene"],
+      "properties": {
+        "T": { "$ref": "#/$defs/finite_number" },
+        "x": { "$ref": "#/$defs/finite_number" },
+        "y": { "$ref": "#/$defs/finite_number" },
+        "z": { "$ref": "#/$defs/finite_number" },
+        "u_ks": { "$ref": "#/$defs/ks_vector" },
+        "e1_ks": { "$ref": "#/$defs/ks_vector" },
+        "e2_ks": { "$ref": "#/$defs/ks_vector" },
+        "e3_ks": { "$ref": "#/$defs/ks_vector" },
+        "scene": { "$ref": "#/$defs/scene" }
+      }
+    }
+  }
+}
