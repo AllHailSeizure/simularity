@@ -3,9 +3,9 @@
 All tensors use ingoing Cartesian Kerr–Schild coordinates ``(T, x, y, z)``
 and the metric signature ``(-, +, +, +)``. Christoffel symbols come from
 the analytic metric derivatives of :mod:`simularity.ks.geometry`. The
-Riemann tensor is the central finite-difference derivative of those
-symbols; the tidal eigenvalues of a freely falling Schwarzschild observer
-recover ``-2M/r³``, ``+M/r³``, ``+M/r³``.
+Riemann tensor is a finite-difference derivative of those symbols that
+stays off the singular disk ``r = 0``; the tidal eigenvalues of a freely
+falling Schwarzschild observer recover ``-2M/r³``, ``+M/r³``, ``+M/r³``.
 """
 
 from __future__ import annotations
@@ -63,6 +63,70 @@ def _finite_difference_step(geometry: Geometry, x: float, y: float, z: float) ->
     return 1.0e-5 * scale
 
 
+def _connection_is_regular(geometry: Geometry, x: float, y: float, z: float) -> bool:
+    """True where the Kerr–Schild connection is defined."""
+    if geometry.flat:
+        return all(math.isfinite(v) for v in (x, y, z))
+    try:
+        return kerr_radius(x, y, z, geometry.a) > 0.0
+    except ValueError:
+        return False
+
+
+def _shift(x: float, y: float, z: float, axis: int, delta: float) -> tuple[float, float, float]:
+    coords = [x, y, z]
+    coords[axis] += delta
+    return coords[0], coords[1], coords[2]
+
+
+def _christoffel_derivative(
+    geometry: Geometry,
+    x: float,
+    y: float,
+    z: float,
+    axis: int,
+    step: float,
+    gamma0: np.ndarray,
+) -> np.ndarray:
+    """``∂_axis Γ`` with a stencil that stays off the singular Kerr disk."""
+    h = float(step)
+    scale = max(1.0, abs(x), abs(y), abs(z), abs(geometry.M), abs(geometry.a))
+    min_step = 1.0e-12 * scale
+    for _ in range(24):
+        plus = _shift(x, y, z, axis, h)
+        minus = _shift(x, y, z, axis, -h)
+        plus_ok = _connection_is_regular(geometry, *plus)
+        minus_ok = _connection_is_regular(geometry, *minus)
+        if plus_ok and minus_ok:
+            return (christoffel(geometry, *plus) - christoffel(geometry, *minus)) / (2.0 * h)
+        if h <= min_step:
+            break
+        h *= 0.5
+    # One-sided second-order stencil on whichever side remains regular.
+    h = float(step)
+    for _ in range(24):
+        plus = _shift(x, y, z, axis, h)
+        plus2 = _shift(x, y, z, axis, 2.0 * h)
+        minus = _shift(x, y, z, axis, -h)
+        minus2 = _shift(x, y, z, axis, -2.0 * h)
+        if _connection_is_regular(geometry, *plus) and _connection_is_regular(geometry, *plus2):
+            return (
+                -3.0 * gamma0
+                + 4.0 * christoffel(geometry, *plus)
+                - christoffel(geometry, *plus2)
+            ) / (2.0 * h)
+        if _connection_is_regular(geometry, *minus) and _connection_is_regular(geometry, *minus2):
+            return (
+                3.0 * gamma0
+                - 4.0 * christoffel(geometry, *minus)
+                + christoffel(geometry, *minus2)
+            ) / (2.0 * h)
+        if h <= min_step:
+            break
+        h *= 0.5
+    raise ValueError("Riemann stencil cannot avoid the singular Kerr disk")
+
+
 def riemann_up(
     geometry: Geometry,
     x: float,
@@ -75,6 +139,8 @@ def riemann_up(
 
     The sign convention is
     ``R^ρ_{σμν} = ∂_μ Γ^ρ_{νσ} − ∂_ν Γ^ρ_{μσ} + Γ^ρ_{μλ} Γ^λ_{νσ} − Γ^ρ_{νλ} Γ^λ_{μσ}``.
+    Finite-difference stencils shrink or switch to one-sided differences so
+    they stay off the singular disk ``r = 0``.
     """
     if geometry.flat:
         return np.zeros((4, 4, 4, 4))
@@ -83,10 +149,8 @@ def riemann_up(
         raise ValueError("Riemann finite-difference step must be positive")
     gamma0 = christoffel(geometry, x, y, z)
     dgamma = np.zeros((4, 4, 4, 4))
-    for axis, delta in enumerate(((h, 0.0, 0.0), (0.0, h, 0.0), (0.0, 0.0, h)), start=1):
-        plus = christoffel(geometry, x + delta[0], y + delta[1], z + delta[2])
-        minus = christoffel(geometry, x - delta[0], y - delta[1], z - delta[2])
-        dgamma[axis] = (plus - minus) / (2.0 * h)
+    for axis in range(3):
+        dgamma[axis + 1] = _christoffel_derivative(geometry, x, y, z, axis, h, gamma0)
     # R^ρ_σμν = ∂_μ Γ^ρ_νσ − ∂_ν Γ^ρ_μσ + Γ^ρ_μλ Γ^λ_νσ − Γ^ρ_νλ Γ^λ_μσ
     # dgamma[λ, ρ, α, β] = ∂_λ Γ^ρ_{αβ}; result axes are (ρ, σ, μ, ν).
     d_mu = np.einsum("mrns->rsmn", dgamma)

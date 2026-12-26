@@ -5,7 +5,7 @@ import pytest
 
 from simularity.bl.observer.observer import Event
 from simularity.ks.camera import CartesianObserver
-from simularity.ks.geometry import Geometry, metric
+from simularity.ks.geometry import Geometry, kerr_radius, metric
 from simularity.worldline import (
     carter_constant,
     christoffel,
@@ -16,6 +16,7 @@ from simularity.worldline import (
     tidal_eigenvalues,
 )
 from simularity.worldline.connection import riemann_up
+from simularity.worldline.tetrad import orthonormalize_tetrad
 
 
 RTOL = 1.0e-13
@@ -34,6 +35,20 @@ def _launch(observer: CartesianObserver):
         dtype=float,
     )
     return position, np.array(observer.u, dtype=float), np.array(observer.frame[1:], dtype=float)
+
+
+def _timelike_frame(geometry: Geometry, x: float, y: float, z: float):
+    g = metric(geometry, x, y, z)
+    evals, evecs = np.linalg.eigh(g)
+    velocity = np.array(evecs[:, int(np.argmin(evals))], dtype=float)
+    if velocity[0] < 0.0:
+        velocity = -velocity
+    norm2 = float(velocity @ g @ velocity)
+    if not np.isfinite(norm2) or norm2 >= 0.0 or velocity[0] <= 0.0:
+        raise RuntimeError("no future-timelike seed at the requested point")
+    position = np.array([0.0, x, y, z], dtype=float)
+    velocity = velocity / np.sqrt(-norm2)
+    return position, velocity, orthonormalize_tetrad(geometry, position, velocity)
 
 
 def test_christoffel_matches_hamiltonian_geodesic_field():
@@ -278,6 +293,99 @@ def test_interior_stop_margins():
     assert powered.success and powered.stop == "interior"
     assert powered.samples[-1].radius == pytest.approx(r_minus + 0.05, abs=1e-7)
     assert powered.samples[-1].radius > r_minus
+
+
+def test_tidal_readout_near_kerr_disk_and_schwarzschild_origin():
+    kerr = Geometry(1.0, 0.9, 0.0)
+    x = float(np.sqrt(0.9**2 + 0.001**2))
+    assert kerr_radius(x, 0.0, 0.0, kerr.a) == pytest.approx(0.001, abs=1e-12)
+    with pytest.raises(ValueError, match="singular"):
+        christoffel(kerr, x - 1.0e-5, 0.0, 0.0)
+    position, velocity, tetrad = _timelike_frame(kerr, x, 0.0, 0.0)
+    eigenvalues = tidal_eigenvalues(kerr, position, velocity, tetrad)
+    ricci = np.einsum("rmrn->mn", riemann_up(kerr, x, 0.0, 0.0))
+    assert np.all(np.isfinite(eigenvalues))
+    assert np.all(np.isfinite(ricci))
+
+    schwarzschild = Geometry(1.0, 0.0, 0.0)
+    origin_x = 1.0e-5
+    with pytest.raises(ValueError, match="origin"):
+        christoffel(schwarzschild, 0.0, 0.0, 0.0)
+    position, velocity, tetrad = _timelike_frame(schwarzschild, origin_x, 0.0, 0.0)
+    eigenvalues = tidal_eigenvalues(schwarzschild, position, velocity, tetrad)
+    assert np.all(np.isfinite(eigenvalues))
+
+    polar = _observer(kerr, 6.0, theta=0.0)
+    position, velocity, tetrad = _launch(polar)
+    polar_result = integrate_worldline(
+        kerr,
+        position,
+        velocity,
+        tetrad=tetrad,
+        tau_max=40.0,
+        n_samples=9,
+        rtol=RTOL,
+        atol=ATOL,
+        compute_tides=True,
+    )
+    assert polar_result.success and polar_result.stop == "interior"
+    assert polar_result.samples[-1].radius == pytest.approx(0.001, abs=1e-8)
+    assert np.all(np.isfinite(polar_result.samples[-1].tidal_eigenvalues))
+
+
+def test_zero_acceleration_callback_keeps_geodesic_interior_stop():
+    geometry = Geometry(1.0, 0.9, 0.0)
+    observer = _observer(geometry, 4.0)
+    position, velocity, tetrad = _launch(observer)
+    geodesic = integrate_worldline(
+        geometry,
+        position,
+        velocity,
+        tetrad=tetrad,
+        tau_max=40.0,
+        n_samples=9,
+        rtol=RTOL,
+        atol=ATOL,
+        interior_margin=0.05,
+        compute_tides=False,
+    )
+    powered = integrate_worldline(
+        geometry,
+        position,
+        velocity,
+        tetrad=tetrad,
+        acceleration=lambda tau: np.zeros(4),
+        tau_max=40.0,
+        n_samples=9,
+        rtol=RTOL,
+        atol=ATOL,
+        interior_margin=0.05,
+        compute_tides=False,
+    )
+    assert geodesic.success and powered.success
+    assert geodesic.stop == powered.stop == "interior"
+    assert geodesic.samples[-1].radius == pytest.approx(0.05, abs=1e-8)
+    assert powered.samples[-1].radius == pytest.approx(0.05, abs=1e-8)
+
+    inner = geometry.horizons()[1]
+    launch_r = 0.5 * (0.05 + inner + 0.05)
+    assert 0.05 < launch_r < inner + 0.05
+    x = float(np.sqrt(launch_r**2 + geometry.a**2))
+    position, velocity, tetrad = _timelike_frame(geometry, x, 0.0, 0.0)
+    launched = integrate_worldline(
+        geometry,
+        position,
+        velocity,
+        tetrad=tetrad,
+        acceleration=lambda tau, pos, u: np.zeros(4),
+        tau_max=1.0,
+        n_samples=5,
+        rtol=RTOL,
+        atol=ATOL,
+        interior_margin=0.05,
+        compute_tides=False,
+    )
+    assert launched.success
 
 
 def test_rejects_spacelike_launch():

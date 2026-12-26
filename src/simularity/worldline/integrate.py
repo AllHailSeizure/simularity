@@ -107,12 +107,10 @@ def interior_stop_radius(
     return eps
 
 
-def _acceleration_is_active(acceleration) -> bool:
-    if acceleration is None:
-        return False
-    if callable(acceleration):
-        return True
+def _acceleration_is_nonzero(acceleration) -> bool:
     array = np.asarray(acceleration, dtype=float)
+    if array.shape != (4,):
+        raise ValueError("proper acceleration must have four components")
     return bool(np.any(array != 0.0))
 
 
@@ -212,13 +210,20 @@ def integrate_worldline(
         raise ValueError("n_samples must be at least 2")
     four_velocity = normalize_four_velocity(geometry, position, four_velocity)
     spatial = orthonormalize_tetrad(geometry, position, four_velocity, tetrad)
-    accelerated = _acceleration_is_active(acceleration)
+    initial_acceleration = enforce_acceleration_orthogonality(
+        geometry,
+        position,
+        four_velocity,
+        _evaluate_acceleration(acceleration, 0.0, position, four_velocity),
+    )
+    accelerated = _acceleration_is_nonzero(initial_acceleration)
     r_stop = interior_stop_radius(
         geometry, accelerated=accelerated, margin=interior_margin
     )
     r0 = kerr_radius_of(geometry, position)
     if r0 <= r_stop:
         raise ValueError("initial radius is inside the interior stop margin")
+    seen_acceleration = [accelerated]
 
     g0 = metric(geometry, float(position[1]), float(position[2]), float(position[3]))
     momentum0 = g0 @ four_velocity
@@ -235,6 +240,8 @@ def integrate_worldline(
             u,
             _evaluate_acceleration(acceleration, float(tau), pos, u),
         )
+        if _acceleration_is_nonzero(acc):
+            seen_acceleration[0] = True
         _, dp_geo = hamiltonian_rhs_metric(geometry, x, y, z, mom)
         g = metric(geometry, x, y, z)
         dp = dp_geo + g @ acc
@@ -245,8 +252,22 @@ def integrate_worldline(
             transported[i] += float(acc @ g @ triad[i]) * u
         return np.concatenate([u, dp, transported.reshape(12)])
 
-    def radius_event(_tau, state):
-        return kerr_radius(float(state[1]), float(state[2]), float(state[3]), geometry.a) - r_stop
+    def radius_event(tau, state):
+        pos, mom, _ = _unpack_state(state)
+        x, y, z = float(pos[1]), float(pos[2]), float(pos[3])
+        u = inverse_metric(geometry, x, y, z) @ mom
+        acc = enforce_acceleration_orthogonality(
+            geometry,
+            pos,
+            u,
+            _evaluate_acceleration(acceleration, float(tau), pos, u),
+        )
+        if _acceleration_is_nonzero(acc):
+            seen_acceleration[0] = True
+        stop = interior_stop_radius(
+            geometry, accelerated=seen_acceleration[0], margin=interior_margin
+        )
+        return kerr_radius(x, y, z, geometry.a) - stop
 
     radius_event.terminal = True
     radius_event.direction = -1.0
@@ -288,6 +309,16 @@ def integrate_worldline(
 
     hit_interior = bool(solution.t_events and len(solution.t_events[0]))
     tau_end = float(solution.t_events[0][-1]) if hit_interior else float(solution.t[-1])
+    if not hit_interior:
+        final_state = solution.sol(tau_end)
+        final_r = kerr_radius(
+            float(final_state[1]), float(final_state[2]), float(final_state[3]), geometry.a
+        )
+        current_stop = interior_stop_radius(
+            geometry, accelerated=seen_acceleration[0], margin=interior_margin
+        )
+        if final_r <= current_stop + 1.0e-12:
+            hit_interior = True
     times = t_eval[t_eval <= tau_end + 1.0e-15]
     if times.size == 0 or times[0] != 0.0:
         times = np.concatenate([[0.0], times])
