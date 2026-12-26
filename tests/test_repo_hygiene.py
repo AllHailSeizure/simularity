@@ -79,16 +79,18 @@ def test_render_size_rules(tmp_path):
     assert violations == ["renders/new/bad_matrix.png (200x266)", "renders/new/bad_square.png (511x511)"]
 
 
-def test_legacy_allowlist_exempts_exact_legacy_paths(tmp_path):
+def test_thin_disc_renders_are_held_to_the_512_gate(tmp_path):
     _init_repo(tmp_path)
     _write_png(tmp_path / "renders" / "m5" / "a0_edge_on_flux.png", 64, 64)
     _write_png(tmp_path / "renders" / "m5" / "matrix_g.png", 200, 266)
-    # Same size but NOT an allowlisted name: still gated.
-    _write_png(tmp_path / "renders" / "m5" / "a0_edge_on_halpha.png", 64, 64)
-    for rel in ("a0_edge_on_flux.png", "matrix_g.png", "a0_edge_on_halpha.png"):
+    _write_png(tmp_path / "renders" / "m5" / "a0_edge_on_rgb.png", 512, 512)
+    for rel in ("a0_edge_on_flux.png", "matrix_g.png", "a0_edge_on_rgb.png"):
         _add(tmp_path, f"renders/m5/{rel}")
     violations = find_undersized_renders(tmp_path, _tracked_files(tmp_path))
-    assert violations == ["renders/m5/a0_edge_on_halpha.png (64x64)"]
+    assert violations == [
+        "renders/m5/a0_edge_on_flux.png (64x64)",
+        "renders/m5/matrix_g.png (200x266)",
+    ]
 
 
 def test_current_repo_is_clean():
