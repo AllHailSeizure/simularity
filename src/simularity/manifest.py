@@ -39,6 +39,20 @@ FIELD_CATALOG = {
     }
     for capability, fields in _SCHEMA["x-simularity-field-catalog"].items()
 }
+OPTIONAL_FIELDS = {
+    capability: frozenset(
+        name for name, spec in fields.items() if spec.get("optional")
+    )
+    for capability, fields in _SCHEMA["x-simularity-field-catalog"].items()
+}
+
+
+def required_capability_fields(capability: str) -> tuple[str, ...]:
+    """Return catalog fields that must be present for ``capability``."""
+    optional = OPTIONAL_FIELDS.get(capability, frozenset())
+    return tuple(name for name in FIELD_CATALOG[capability] if name not in optional)
+
+
 EXTRA_FIELD_SPECS = {
     "n_steps": {"units": "count", "color_space": None},
     "n_eval": {"units": "count", "color_space": None},
@@ -503,7 +517,9 @@ def load_archive(path: str | Path, *, require_complete: bool = False) -> LoadedA
                 "archive arrays missing from manifest fields: " + ", ".join(undeclared)
             )
         for capability in manifest["capabilities"]:
-            absent = [name for name in FIELD_CATALOG[capability] if name not in present]
+            absent = [
+                name for name in required_capability_fields(capability) if name not in present
+            ]
             if absent:
                 raise ManifestError(
                     f"{capability} archive is missing fields: " + ", ".join(absent)

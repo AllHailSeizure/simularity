@@ -87,14 +87,14 @@
       "g": { "units": "dimensionless", "color_space": null },
       "mu_em": { "units": "dimensionless", "color_space": null },
       "order": { "units": "dimensionless", "color_space": null },
-      "x": { "units": "rad", "color_space": null },
-      "y": { "units": "rad", "color_space": null },
+      "x": { "units": "dimensionless", "color_space": null },
+      "y": { "units": "dimensionless", "color_space": null },
       "delta_omega": { "units": "sr", "color_space": null },
       "fov": { "units": "rad", "color_space": null },
       "g_inf": { "units": "dimensionless", "color_space": null },
       "camera_radius": { "units": "M", "color_space": null },
-      "status": { "units": "label", "color_space": null },
-      "geometric_mass": { "units": "M", "color_space": null }
+      "status": { "units": "label", "color_space": null, "optional": true },
+      "geometric_mass": { "units": "M", "color_space": null, "optional": true }
     },
     "volumetric_230ghz": {
       "specific_intensity_cgs": {

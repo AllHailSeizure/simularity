@@ -64,13 +64,16 @@ def test_schema_file_loads_via_importlib_resources():
     assert schema["additionalProperties"] is False
     assert tuple(schema["properties"]["capabilities"]["items"]["enum"]) == CAPABILITIES
     catalog = schema["x-simularity-field-catalog"]
-    assert catalog == {
+    assert {
         capability: {
             name: {"units": spec["units"], "color_space": spec["color_space"]}
             for name, spec in fields.items()
         }
-        for capability, fields in FIELD_CATALOG.items()
-    }
+        for capability, fields in catalog.items()
+    } == FIELD_CATALOG
+    assert {
+        name for name, spec in catalog["thin_disc"].items() if spec.get("optional")
+    } == {"status", "geometric_mass"}
 
 
 def test_runtime_validator_stays_in_sync_with_schema():
@@ -146,6 +149,10 @@ def test_manifest_round_trip_for_each_capability(
     if capabilities == "thin_disc":
         assert "physical_scale" not in loaded.manifest
         assert "M_solar" not in loaded.manifest.get("physical_scale", {})
+        assert loaded.fields["x"]["units"] == "dimensionless"
+        assert loaded.fields["y"]["units"] == "dimensionless"
+        assert loaded.fields["phi"]["units"] == "rad"
+        assert loaded.fields["fov"]["units"] == "rad"
     if capabilities == "physical_sky":
         assert loaded.fields["sky_radiance_xyz"]["color_space"] == "CIE_1931_XYZ"
         assert loaded.fields["sky_radiance_xyz"]["units"] == "cd m^-2"
@@ -236,6 +243,37 @@ def test_legacy_thin_disc_without_optional_fields_stays_compatible(tmp_path):
     assert "thin_disc" in compatible
     assert "human_eye" in compatible
     assert "eht" not in compatible
+
+
+def test_resaved_thin_disc_without_optional_fields_round_trips(tmp_path):
+    archive = tmp_path / "fields.npz"
+    optional = {"geometric_mass", "status"}
+    arrays = {
+        name: np.zeros(1)
+        for name in FIELD_CATALOG["thin_disc"]
+        if name not in optional
+    }
+    write_archive(archive, arrays, _config(disc=True), capabilities=["thin_disc"])
+    loaded = load_archive(archive)
+    assert loaded.legacy is False
+    assert "geometric_mass" not in loaded.arrays
+    assert "status" not in loaded.arrays
+    assert "geometric_mass" not in loaded.fields
+    assert "status" not in loaded.fields
+    require_instrument(loaded, "xmm")
+    assert loaded.fields["x"]["units"] == "dimensionless"
+    assert loaded.fields["y"]["units"] == "dimensionless"
+
+
+def test_thin_disc_pinhole_coordinates_are_dimensionless():
+    assert FIELD_CATALOG["thin_disc"]["x"]["units"] == "dimensionless"
+    assert FIELD_CATALOG["thin_disc"]["y"]["units"] == "dimensionless"
+    assert FIELD_CATALOG["thin_disc"]["phi"]["units"] == "rad"
+    assert FIELD_CATALOG["thin_disc"]["fov"]["units"] == "rad"
+    schema = load_manifest_schema()
+    catalog = schema["x-simularity-field-catalog"]["thin_disc"]
+    assert catalog["x"]["units"] == "dimensionless"
+    assert catalog["y"]["units"] == "dimensionless"
 
 
 def test_thin_disc_physical_scale_rejects_live_mass_keys():
