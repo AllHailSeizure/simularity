@@ -230,15 +230,17 @@ def test_sweep_generators_accept_numpy_numeric_scalars():
     )
     check_sequence_tetrads(sequence)
 
-    inclinations = inclination_sweep(list(np.linspace(0.4, 1.2, 3)), spin=np.float64(0.5), r=16.0)
-    azimuths = azimuth_sweep(list(np.linspace(0.0, 0.8, 3)), spin=0.2, r=np.int64(14))
+    inclinations = inclination_sweep(np.linspace(0.4, 1.2, 3), spin=np.float64(0.5), r=16.0)
+    azimuths = azimuth_sweep(np.linspace(0.0, 0.8, 3), spin=0.2, r=np.int64(14))
     pan = orbit_pan(np.int64(3), spin=0.4, r=11.0, phi_stop=np.float64(math.pi / 2))
     movie = grmhd_fast_light_sequence(
         ["a.h5", "b.h5"],
-        times=list(np.linspace(0.0, 5.0, 2)),
+        times=np.linspace(0.0, 5.0, 2),
         spin=np.float64(0.3),
         r=12.0,
     )
+    raw_spin_array = spin_sweep(np.linspace(0.0, 0.9, 4), r=15.0, theta=math.radians(70.0))
+    check_sequence_tetrads(raw_spin_array)
     for generated in (inclinations, azimuths, pan, movie):
         check_sequence_tetrads(generated)
 
@@ -248,6 +250,10 @@ def test_sweep_generators_accept_numpy_numeric_scalars():
         spin_sweep([np.bool_(False)], r=12.0)
     with pytest.raises(SequenceError, match="positive integer"):
         orbit_pan(True, spin=0.4, r=11.0)
+    with pytest.raises(SequenceError, match="at least one sample"):
+        spin_sweep(np.array([]), r=12.0)
+    with pytest.raises(SequenceError, match="at least one sample"):
+        inclination_sweep([], spin=0.4, r=12.0)
 
 
 def test_schema_numeric_bounds_match_runtime_validation():

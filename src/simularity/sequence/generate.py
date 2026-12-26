@@ -39,6 +39,16 @@ def _positive_count(count: int, label: str = "count") -> int:
     return resolved
 
 
+def _require_nonempty(samples: Sequence, label: str) -> Sequence:
+    try:
+        length = len(samples)
+    except TypeError as exc:
+        raise SequenceError(f"{label} must be a sequence") from exc
+    if length < 1:
+        raise SequenceError(f"{label} requires at least one sample")
+    return samples
+
+
 def _linspace(start: float, stop: float, count: int) -> list[float]:
     start = _finite(start, "start")
     stop = _finite(stop, "stop")
@@ -184,8 +194,7 @@ def spin_sweep(
     sky: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Sweep signed spin, converting each exterior camera into KS."""
-    if not spins:
-        raise SequenceError("spin sweep requires at least one spin")
+    spins = _require_nonempty(spins, "spin sweep")
     kwargs = _camera_kwargs(
         M=M, charge=charge, r=r, theta=theta, phi=phi, t=t,
         observer=observer, beta=beta, roll=roll, disc=disc, sky=sky,
@@ -210,8 +219,7 @@ def inclination_sweep(
     sky: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Sweep Boyer-Lindquist inclination ``theta`` in radians."""
-    if not thetas:
-        raise SequenceError("inclination sweep requires at least one inclination")
+    thetas = _require_nonempty(thetas, "inclination sweep")
     frames = [
         frame_from_bl(
             M=M, spin=spin, charge=charge, r=r, theta=_finite(theta, "theta"),
@@ -238,8 +246,7 @@ def azimuth_sweep(
     sky: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Sweep Boyer-Lindquist azimuth ``phi`` in radians."""
-    if not phis:
-        raise SequenceError("azimuth sweep requires at least one azimuth")
+    phis = _require_nonempty(phis, "azimuth sweep")
     frames = [
         frame_from_bl(
             M=M, spin=spin, charge=charge, r=r, theta=theta,
@@ -294,8 +301,7 @@ def _ordered_dumps(
     paths: Sequence[str],
     times: Sequence[float] | None,
 ) -> list[tuple[str, float | None]]:
-    if not paths:
-        raise SequenceError("fast-light sequence requires at least one dump path")
+    paths = _require_nonempty(paths, "fast-light sequence")
     cleaned: list[str] = []
     for index, path in enumerate(paths):
         if not isinstance(path, str) or not path:
