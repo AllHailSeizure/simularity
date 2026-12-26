@@ -1,8 +1,10 @@
 #include "simularity/sky.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <exception>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
@@ -117,6 +119,9 @@ void parallel_for(int n, int workers, Fn&& fn) {
     }
     std::vector<std::thread> threads;
     threads.reserve(static_cast<size_t>(nthreads));
+    std::exception_ptr error;
+    std::mutex error_mutex;
+    std::atomic<bool> failed{false};
     const int chunk = (n + nthreads - 1) / nthreads;
     for (int t = 0; t < nthreads; ++t) {
         const int begin = t * chunk;
@@ -124,14 +129,28 @@ void parallel_for(int n, int workers, Fn&& fn) {
         if (begin >= end) {
             break;
         }
-        threads.emplace_back([begin, end, &fn]() {
-            for (int i = begin; i < end; ++i) {
-                fn(i);
+        threads.emplace_back([begin, end, &fn, &error, &error_mutex, &failed]() {
+            try {
+                for (int i = begin; i < end; ++i) {
+                    if (failed.load(std::memory_order_relaxed)) {
+                        return;
+                    }
+                    fn(i);
+                }
+            } catch (...) {
+                std::lock_guard<std::mutex> lock(error_mutex);
+                if (!error) {
+                    error = std::current_exception();
+                }
+                failed.store(true, std::memory_order_relaxed);
             }
         });
     }
     for (auto& thread : threads) {
         thread.join();
+    }
+    if (error) {
+        std::rethrow_exception(error);
     }
 }
 

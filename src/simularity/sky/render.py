@@ -91,14 +91,15 @@ def render_physical_sky(
     g_arr = np.broadcast_to(np.asarray(g_sky, dtype=float), (size, size))
     hit = star_intensity > 0.0
     if np.any(hit):
-        # Convert deposited catalog intensity into CIE XYZ using the pixel
-        # source solid angle so integrated star flux stays photometric.
+        # Convert deposited catalog intensity into CIE XYZ. The observed
+        # pixel flux is intensity * omega_obs, so this preserves the lens
+        # magnification already present in star_intensity.
         rows, cols = np.nonzero(hit)
         for j, i in zip(rows.tolist(), cols.tolist()):
             star_xyz[j, i] = star_observed_xyz(
                 float(teff[j, i]),
                 float(g_arr[j, i]),
-                flux=float(star_intensity[j, i] * omega_src[j, i]),
+                flux=float(star_intensity[j, i] * omega_obs[j, i]),
                 delta_omega_sr=float(omega_obs[j, i]),
                 backend=backend,
             )

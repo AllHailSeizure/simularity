@@ -18,7 +18,12 @@ from simularity.sky.project import (
     weak_field_corner_sky,
 )
 from simularity.sky.render import render_physical_sky
-from simularity.sky.shift import scale_sky_xyz, shifted_blackbody_xyz, star_observed_xyz
+from simularity.sky.shift import (
+    JOHNSON_V0_LUX,
+    scale_sky_xyz,
+    shifted_blackbody_xyz,
+    star_observed_xyz,
+)
 
 pytestmark = pytest.mark.skipif(not native_available(), reason="native sky helpers are required")
 
@@ -106,3 +111,61 @@ def test_physical_sky_render_parity_small_grid():
     np.testing.assert_allclose(cpp["source_omega"], python["source_omega"], rtol=1e-12, atol=1e-14)
     assert cpp["integrated_star_flux"] == pytest.approx(python["integrated_star_flux"], rel=1e-10)
     assert cpp["peak_star_pixel"] == python["peak_star_pixel"]
+
+
+def test_weak_field_star_xyz_preserves_lens_magnification():
+    sky = synthetic_marker_map(0.0, 0.0, width=32, height=16, peak=0.0, background=0.0)
+    source = np.array([[1.0, 0.0, 0.0]])
+    flux = np.array([1.0])
+    fov = 6.0 * math.sqrt(4.0 / 400.0)
+    unlensed = render_physical_sky(
+        17, fov, sky, source, flux, g_sky=1.0, lens="unlensed", backend="python"
+    )
+    lensed = render_physical_sky(
+        17,
+        fov,
+        sky,
+        source,
+        flux,
+        g_sky=1.0,
+        lens="weak-field",
+        mass=1.0,
+        distance=400.0,
+        backend="cpp",
+        workers=2,
+    )
+    hit = lensed["star_intensity"] > 0.0
+    assert np.any(hit)
+    np.testing.assert_allclose(
+        lensed["star_xyz"][..., 1][hit],
+        JOHNSON_V0_LUX * lensed["star_intensity"][hit],
+        rtol=1e-10,
+        atol=1e-18,
+    )
+    assert float(np.max(lensed["star_xyz"][..., 1])) > float(np.max(unlensed["star_xyz"][..., 1]))
+    recovered = float(np.sum(lensed["star_xyz"][..., 1] * lensed["observed_omega"]) / JOHNSON_V0_LUX)
+    assert recovered == pytest.approx(lensed["integrated_star_flux"], rel=1e-10)
+
+
+def test_multiworker_invalid_direction_raises():
+    sky = synthetic_marker_map(40.0, -10.0, width=16, height=8)
+    vectors = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    with pytest.raises(ValueError, match="finite nonzero"):
+        sky.sample_xyz_vectors(vectors, backend="cpp", workers=2)
+    with pytest.raises(ValueError, match="finite nonzero"):
+        sky.sample_xyz_vectors(
+            np.array([[1.0, 0.0, 0.0], [np.nan, 0.0, 0.0]]),
+            backend="cpp",
+            workers=2,
+        )
+    corners = unlensed_corner_sky(8, math.radians(20.0), math.radians(90.0), 0.0)
+    omega = observed_omega_grid(8, math.radians(20.0))
+    with pytest.raises(ValueError, match="finite nonzero"):
+        project_stars_quads(
+            np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+            np.array([1.0, 1.0]),
+            corners,
+            omega,
+            backend="cpp",
+            workers=2,
+        )

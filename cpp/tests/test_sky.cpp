@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -92,6 +93,27 @@ int main() {
     }
     const double area = spherical_quad_area(quad);
     check_near(intensity[0] * area, 2.5, 1e-12, "on-axis star recovers catalog flux");
+
+    bool sample_threw = false;
+    try {
+        const double bad_vectors[6] = {1.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        double bad_out[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        sample_equirectangular_vectors(pixels.data(), 4, 8, true, bad_vectors, 2, bad_out, 2);
+    } catch (const std::invalid_argument&) {
+        sample_threw = true;
+    }
+    check(sample_threw, "zero vector sampling with two workers throws");
+
+    bool project_threw = false;
+    try {
+        const double bad_star[6] = {1.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+        const double bad_flux[2] = {1.0, 1.0};
+        double bad_intensity[1] = {0.0};
+        project_stars_quads(bad_star, bad_flux, 2, normed, 1, 1, bad_intensity, 2);
+    } catch (const std::invalid_argument&) {
+        project_threw = true;
+    }
+    check(project_threw, "zero star direction with workers throws");
 
     if (g_failures != 0) {
         std::cerr << g_failures << " sky checks failed\n";
