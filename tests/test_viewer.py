@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from simularity.cli import main
+from simularity.ks.geometry import time_shift
 from simularity.manifest import load_archive, write_archive
 from simularity.viewer import (
     inspect_pixel,
@@ -18,6 +19,7 @@ from simularity.viewer import (
     list_views,
     render_view,
 )
+from simularity.viewer.archive import camera_from_config
 from simularity.viewer.registry import VIEW_IDS
 
 
@@ -504,6 +506,39 @@ def test_inspector_disc_history_terminates_at_first_opaque_hit(thin_disc_archive
     miss = inspect_pixel(thin_disc_archive, miss_px)
     assert miss.hit is False
     _assert_history(miss)
+
+
+def test_inspector_disc_history_keeps_every_integration_window(thin_disc_archive):
+    hit = thin_disc_archive.arrays["hit"]
+    hit_px, miss_px = _pick_pixels(hit, ~hit)
+    for pixel in (hit_px, miss_px):
+        inspection = inspect_pixel(thin_disc_archive, pixel)
+        history = inspection.history
+        assert history.lam.size >= 8
+        gaps = np.diff(history.lam)
+        assert gaps.size
+        # A dropped affine window would jump by the disc tracer chunk span.
+        assert float(np.max(gaps)) < 1.0
+        _assert_history(inspection)
+
+
+def test_inspector_polar_delta_t_uses_boyer_lindquist_time(tmp_path):
+    directory = tmp_path / "polar"
+    assert main([
+        "run", "--backend", "python", "--size", "4", "--theta", "0",
+        "--output-dir", str(directory),
+    ]) == 0
+    archive = load_archive(directory)
+    inspection = inspect_pixel(archive, (1, 1))
+    camera = camera_from_config(archive.config)
+    launch_radius = float(camera.r)
+    expected_launch_t = float(camera.event.T) - time_shift(camera.geometry, launch_radius)
+    assert inspection.history.t[0] == pytest.approx(expected_launch_t)
+    assert inspection.history.t[0] != pytest.approx(float(camera.event.T))
+    assert inspection.delta_t == pytest.approx(
+        float(inspection.history.t[-1] - inspection.history.t[0])
+    )
+    _assert_history(inspection)
 
 
 def test_list_views_covers_every_registered_id(geodesic_archive):

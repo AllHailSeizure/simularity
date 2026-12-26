@@ -25,11 +25,13 @@ from simularity.disc.trace import (
     _MAX_CROSSINGS,
     _PZ_ATOL,
     _Z_ATOL,
+    _chunk_span,
     _dense_equator_crossings,
     _edge_hit_radius,
-    _integrate_segment,
+    _max_step,
     _on_disc,
     _radius_event,
+    _rhs_backward,
     _step_off_equator,
     _z_event,
     inner_stop_radius,
@@ -42,6 +44,7 @@ from simularity.ks.geometry import (
     inverse_metric,
     kerr_radius,
     killing_energy,
+    time_shift,
 )
 from simularity.ks.integrator import hamiltonian_rhs, kerr_radius_of, pack_state
 from simularity.ks.trace import constants_from_ks
@@ -170,7 +173,8 @@ def _sample_bl(geometry, state: np.ndarray) -> tuple[float, float, float, float]
         else:
             sin_th = math.sqrt((event.x * event.x + event.y * event.y) / (radius * radius + geometry.a * geometry.a))
             theta = math.atan2(sin_th, max(-1.0, min(1.0, event.z / radius)))
-        return radius, theta, math.nan, event.T
+        time = event.T if geometry.flat else event.T - time_shift(geometry, radius)
+        return radius, theta, math.nan, time
 
 
 def _null_residual(geometry, state: np.ndarray) -> float:
@@ -194,6 +198,49 @@ def _append_solution(samples: list[np.ndarray], lam: list[float], sol, *, skip_f
                     samples.append(np.array(states[-1], dtype=float))
                     lam.append(event_lam)
                 break
+
+
+def _integrate_segment_recorded(
+    geometry,
+    state: np.ndarray,
+    lam: float,
+    lam_max: float,
+    events: list,
+    rtol: float,
+    atol: float,
+    samples: list[np.ndarray],
+    lam_hist: list[float],
+):
+    """Integrate a disc segment and keep samples from every affine window."""
+    current = np.array(state, dtype=float)
+    time = float(lam)
+    solution = None
+    while time < lam_max - 1e-15:
+        chunk_end = min(float(lam_max), time + _chunk_span(geometry, current))
+        solution = solve_ivp(
+            _rhs_backward(geometry),
+            (time, chunk_end),
+            current,
+            method="DOP853",
+            rtol=rtol,
+            atol=atol,
+            events=events,
+            dense_output=True,
+            max_step=_max_step(geometry, current),
+        )
+        _append_solution(samples, lam_hist, solution, skip_first=True)
+        if solution.status < 0:
+            return solution
+        if solution.t_events and any(len(times) for times in solution.t_events):
+            return solution
+        if solution.y.size == 0:
+            return solution
+        next_time = float(solution.t[-1])
+        if next_time <= time + 1e-15:
+            return solution
+        current = np.array(solution.y[:, -1], dtype=float)
+        time = next_time
+    return solution
 
 
 def _truncate_history(samples: list[np.ndarray], lam: list[float], chosen_lam: float) -> None:
@@ -302,8 +349,9 @@ def _trace_disc_history(
             events.append(_radius_event(geometry, disc.r_out, direction=-1.0, name="outer_edge"))
         elif radius0 < disc.r_isco:
             events.append(_radius_event(geometry, disc.r_isco, direction=1.0, name="inner_edge"))
-        sol = _integrate_segment(geometry, state, 0.0, lam_max, events, rtol, atol)
-        _append_solution(samples, lam_hist, sol, skip_first=True)
+        sol = _integrate_segment_recorded(
+            geometry, state, 0.0, lam_max, events, rtol, atol, samples, lam_hist
+        )
         fired = None
         hit_state = None
         if sol.t_events:
@@ -349,8 +397,9 @@ def _trace_disc_history(
             _radius_event(geometry, r_inner, direction=-1.0, name="inner"),
             _radius_event(geometry, r_outer, direction=1.0, name="outer"),
         ]
-        sol = _integrate_segment(geometry, state, lam, lam_max, events, rtol, atol)
-        _append_solution(samples, lam_hist, sol, skip_first=True)
+        sol = _integrate_segment_recorded(
+            geometry, state, lam, lam_max, events, rtol, atol, samples, lam_hist
+        )
         if sol.status < 0:
             break
 
