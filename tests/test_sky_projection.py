@@ -8,6 +8,7 @@ import math
 import numpy as np
 import pytest
 
+from simularity.manifest import validate_manifest
 from simularity.sky.exr import read_exr_rgb, write_uncompressed_exr_rgb, write_zip_exr_rgb
 from simularity.sky.frames import (
     ICRS_TO_GALACTIC,
@@ -337,6 +338,7 @@ def test_physical_sky_manifest_contract():
     both = physical_sky_manifest(sky_catalog=catalog, sky_map=sky_map)
     for item in (catalog_only, map_only, neither, both):
         validate_physical_sky_manifest(item)
+        validate_manifest(item)
     assert catalog_only["physical_scale"] == {"sky_catalog": catalog}
     assert map_only["physical_scale"] == {"sky_map": sky_map}
     assert "physical_scale" not in neither

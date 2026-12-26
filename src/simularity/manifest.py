@@ -285,13 +285,6 @@ def _validate_physical_scale(scale: Any, capabilities: Iterable[str]) -> dict[st
         elif not isinstance(value, dict):
             raise ManifestError(f"physical_scale.{key} must be a string or object")
         validated[key] = value
-    if "physical_sky" in capabilities:
-        missing = [key for key in ("sky_catalog", "sky_map") if key not in validated]
-        if missing:
-            raise ManifestError(
-                "physical_sky archives require physical_scale provenance: "
-                + ", ".join(missing)
-            )
     return validated
 
 
@@ -345,8 +338,6 @@ def validate_manifest(manifest: Any) -> dict[str, Any]:
         validated["physical_scale"] = _validate_physical_scale(
             manifest["physical_scale"], capabilities
         )
-    elif "physical_sky" in capabilities:
-        raise ManifestError("physical_sky archives require physical_scale provenance")
     return validated
 
 
