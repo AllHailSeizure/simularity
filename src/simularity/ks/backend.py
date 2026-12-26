@@ -58,6 +58,15 @@ def native_observer(observer):
         return observer
     camera = _as_cartesian_observer(observer)
     geometry = native.Geometry(camera.geometry.M, camera.geometry.a, camera.geometry.charge)
+    if getattr(camera, "stored_ks", False) or camera.model == "ks":
+        return native.CartesianObserver.from_ks(
+            geometry,
+            camera.event.T,
+            camera.event.x,
+            camera.event.y,
+            camera.event.z,
+            np.asarray(camera.frame, dtype=float),
+        )
     beta = None
     if camera.model == "boost":
         beta = np.asarray(camera.beta, dtype=float)

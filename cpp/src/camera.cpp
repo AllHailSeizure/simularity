@@ -290,6 +290,50 @@ CartesianObserver::CartesianObserver(
     u = frame[0];
 }
 
+CartesianObserver::CartesianObserver(Geometry geometry_, KSEvent event_, Mat4 frame_)
+    : geometry(std::move(geometry_)),
+      model("ks"),
+      roll(0.0),
+      event(event_),
+      r(0.0),
+      frame(frame_),
+      beta{0.0, 0.0, 0.0},
+      on_axis(is_on_axis(event_.x, event_.y)) {
+    r = kerr_radius(event.x, event.y, event.z, geometry.a);
+    if (geometry.flat()) {
+        if (r <= 0.0) {
+            throw std::invalid_argument("observer must be exterior to the outer horizon");
+        }
+    } else {
+        check_exterior(geometry.M, geometry.a, r, geometry.charge);
+    }
+    metric = simularity::metric(geometry, event.x, event.y, event.z);
+    inverse_metric = simularity::inverse_metric(geometry, event.x, event.y, event.z);
+    const Mat4 gram = matmul(matmul(frame, metric), transpose(frame));
+    const Mat4 eta = ETA;
+    double max_err = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            max_err = std::max(max_err, std::fabs(gram[i][j] - eta[i][j]));
+        }
+    }
+    if (max_err > 1e-10) {
+        throw std::runtime_error("Cartesian camera frame is not orthonormal");
+    }
+    u = frame[0];
+}
+
+CartesianObserver CartesianObserver::from_ks(
+    Geometry geometry,
+    double T,
+    double x,
+    double y,
+    double z,
+    const Mat4& frame
+) {
+    return CartesianObserver(std::move(geometry), KSEvent{T, x, y, z}, frame);
+}
+
 CartesianObserver CartesianObserver::from_bl(
     double M,
     double a,

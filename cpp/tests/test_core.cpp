@@ -101,6 +101,14 @@ int main() {
     check(constants.on_axis, "constants on axis");
     check_near(constants.null_residual, 0.0, 1e-12, "launch null residual");
 
+    const CartesianObserver stored = CartesianObserver::from_ks(
+        camera.geometry, camera.event.T, camera.event.x, camera.event.y, camera.event.z, camera.frame
+    );
+    check(stored.model == "ks", "stored Kerr-Schild camera model");
+    check_near(stored.event.x, camera.event.x, 0.0, "stored camera x");
+    const LocalLaunch stored_launch = stored.launch(stored.pointing(false));
+    check_near(dot4(stored_launch.p_cov, stored.u) + 1.0, 0.0, 1e-12, "stored camera normalisation");
+
     const CartesianObserver moving =
         CartesianObserver::from_bl(1.0, 0.9, 10.0, 1.5707963267948966, 0.0, 0.0, "boost", Vec3{0.2, 0.1, -0.3});
     const LocalLaunch moving_launch = moving.launch(Vec3{0.0, 0.0, 1.0});

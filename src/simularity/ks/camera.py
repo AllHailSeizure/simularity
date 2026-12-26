@@ -229,6 +229,51 @@ class CartesianObserver:
         if np.max(np.abs(gram - np.diag([-1.0, 1.0, 1.0, 1.0]))) > 1e-10:
             raise RuntimeError("Cartesian camera frame is not orthonormal")
         self.u = self.frame[0]
+        self.stored_ks = False
+
+    @classmethod
+    def from_ks(
+        cls,
+        geometry: Geometry,
+        x: float,
+        y: float,
+        z: float,
+        frame,
+        T: float = 0.0,
+    ) -> CartesianObserver:
+        """Restore a camera from a stored ingoing Kerr-Schild event and tetrad."""
+        observer = cls.__new__(cls)
+        observer.geometry = geometry
+        observer.model = "ks"
+        observer.roll = 0.0
+        observer.stored_ks = True
+        observer.event = KSEvent(float(T), float(x), float(y), float(z))
+        r = kerr_radius(observer.event.x, observer.event.y, observer.event.z, geometry.a)
+        if geometry.flat:
+            if r <= 0.0:
+                raise ValueError("observer must be exterior to the outer horizon")
+        else:
+            check_exterior(geometry.M, geometry.a, r, geometry.charge)
+        observer.r = r
+        observer.metric = metric(geometry, observer.event.x, observer.event.y, observer.event.z)
+        observer.inverse_metric = inverse_metric(
+            geometry, observer.event.x, observer.event.y, observer.event.z
+        )
+        tetrad = np.asarray(frame, dtype=float)
+        if tetrad.shape != (4, 4) or not np.isfinite(tetrad).all():
+            raise ValueError("stored Kerr-Schild tetrad must be a finite 4x4 matrix")
+        observer.frame = tetrad
+        gram = observer.frame @ observer.metric @ observer.frame.T
+        if np.max(np.abs(gram - np.diag([-1.0, 1.0, 1.0, 1.0]))) > 1e-10:
+            raise RuntimeError("Cartesian camera frame is not orthonormal")
+        observer.u = observer.frame[0]
+        observer.beta = np.zeros(3, dtype=float)
+        observer.stable = None
+        observer.jacobian = None
+        observer.bl_event = None
+        observer.on_axis = _on_axis(observer.event.x, observer.event.y)
+        observer.lapse = None
+        return observer
 
     @classmethod
     def from_bl(
