@@ -255,8 +255,10 @@ def scale_sky_xyz(xyz, g, background_teff_k=None):
         teff_b = None
     else:
         teff_b = np.broadcast_to(teff, leading)
-    out = np.empty_like(xyz, dtype=float)
-    flat_xyz = xyz.reshape(-1, 3)
+    # C-contiguous output keeps reshape(-1, 3) attached to the returned array
+    # even when the input is Fortran-ordered or has transposed spatial axes.
+    out = np.empty(xyz.shape, dtype=np.float64)
+    flat_xyz = np.reshape(xyz, (-1, 3))
     flat_g = np.reshape(g_b, -1)
     flat_t = None if teff_b is None else np.reshape(teff_b, -1)
     flat_out = out.reshape(-1, 3)

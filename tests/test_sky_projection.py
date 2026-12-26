@@ -296,6 +296,21 @@ def test_liouville_scaling_and_combined_xyz_radiance():
     combined = combined_sky_radiance_xyz(background, xyz, g)
     np.testing.assert_allclose(combined, scale_sky_xyz(background, g) + xyz)
 
+    image = np.stack([background, 0.5 * background], axis=0)
+    image = np.broadcast_to(image[:, None, :], (2, 3, 3)).copy()
+    image[1, 2] *= 0.25
+    fortran = np.asfortranarray(image)
+    transposed = np.transpose(image, (1, 0, 2))
+    assert not fortran.flags["C_CONTIGUOUS"]
+    assert not transposed.flags["C_CONTIGUOUS"]
+    for layout in (fortran, transposed):
+        identity_layout = scale_sky_xyz(layout, 1.0)
+        np.testing.assert_allclose(identity_layout, layout, rtol=0.0, atol=0.0)
+        shifted_layout = scale_sky_xyz(layout, 2.0)
+        np.testing.assert_allclose(
+            shifted_layout, scale_sky_xyz(np.ascontiguousarray(layout), 2.0)
+        )
+
 
 def test_physical_sky_manifest_contract():
     catalog = {"catalog": "hipparcos", "license": "CC-BY-NC-3.0 IGO"}
