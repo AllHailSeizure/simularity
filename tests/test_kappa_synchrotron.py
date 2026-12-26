@@ -2,6 +2,7 @@
 
 from math import inf, isfinite
 
+import mpmath as mp
 import numpy as np
 import pytest
 
@@ -38,6 +39,23 @@ def test_infinite_kappa_matches_thermal_maxwell_juettner(nu_hz, sine):
     a_thermal = thermal_synchrotron_absorptivity(nu_hz, N_E, THETA_E, B_GAUSS, sine)
     assert kappa_synchrotron_emissivity(nu_hz, N_E, THETA_E, B_GAUSS, sine, inf) == j_thermal
     assert kappa_synchrotron_absorptivity(nu_hz, N_E, THETA_E, B_GAUSS, sine, inf) == a_thermal
+
+
+def test_kappa_hypergeometric_matches_high_precision_reference():
+    mp.mp.dps = 40
+    kappa = 20.0
+    width = 0.0445
+    reference = float(
+        mp.hyp2f1(kappa - mp.mpf(1) / 3, kappa + 1, kappa + mp.mpf(2) / 3, -kappa * width)
+    )
+    from simularity.transfer.synchrotron import _kappa_hypergeometric
+
+    assert reference == pytest.approx(2.9977507672251627e-6, rel=1.0e-12)
+    assert _kappa_hypergeometric(kappa, width) == pytest.approx(reference, rel=1.0e-12)
+    alpha = kappa_synchrotron_absorptivity(
+        NU_230GHZ_HZ, N_E, THETA_E, B_GAUSS, 0.7, kappa, width
+    )
+    assert isfinite(alpha) and alpha > 0.0
 
 
 @pytest.mark.parametrize("kappa", KAPPA_VALUES)

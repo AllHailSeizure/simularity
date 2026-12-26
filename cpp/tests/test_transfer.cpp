@@ -227,6 +227,24 @@ int main() {
             rejected = true;
         }
         check(rejected, "kappa <= 3 is rejected");
+        const double kappa_small_width = 20.0;
+        const double width_small = 0.0445;
+        const double alpha_small = kappa_synchrotron_absorptivity(
+            2.3e11, n_e, theta_e, b_gauss, sine, kappa_small_width, width_small
+        );
+        check(alpha_small > 0.0, "kappa=20 width=0.0445 absorptivity is positive");
+        check(
+            std::isfinite(alpha_small),
+            "kappa=20 width=0.0445 absorptivity is finite"
+        );
+        // High-precision Pfaff evaluation of the symphony hypergeometric factor
+        // is 2.9977507672251627e-6; the unstabilized alternating series is O(10).
+        check_rel(
+            alpha_small,
+            6.627829027867119e-38,
+            1.0e-10,
+            "kappa=20 width=0.0445 absorptivity matches the stable hypergeometric value"
+        );
     }
 
     if (g_failures != 0) {

@@ -135,6 +135,30 @@ def test_native_kappa_synchrotron_matches_python_reference(kappa, nu_hz, sine):
     assert cpp_alpha(nu_hz, 1.0e5, 20.0, 30.0, sine, kappa) == pytest.approx(a_py, rel=1.0e-10)
 
 
+@pytest.mark.parametrize("nu_hz", [4.3e10, 8.6e10, NU_230GHZ_HZ])
+@pytest.mark.parametrize("sine", [0.2, 0.5, 0.9])
+def test_native_kappa_twenty_small_width_matches_python_reference(nu_hz, sine):
+    from simularity.ks._native import (
+        kappa_synchrotron_absorptivity as cpp_alpha,
+        kappa_synchrotron_emissivity as cpp_j,
+    )
+
+    kappa = 20.0
+    kappa_width = 0.0445
+    j_py = kappa_synchrotron_emissivity(
+        nu_hz, 1.0e5, 20.0, 30.0, sine, kappa, kappa_width
+    )
+    a_py = kappa_synchrotron_absorptivity(
+        nu_hz, 1.0e5, 20.0, 30.0, sine, kappa, kappa_width
+    )
+    assert cpp_j(nu_hz, 1.0e5, 20.0, 30.0, sine, kappa, kappa_width) == pytest.approx(
+        j_py, rel=1.0e-10
+    )
+    assert cpp_alpha(nu_hz, 1.0e5, 20.0, 30.0, sine, kappa, kappa_width) == pytest.approx(
+        a_py, rel=1.0e-10
+    )
+
+
 def test_native_kappa_rejects_invalid_values():
     from simularity.ks._native import kappa_synchrotron_emissivity as cpp_j
 
@@ -232,7 +256,6 @@ def test_custom_gold_spec_matches_python_backend():
 class _ZeroAbsorption:
     def __init__(self, inner: ThermalSynchrotronEmission) -> None:
         self.inner = inner
-        self.geometry = inner.geometry
 
     def coefficients(self, fluid, k_cov, nu_hz):
         coeffs = self.inner.coefficients(fluid, k_cov, nu_hz)

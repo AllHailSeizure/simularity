@@ -31,7 +31,7 @@ import math
 
 import numpy as np
 from scipy.special import gamma as gamma_fn
-from scipy.special import hyp2f1, kve
+from scipy.special import kve
 
 from simularity.ks.geometry import Geometry, metric
 from simularity.transfer.fluid import FluidState, TransferCoefficients
@@ -339,14 +339,72 @@ def _bridge(low: float, high: float, exponent: float) -> float:
     return value
 
 
-def _kappa_hypergeometric(kappa: float, width: float) -> float:
-    """``₂F₁(κ − 1/3, κ + 1; κ + 2/3; −κ w)``."""
-    value = complex(
-        hyp2f1(kappa - 1.0 / 3.0, kappa + 1.0, kappa + 2.0 / 3.0, -kappa * width)
+def _positive_hypergeometric_series(
+    a: float, b: float, c: float, z: float
+) -> float:
+    """Sum ``₂F₁(a, b; c; z)`` for ``z ∈ [0, 1)`` with non-negative terms."""
+    term = 1.0
+    total = 1.0
+    for n in range(100000):
+        term *= (a + n) * (b + n) / ((c + n) * (n + 1.0)) * z
+        total += term
+        if term <= 1.0e-18 * total:
+            return total
+    return total
+
+
+def _pfaff_hypergeometric_near_one(kappa: float, w: float) -> float:
+    """``₂F₁(1, κ + 1; κ + 2/3; w)`` from the ``1 − w`` connection formula."""
+    c = kappa + 2.0 / 3.0
+    one_minus_w = 1.0 - w
+    series = _positive_hypergeometric_series(1.0, kappa + 1.0, 7.0 / 3.0, one_minus_w)
+    # Γ(−4/3) > 0 and Γ(−1/3) < 0, so the first connection term is negative.
+    log_abs_term1 = (
+        math.lgamma(c)
+        + math.lgamma(-4.0 / 3.0)
+        - math.lgamma(kappa - 1.0 / 3.0)
+        - math.lgamma(-1.0 / 3.0)
+        + math.log(series)
     )
-    if abs(value.imag) > 1.0e-12 * max(1.0, abs(value.real)):
+    log_term2 = (
+        math.lgamma(c)
+        + math.lgamma(4.0 / 3.0)
+        - math.lgamma(kappa + 1.0)
+        - (4.0 / 3.0) * math.log(one_minus_w)
+        - (kappa - 1.0 / 3.0) * math.log(w)
+    )
+    return math.exp(log_term2) - math.exp(log_abs_term1)
+
+
+def _kappa_hypergeometric(kappa: float, width: float) -> float:
+    """``₂F₁(κ − 1/3, κ + 1; κ + 2/3; −κ w)``.
+
+    The argument ``z = −κ w`` is never positive. A direct power series
+    alternates and loses the value to cancellation, so the evaluation uses
+    the Pfaff map ``z ↦ z/(z − 1) ∈ [0, 1)``. The transformed series has
+    non-negative terms. Near ``w = 1`` the ``1 − w`` connection formula
+    keeps the sum short.
+    """
+    z = -kappa * width
+    if z == 0.0:
+        return 1.0
+    if z > 0.0 or not math.isfinite(z):
         return math.nan
-    return float(value.real)
+    w = z / (z - 1.0)
+    if w <= 0.9:
+        transformed = _positive_hypergeometric_series(
+            1.0, kappa + 1.0, kappa + 2.0 / 3.0, w
+        )
+    else:
+        transformed = _pfaff_hypergeometric_near_one(kappa, w)
+    if not math.isfinite(transformed) or transformed <= 0.0:
+        return math.nan
+    log_value = -(kappa + 1.0) * math.log1p(-z) + math.log(transformed)
+    if log_value < -_EXP_CUTOFF:
+        return 0.0
+    if not math.isfinite(log_value):
+        return math.nan
+    return math.exp(log_value)
 
 
 def _kappa_dimensionless_emissivity(

@@ -407,33 +407,59 @@ double resolved_kappa_width(double theta_e, double kappa_width) {
     return width;
 }
 
-double hypergeometric_2f1_series(double a, double b, double c, double z) {
+double positive_hypergeometric_series(double a, double b, double c, double z) {
     double term = 1.0;
     double sum = 1.0;
-    for (int n = 0; n < 10000; ++n) {
+    for (int n = 0; n < 100000; ++n) {
         term *= (a + static_cast<double>(n)) * (b + static_cast<double>(n))
             / ((c + static_cast<double>(n)) * static_cast<double>(n + 1)) * z;
         sum += term;
-        if (std::fabs(term) <= 1.0e-16 * std::max(1.0, std::fabs(sum))) {
+        if (term <= 1.0e-18 * sum) {
             break;
         }
     }
     return sum;
 }
 
-double hypergeometric_2f1(double a, double b, double c, double z) {
-    if (std::fabs(z) < 0.9) {
-        return hypergeometric_2f1_series(a, b, c, z);
+double pfaff_hypergeometric_near_one(double kappa, double w) {
+    const double c = kappa + 2.0 / 3.0;
+    const double one_minus_w = 1.0 - w;
+    const double series = positive_hypergeometric_series(1.0, kappa + 1.0, 7.0 / 3.0, one_minus_w);
+    // Gamma(-4/3) > 0 and Gamma(-1/3) < 0, so the first connection term is negative.
+    const double log_abs_term1 = std::lgamma(c) + std::lgamma(-4.0 / 3.0)
+        - std::lgamma(kappa - 1.0 / 3.0) - std::lgamma(-1.0 / 3.0) + std::log(series);
+    const double log_term2 = std::lgamma(c) + std::lgamma(4.0 / 3.0) - std::lgamma(kappa + 1.0)
+        - (4.0 / 3.0) * std::log(one_minus_w) - (kappa - 1.0 / 3.0) * std::log(w);
+    return std::exp(log_term2) - std::exp(log_abs_term1);
+}
+
+double kappa_hypergeometric(double kappa, double width) {
+    // 2F1(kappa - 1/3, kappa + 1; kappa + 2/3; -kappa * width).
+    // z = -kappa * width is never positive. The Pfaff map sends z to
+    // w = z/(z-1) in [0, 1), where the transformed series has non-negative
+    // terms and does not cancel.
+    const double z = -kappa * width;
+    if (z == 0.0) {
+        return 1.0;
     }
-    // Analytic continuation for z < 0 with |z| >= 0.9, matching symphony.
-    const double mapped = 1.0 / (1.0 - z);
-    const double term_a = std::pow(1.0 - z, -a) * std::tgamma(c) * std::tgamma(b - a)
-        / (std::tgamma(b) * std::tgamma(c - a))
-        * hypergeometric_2f1_series(a, c - b, a - b + 1.0, mapped);
-    const double term_b = std::pow(1.0 - z, -b) * std::tgamma(c) * std::tgamma(a - b)
-        / (std::tgamma(a) * std::tgamma(c - b))
-        * hypergeometric_2f1_series(b, c - a, b - a + 1.0, mapped);
-    return term_a + term_b;
+    if (z > 0.0 || !std::isfinite(z)) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    const double w = z / (z - 1.0);
+    const double transformed = (w <= 0.9)
+        ? positive_hypergeometric_series(1.0, kappa + 1.0, kappa + 2.0 / 3.0, w)
+        : pfaff_hypergeometric_near_one(kappa, w);
+    if (!std::isfinite(transformed) || transformed <= 0.0) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    const double log_value = -(kappa + 1.0) * std::log1p(-z) + std::log(transformed);
+    if (log_value < -kExpCutoff) {
+        return 0.0;
+    }
+    if (!std::isfinite(log_value)) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    return std::exp(log_value);
 }
 
 double bridge_coefficients(double low, double high, double exponent) {
@@ -475,9 +501,7 @@ double kappa_dimensionless_emissivity(double x_kappa, double sine, double kappa)
 }
 
 double kappa_dimensionless_absorptivity(double x_kappa, double kappa, double width) {
-    const double hyp = hypergeometric_2f1(
-        kappa - 1.0 / 3.0, kappa + 1.0, kappa + 2.0 / 3.0, -kappa * width
-    );
+    const double hyp = kappa_hypergeometric(kappa, width);
     if (!std::isfinite(hyp) || hyp <= 0.0) {
         return 0.0;
     }

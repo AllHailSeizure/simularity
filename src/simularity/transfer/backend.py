@@ -94,9 +94,12 @@ def _native_riaf_emission(medium) -> bool:
     )
 
     emission = medium.emission
-    if emission.geometry != medium.plasma.geometry:
+    if (
+        type(emission) is not ThermalSynchrotronEmission
+        and type(emission) is not KappaSynchrotronEmission
+    ):
         return False
-    return type(emission) is ThermalSynchrotronEmission or type(emission) is KappaSynchrotronEmission
+    return emission.geometry == medium.plasma.geometry
 
 
 def native_riaf_medium(medium):
