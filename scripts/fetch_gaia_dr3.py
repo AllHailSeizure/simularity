@@ -21,9 +21,9 @@ from simularity.sky.gaia import build_gaia_cache, load_gaia_catalog
 from simularity.sky.hipparcos import load_hipparcos_catalog
 from simularity.sky.merge import merge_hipparcos_gaia
 from simularity.sky.provenance import (
-    BINARY_CACHE_MERGED,
     GAIA_DEFAULT_G_MAX,
     gaia_metadata,
+    merged_binary_name,
 )
 
 
@@ -59,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.no_merge:
         hip = load_hipparcos_catalog(args.output_dir, fetch=True)
         merged = merge_hipparcos_gaia(hip, gaia, g_max=args.g_max)
-        merged_path = args.output_dir / BINARY_CACHE_MERGED
+        merged_path = args.output_dir / merged_binary_name(args.g_max)
         merged.save(merged_path)
         print(f"  {merged_path.name}: {len(merged)} stars after bright-end merge")
     print(meta["citation"])

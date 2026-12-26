@@ -18,13 +18,13 @@ from simularity.sky.photometry import (
     gaia_g_to_johnson_v,
 )
 from simularity.sky.provenance import (
-    BINARY_CACHE_GAIA,
     GAIA_DEFAULT_G_MAX,
     GAIA_HIP_XMATCH,
     GAIA_TABLE,
     GAIA_TAP_URL,
-    RAW_GAIA_CSV,
+    gaia_binary_name,
     gaia_metadata,
+    gaia_raw_csv_name,
 )
 from simularity.sky.schema import SOURCE_GAIA, StarCatalog, empty_stars
 
@@ -101,6 +101,7 @@ def parse_gaia_csv(source) -> StarCatalog:
         stars["ra_deg"] = ra
         stars["dec_deg"] = dec
         stars["mag"] = mag
+        stars["g_mag"] = g_mag
         stars["b_v"] = b_v
         stars["flux"] = flux_from_magnitude(mag)
         stars["t_eff_k"] = ballesteros_teff(b_v)
@@ -132,7 +133,7 @@ def fetch_gaia_csv(
     """Run the bright-subset ADQL query on the ESA Gaia TAP service."""
     cache_dir = Path(cache_dir) if cache_dir is not None else default_cache_dir()
     cache_dir.mkdir(parents=True, exist_ok=True)
-    target = cache_dir / RAW_GAIA_CSV
+    target = cache_dir / gaia_raw_csv_name(g_max)
     if target.exists() and not force:
         return target
 
@@ -178,10 +179,10 @@ def build_gaia_cache(
 ) -> Path:
     """Parse the Gaia CSV cache into the compact binary catalog."""
     cache_dir = Path(cache_dir) if cache_dir is not None else default_cache_dir()
-    binary = cache_dir / BINARY_CACHE_GAIA
+    binary = cache_dir / gaia_binary_name(g_max)
     if binary.exists() and not force:
         return binary
-    csv_path = cache_dir / RAW_GAIA_CSV
+    csv_path = cache_dir / gaia_raw_csv_name(g_max)
     if fetch:
         csv_path = fetch_gaia_csv(cache_dir, g_max=g_max, force=force)
     elif not csv_path.exists():
@@ -201,7 +202,7 @@ def load_gaia_catalog(
 ) -> StarCatalog:
     """Load the optional Gaia DR3 bright subset from the binary cache."""
     cache_dir = Path(cache_dir) if cache_dir is not None else default_cache_dir()
-    binary = cache_dir / BINARY_CACHE_GAIA
+    binary = cache_dir / gaia_binary_name(g_max)
     if force or not binary.exists():
         if not fetch and not binary.exists():
             raise FileNotFoundError(

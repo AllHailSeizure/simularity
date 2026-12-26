@@ -34,6 +34,7 @@ STAR_DTYPE = np.dtype(
         ("t_eff_k", "<f8"),
         ("b_v", "<f4"),
         ("mag", "<f4"),
+        ("g_mag", "<f4"),
         ("source_id", "<i8"),
         ("hip_id", "<i4"),
         ("source", "u1"),
@@ -49,6 +50,7 @@ def empty_stars(n: int = 0) -> np.ndarray:
     stars["hip_id"] = -1
     stars["b_v"] = np.nan
     stars["t_eff_k"] = np.nan
+    stars["g_mag"] = np.nan
     return stars
 
 
@@ -103,6 +105,10 @@ class StarCatalog:
     @property
     def mag(self) -> np.ndarray:
         return self.stars["mag"]
+
+    @property
+    def g_mag(self) -> np.ndarray:
+        return self.stars["g_mag"]
 
     def copy(self) -> "StarCatalog":
         return StarCatalog(self.stars.copy(), dict(self.provenance))

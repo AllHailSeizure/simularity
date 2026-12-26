@@ -67,16 +67,17 @@ def merge_hipparcos_gaia(
 ) -> StarCatalog:
     """Deduplicated Hipparcos bright end plus Gaia DR3 faint subset.
 
-    Hipparcos rows with ``mag < bright_limit`` keep their original
-    coordinates and fluxes. Gaia rows with ``mag >= bright_limit`` are
-    appended when they do not match those bright Hipparcos stars.
+    Hipparcos rows with Johnson ``V < bright_limit`` keep their original
+    coordinates and fluxes. Gaia rows with native ``G >= bright_limit``
+    are appended when they do not match those bright Hipparcos stars.
     Remaining Hipparcos rows fill gaps that Gaia does not cover.
     """
     if bright_limit <= 0.0:
         raise ValueError("bright_limit must be positive")
     hip_bright = hipparcos.subset(hipparcos.mag < bright_limit)
     hip_faint = hipparcos.subset(hipparcos.mag >= bright_limit)
-    gaia_faint = gaia.subset(gaia.mag >= bright_limit)
+    gaia_g = np.where(np.isfinite(gaia.g_mag), gaia.g_mag, gaia.mag)
+    gaia_faint = gaia.subset(gaia_g >= bright_limit)
 
     gaia_keep = ~_matches_reference(
         gaia_faint, hip_bright, match_radius_arcsec=match_radius_arcsec

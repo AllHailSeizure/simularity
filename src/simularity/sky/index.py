@@ -72,10 +72,19 @@ class CatalogIndex:
         ra = np.mod(self.catalog.ra_deg, 360.0)
         dec = self.catalog.dec_deg
         in_dec = (dec >= dec_min_deg) & (dec <= dec_max_deg)
-        ra_min = ra_min_deg % 360.0
-        ra_max = ra_max_deg % 360.0
-        if ra_min_deg <= ra_max_deg:
-            in_ra = (ra >= ra_min) & (ra <= ra_max)
+        span = ra_max_deg - ra_min_deg
+        if span >= 360.0:
+            in_ra = np.ones(ra.shape, dtype=bool)
         else:
-            in_ra = (ra >= ra_min) | (ra <= ra_max)
+            ra_min = ra_min_deg % 360.0
+            # Keep an upper endpoint of 360 so boxes such as (350, 360)
+            # are not collapsed to (350, 0) by modular reduction.
+            if ra_max_deg > ra_min_deg and ra_max_deg % 360.0 == 0.0:
+                ra_max = 360.0
+            else:
+                ra_max = ra_max_deg % 360.0
+            if ra_min_deg <= ra_max_deg:
+                in_ra = (ra >= ra_min) & (ra <= ra_max)
+            else:
+                in_ra = (ra >= ra_min) | (ra <= ra_max)
         return np.flatnonzero(in_dec & in_ra)

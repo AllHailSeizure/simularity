@@ -61,7 +61,7 @@ def test_schema_binary_round_trip(tmp_path):
     catalog.save(path)
     loaded = StarCatalog.load(path)
     assert len(loaded) == 3
-    for name in ("ra_deg", "dec_deg", "flux", "t_eff_k", "b_v", "mag", "source_id", "hip_id", "source"):
+    for name in ("ra_deg", "dec_deg", "flux", "t_eff_k", "b_v", "mag", "g_mag", "source_id", "hip_id", "source"):
         np.testing.assert_array_equal(loaded.stars[name], catalog.stars[name])
     assert path.read_bytes()[:8] == b"SIMSKY01"
     assert path.suffix != ".npz"
@@ -78,6 +78,10 @@ def test_spatial_index_cone_box_and_nearest():
     assert set(cone.tolist()) == {0, 1, 3}
     box = catalog.box_search(359.9, 0.15, -1.0, 1.0)
     assert set(box.tolist()) == {0, 1, 3}
+    high_ra = catalog.box_search(350.0, 360.0, -1.0, 1.0)
+    assert set(high_ra.tolist()) == {3}
+    full_sky = catalog.box_search(0.0, 360.0, -90.0, 90.0)
+    assert set(full_sky.tolist()) == {0, 1, 2, 3}
     index, separation = catalog.nearest(10.0, 20.0)
     assert index == 2
     assert separation == pytest.approx(0.0, abs=1e-12)
@@ -141,6 +145,11 @@ def test_merge_keeps_hipparcos_bright_end_and_deduplicates():
     assert 10001 not in set(int(s) for s in merged.stars["source_id"])
     assert 10004 not in set(int(s) for s in merged.stars["source_id"])
     assert 10005 not in set(int(s) for s in merged.stars["source_id"])
+    # G=2.5 with BP-RP=2 converts to V>3, but the Gaia cutoff uses native G.
+    assert 10006 not in set(int(s) for s in merged.stars["source_id"])
+    gaia_row = gaia.subset(gaia.stars["source_id"] == 10006)
+    assert float(gaia_row.g_mag[0]) == pytest.approx(2.5)
+    assert float(gaia_row.mag[0]) > 3.0
 
     # HIP 1 is faint, so the Gaia counterpart replaces it; the Gaia-only
     # star is added.
@@ -186,6 +195,21 @@ def test_sha256_verify_rejects_tampered_raw(tmp_path):
     path.write_bytes(b"not the hipparcos catalog")
     assert sha256_file(path) != HIPPARCOS_SHA256
     assert verify_hipparcos_raw(path) is False
+
+
+def test_gaia_cache_names_depend_on_g_max(tmp_path):
+    from simularity.sky.gaia import build_gaia_cache, load_gaia_catalog
+    from simularity.sky.provenance import gaia_binary_name, gaia_raw_csv_name
+
+    assert gaia_raw_csv_name(10.0) != gaia_raw_csv_name(12.0)
+    csv_path = tmp_path / gaia_raw_csv_name(10.0)
+    csv_path.write_text(GAIA_FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")
+    binary = build_gaia_cache(tmp_path, g_max=10.0, fetch=False)
+    assert binary.name == gaia_binary_name(10.0)
+    loaded = load_gaia_catalog(tmp_path, g_max=10.0, fetch=False)
+    assert loaded.provenance["g_max"] == pytest.approx(10.0)
+    with pytest.raises(FileNotFoundError):
+        load_gaia_catalog(tmp_path, g_max=12.0, fetch=False)
 
 
 def test_empty_catalog_round_trip(tmp_path):

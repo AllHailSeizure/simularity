@@ -57,9 +57,34 @@ GAIA_ACKNOWLEDGEMENT = (
 )
 
 BINARY_CACHE_HIPPARCOS = "hipparcos.skybin"
-BINARY_CACHE_GAIA = "gaia_dr3.skybin"
-BINARY_CACHE_MERGED = "hipparcos_gaia.skybin"
-RAW_GAIA_CSV = "gaia_dr3_bright.csv"
+
+
+def gaia_cache_tag(g_max: float = GAIA_DEFAULT_G_MAX) -> str:
+    """Filename token for a Gaia bright-subset magnitude limit."""
+    if not isinstance(g_max, (int, float)) or g_max != g_max:
+        raise ValueError("g_max must be a finite number")
+    text = f"{float(g_max):.4f}".rstrip("0").rstrip(".")
+    return text.replace("-", "m")
+
+
+def gaia_raw_csv_name(g_max: float = GAIA_DEFAULT_G_MAX) -> str:
+    """Raw TAP CSV cache name for the given Gaia G limit."""
+    return f"gaia_dr3_g{gaia_cache_tag(g_max)}.csv"
+
+
+def gaia_binary_name(g_max: float = GAIA_DEFAULT_G_MAX) -> str:
+    """Compact binary cache name for the given Gaia G limit."""
+    return f"gaia_dr3_g{gaia_cache_tag(g_max)}.skybin"
+
+
+def merged_binary_name(g_max: float = GAIA_DEFAULT_G_MAX) -> str:
+    """Merged Hipparcos+Gaia cache name for the given Gaia G limit."""
+    return f"hipparcos_gaia_g{gaia_cache_tag(g_max)}.skybin"
+
+
+BINARY_CACHE_GAIA = gaia_binary_name()
+BINARY_CACHE_MERGED = merged_binary_name()
+RAW_GAIA_CSV = gaia_raw_csv_name()
 
 
 def sha256_file(path) -> str:
