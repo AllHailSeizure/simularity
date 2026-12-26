@@ -61,11 +61,20 @@ struct GrmhdGrid {
     std::vector<double> owned;
     const double* data = nullptr;
 
+    GrmhdGrid() = default;
+    GrmhdGrid(const GrmhdGrid& other);
+    GrmhdGrid(GrmhdGrid&& other) noexcept;
+    GrmhdGrid& operator=(const GrmhdGrid& other);
+    GrmhdGrid& operator=(GrmhdGrid&& other) noexcept;
+
     void bind_owned(std::vector<double> values);
     void bind_view(const double* ptr, int n1_, int n2_, int n3_, int nprim_);
     const double* primitive(int i, int j, int k) const;
     std::array<double, 3> stopx() const;
     bool contains_native(double x1, double x2, double x3) const;
+
+private:
+    void rebind_owned_data();
 };
 
 struct GrmhdCodeUnits {

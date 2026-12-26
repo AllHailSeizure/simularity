@@ -384,3 +384,25 @@ def test_native_wall_time_speedup_over_python(tmp_path):
     )
     assert native_s < python_s
     assert speedup > 1.0
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"r_high": 0.0},
+        {"r_low": 0.0},
+        {"r_high": -2.0},
+        {"r_low": -1.0},
+    ],
+)
+def test_invalid_electron_temperature_params_raise_on_both_backends(tmp_path, kwargs):
+    dump = _dump(tmp_path, COORD_MKS)
+    geometry = Geometry(1.0, SPIN)
+    plasma = _plasma(dump, geometry, **kwargs)
+    medium = GrmhdMedium(plasma)
+    with pytest.raises(ValueError):
+        medium.fluid_state(5.0, 0.2, 0.1)
+    with pytest.raises(ValueError):
+        _render(medium, geometry, backend="python", workers=1, size=1)
+    with pytest.raises(ValueError):
+        _render(medium, geometry, backend="native", workers=1, size=1)

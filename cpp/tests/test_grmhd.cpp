@@ -3,7 +3,9 @@
 
 #include <cmath>
 #include <iostream>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -116,6 +118,45 @@ int main() {
         grmhd_pitch_angle_sine(geometry, fluid.x, fluid.y, fluid.z, k_cov, fluid.u_up, zero_b) == 0.0,
         "vanishing field returns zero pitch sine"
     );
+
+    GrmhdGrid original = make_constant_grid(8, 1.0, 0.1);
+    GrmhdGrid copied = original;
+    original.owned[0] = 99.0;
+    original.bind_owned(std::vector<double>(original.owned.size(), 0.0));
+    const auto copied_centre = grmhd_interpolate_primitives(copied, x1, x2, x3);
+    check_near(copied_centre[0], 1.0, 1.0e-14, "copied owning grid keeps independent storage");
+
+    GrmhdPlasma copied_plasma(mks, copied, geometry, 6.2e9, 1.0e24, 3.0, 3.0, 10.0);
+    {
+        GrmhdGrid temporary = make_constant_grid(8, 1.0, 0.1);
+        copied_plasma = GrmhdPlasma(mks, temporary, geometry, 6.2e9, 1.0e24, 3.0, 3.0, 10.0);
+        temporary.owned[0] = 0.0;
+    }
+    const FluidState copied_fluid = copied_plasma.fluid_state(5.0, 0.2, 0.1);
+    check(copied_fluid.n_e > 0.0, "copied plasma survives destruction of the original grid");
+
+    GrmhdGrid moved_source = make_constant_grid(8, 1.0, 0.1);
+    GrmhdGrid moved = std::move(moved_source);
+    const auto moved_centre = grmhd_interpolate_primitives(moved, x1, x2, x3);
+    check_near(moved_centre[0], 1.0, 1.0e-14, "moved owning grid rebinds primitive storage");
+
+    bool rejected_r_high = false;
+    try {
+        GrmhdPlasma invalid(mks, make_constant_grid(8, 1.0, 0.1), geometry, 6.2e9, 1.0e24, 0.0, 1.0, 10.0);
+        (void)invalid;
+    } catch (const std::invalid_argument&) {
+        rejected_r_high = true;
+    }
+    check(rejected_r_high, "r_high=0 is rejected at plasma construction");
+
+    bool rejected_r_low = false;
+    try {
+        GrmhdPlasma invalid(mks, make_constant_grid(8, 1.0, 0.1), geometry, 6.2e9, 1.0e24, 3.0, 0.0, 10.0);
+        (void)invalid;
+    } catch (const std::invalid_argument&) {
+        rejected_r_low = true;
+    }
+    check(rejected_r_low, "r_low=0 is rejected at plasma construction");
 
     if (g_failures != 0) {
         std::cerr << g_failures << " GRMHD checks failed\n";

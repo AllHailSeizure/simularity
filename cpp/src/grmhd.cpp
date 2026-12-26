@@ -226,9 +226,91 @@ double GrmhdCoordinateMap::poly_norm() const {
         / (1.0 + 1.0 / ((poly_alpha + 1.0) * std::pow(poly_xt, poly_alpha)));
 }
 
+void GrmhdGrid::rebind_owned_data() {
+    if (!owned.empty()) {
+        data = owned.data();
+    }
+}
+
+GrmhdGrid::GrmhdGrid(const GrmhdGrid& other)
+    : n1(other.n1),
+      n2(other.n2),
+      n3(other.n3),
+      nprim(other.nprim),
+      startx(other.startx),
+      dx(other.dx),
+      r_in(other.r_in),
+      r_out(other.r_out),
+      gamma(other.gamma),
+      owned(other.owned),
+      data(other.data) {
+    rebind_owned_data();
+}
+
+GrmhdGrid::GrmhdGrid(GrmhdGrid&& other) noexcept
+    : n1(other.n1),
+      n2(other.n2),
+      n3(other.n3),
+      nprim(other.nprim),
+      startx(other.startx),
+      dx(other.dx),
+      r_in(other.r_in),
+      r_out(other.r_out),
+      gamma(other.gamma),
+      owned(std::move(other.owned)),
+      data(other.data) {
+    const bool was_owning = !owned.empty();
+    rebind_owned_data();
+    if (was_owning) {
+        other.data = nullptr;
+    }
+}
+
+GrmhdGrid& GrmhdGrid::operator=(const GrmhdGrid& other) {
+    if (this == &other) {
+        return *this;
+    }
+    n1 = other.n1;
+    n2 = other.n2;
+    n3 = other.n3;
+    nprim = other.nprim;
+    startx = other.startx;
+    dx = other.dx;
+    r_in = other.r_in;
+    r_out = other.r_out;
+    gamma = other.gamma;
+    owned = other.owned;
+    data = other.data;
+    rebind_owned_data();
+    return *this;
+}
+
+GrmhdGrid& GrmhdGrid::operator=(GrmhdGrid&& other) noexcept {
+    if (this == &other) {
+        return *this;
+    }
+    n1 = other.n1;
+    n2 = other.n2;
+    n3 = other.n3;
+    nprim = other.nprim;
+    startx = other.startx;
+    dx = other.dx;
+    r_in = other.r_in;
+    r_out = other.r_out;
+    gamma = other.gamma;
+    owned = std::move(other.owned);
+    data = other.data;
+    const bool was_owning = !owned.empty();
+    rebind_owned_data();
+    if (was_owning) {
+        other.data = nullptr;
+    }
+    return *this;
+}
+
 void GrmhdGrid::bind_owned(std::vector<double> values) {
     owned = std::move(values);
-    data = owned.data();
+    data = owned.empty() ? nullptr : owned.data();
 }
 
 void GrmhdGrid::bind_view(const double* ptr, int n1_, int n2_, int n3_, int nprim_) {
@@ -703,6 +785,9 @@ void GrmhdPlasma::validate() const {
     require_finite_values(
         {r_high, r_low, sigma_cut, gamma_electron}, "GRMHD adapter parameters must be finite"
     );
+    if (r_high <= 0.0 || r_low <= 0.0) {
+        throw std::invalid_argument("R_high and R_low must be positive");
+    }
     if (sigma_cut <= 0.0) {
         throw std::invalid_argument("sigma_cut must be positive");
     }
@@ -753,39 +838,39 @@ FluidState GrmhdPlasma::fluid_state(double x, double y, double z) const {
         return vacuum_state(x, y, z);
     }
     Vec3 native{};
+    Vec4 u_up{};
+    Vec4 b_up{};
+    double b2 = 0.0;
     try {
         native = grmhd_cartesian_to_native(coords, geometry, x, y, z);
-        Vec4 u_up{};
-        Vec4 b_up{};
-        double b2 = 0.0;
         grmhd_cartesian_four_vectors(
             coords, geometry, native[0], native[1], native[2], primitives.data(), u_up, b_up, b2
         );
         u_up = normalize_timelike(geometry, x, y, z, u_up);
         b_up = project_orthogonal(geometry, x, y, z, b_up, u_up);
-        const double sigma = grmhd_magnetization(rho, b2);
-        if (sigma > sigma_cut) {
-            FluidState cut = vacuum_state(x, y, z);
-            cut.u_up = u_up;
-            return cut;
-        }
-        FluidState fluid;
-        fluid.x = x;
-        fluid.y = y;
-        fluid.z = z;
-        fluid.u_up = u_up;
-        fluid.n_e = units.electron_density(rho);
-        const double beta = grmhd_plasma_beta(uu, b2, grid.gamma);
-        const double ratio = grmhd_temperature_ratio(beta, r_high, r_low);
-        fluid.theta_e = grmhd_electron_theta(uu, rho, ratio, grid.gamma, gamma_electron);
-        for (int i = 0; i < 4; ++i) {
-            b_up[static_cast<size_t>(i)] *= units.b_unit;
-        }
-        fluid.b_up = b_up;
-        return fluid;
     } catch (const std::exception&) {
         return vacuum_state(x, y, z);
     }
+    const double sigma = grmhd_magnetization(rho, b2);
+    if (sigma > sigma_cut) {
+        FluidState cut = vacuum_state(x, y, z);
+        cut.u_up = u_up;
+        return cut;
+    }
+    FluidState fluid;
+    fluid.x = x;
+    fluid.y = y;
+    fluid.z = z;
+    fluid.u_up = u_up;
+    fluid.n_e = units.electron_density(rho);
+    const double beta = grmhd_plasma_beta(uu, b2, grid.gamma);
+    const double ratio = grmhd_temperature_ratio(beta, r_high, r_low);
+    fluid.theta_e = grmhd_electron_theta(uu, rho, ratio, grid.gamma, gamma_electron);
+    for (int i = 0; i < 4; ++i) {
+        b_up[static_cast<size_t>(i)] *= units.b_unit;
+    }
+    fluid.b_up = b_up;
+    return fluid;
 }
 
 GrmhdMedium::GrmhdMedium(GrmhdPlasma plasma_)
