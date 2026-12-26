@@ -39,6 +39,7 @@ from simularity.viewer.registry import list_views, render_view
 # still changes the displayed appearance instead of saturating to white.
 _LIVE_EYE_SCALE = {"M_solar": 1.0e6, "mdot_eddington": 0.1}
 _ND_SLIDER_STEPS = 80
+_RENDER_ERRORS = (ManifestError, ValueError, RuntimeError, OSError)
 
 
 class ImageView(QLabel):
@@ -245,7 +246,11 @@ class LoadPanel(QWidget):
         self.archive = loaded
         self.path_label.setText(str(loaded.path))
         self._populate_instruments()
-        self.refresh_view()
+        self._show_initial_view()
+
+    def _show_initial_view(self) -> None:
+        if not self.refresh_view():
+            self._fallback_usable_view()
 
     def _refresh_run_browse(self) -> None:
         directory = self.run_directory
@@ -304,25 +309,59 @@ class LoadPanel(QWidget):
         self.nd_label.setText(f"ND {self.nd_value():g}")
         self.refresh_view()
 
-    def refresh_view(self) -> None:
+    def refresh_view(self) -> bool:
         if self.archive is None or not self.current_view_id:
-            return
+            return False
         params = {"nd": self.nd_value()}
         if self.current_view_id == "human_eye":
             params.update(_eye_params(self.archive))
-        result = render_view(self.current_view_id, self.archive, **params)
+        try:
+            result = render_view(self.current_view_id, self.archive, **params)
+        except _RENDER_ERRORS as exc:
+            self.current_rgb = None
+            self.image.clear_image(str(exc))
+            return False
         if not result.compatible:
             self.current_rgb = None
             self.image.clear_image(result.reason or "incompatible view")
-            return
+            return False
         try:
             rgb = projection_rgb8(result)
         except ValueError as exc:
             self.current_rgb = None
             self.image.clear_image(str(exc))
-            return
+            return False
         self.current_rgb = rgb
         self.image.set_rgb(rgb)
+        return True
+
+    def _fallback_usable_view(self) -> None:
+        """Keep the window open by selecting a diagnostic that actually renders."""
+        if self.archive is None:
+            return
+        failed = self.current_view_id
+        message = self.image.text()
+        for info in list_views(self.archive):
+            if not info.compatible or info.view_id == failed:
+                continue
+            index = self.instrument_combo.findData(info.view_id)
+            if index < 0:
+                continue
+            self.instrument_combo.blockSignals(True)
+            self.instrument_combo.setCurrentIndex(index)
+            self.instrument_combo.blockSignals(False)
+            self.current_view_id = info.view_id
+            if self.refresh_view():
+                return
+        if failed:
+            index = self.instrument_combo.findData(failed)
+            if index >= 0:
+                self.instrument_combo.blockSignals(True)
+                self.instrument_combo.setCurrentIndex(index)
+                self.instrument_combo.blockSignals(False)
+                self.current_view_id = failed
+            if message:
+                self.image.clear_image(message)
 
     def inspect_at(self, column: int, row: int) -> None:
         if self.archive is None:

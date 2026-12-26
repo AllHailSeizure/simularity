@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from simularity.viewer.registry import ProjectionResult
@@ -17,8 +19,34 @@ def _as_rgb8(values: np.ndarray) -> np.ndarray:
     return np.ascontiguousarray(np.rint(scaled * 255.0).astype(np.uint8))
 
 
+def _normalize_channel(values: np.ndarray, *, lo: float, hi: float) -> np.ndarray:
+    span = hi - lo if hi > lo else 1.0
+    scaled = np.zeros(values.shape, dtype=float)
+    valid = np.isfinite(values)
+    scaled[valid] = np.clip((values[valid] - lo) / span, 0.0, 1.0)
+    return scaled
+
+
+def _angles_to_rgb8(image: np.ndarray) -> np.ndarray:
+    """Map escape-angle ``(theta, phi)`` channels onto an RGB display."""
+    values = np.asarray(image, dtype=float)
+    if values.ndim != 3 or values.shape[-1] != 2:
+        raise ValueError("escape-angle images must have shape (height, width, 2)")
+    theta = values[..., 0]
+    phi = values[..., 1]
+    rgb = np.zeros((*values.shape[:2], 3), dtype=float)
+    valid = np.isfinite(theta) & np.isfinite(phi)
+    rgb[..., 0][valid] = _normalize_channel(theta, lo=0.0, hi=math.pi)[valid]
+    wrapped_phi = np.mod(phi, 2.0 * math.pi)
+    rgb[..., 1][valid] = _normalize_channel(wrapped_phi, lo=0.0, hi=2.0 * math.pi)[valid]
+    rgb[..., 2][valid] = 1.0 - rgb[..., 0][valid]
+    return _as_rgb8(rgb)
+
+
 def _scalar_to_rgb8(image: np.ndarray) -> np.ndarray:
     values = np.asarray(image, dtype=float)
+    if values.ndim == 3 and values.shape[-1] == 2:
+        return _angles_to_rgb8(values)
     if values.ndim == 3 and values.shape[-1] == 3:
         finite = values[np.isfinite(values)]
         if finite.size == 0:
@@ -36,13 +64,10 @@ def _scalar_to_rgb8(image: np.ndarray) -> np.ndarray:
     if values.ndim != 2:
         raise ValueError("projection image must be two-dimensional")
     finite = values[np.isfinite(values)]
-    gray = np.zeros(values.shape, dtype=float)
     if finite.size:
-        lo = float(np.min(finite))
-        hi = float(np.max(finite))
-        span = hi - lo if hi > lo else 1.0
-        valid = np.isfinite(values)
-        gray[valid] = (values[valid] - lo) / span
+        gray = _normalize_channel(values, lo=float(np.min(finite)), hi=float(np.max(finite)))
+    else:
+        gray = np.zeros(values.shape, dtype=float)
     rgb = np.stack((gray, gray, gray), axis=-1)
     return _as_rgb8(rgb)
 

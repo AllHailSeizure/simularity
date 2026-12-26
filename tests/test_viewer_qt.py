@@ -6,6 +6,7 @@ import os
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import QApplication
 
 from simularity.cli import main
 from simularity.launcher import read_run_status
+from simularity.manifest import write_archive
 from simularity.viewer.qt.window import ViewerWindow
 
 
@@ -127,6 +129,69 @@ def test_pixel_inspector_click(qapp, geodesic_archive):
     assert panel.last_inspection is not None
     assert "ray_class:" in report
     assert f"pixel: ({panel.last_inspection.column}, {panel.last_inspection.row})" in report
+    window.close()
+
+
+def _write_uncalibrated_volume(path):
+    write_archive(
+        path,
+        {
+            "specific_intensity_cgs": np.linspace(0.0, 1.0e-4, 16).reshape(4, 4),
+            "optical_depth": np.full((4, 4), 0.2),
+        },
+        {
+            "schema_version": 1,
+            "spin": 0.0,
+            "charge": 0.0,
+            "r": 1000.0,
+            "theta": 90.0,
+            "phi": 0.0,
+            "observer": "zamo",
+            "beta": None,
+            "size": 4,
+            "fov": 0.01,
+            "yaw": 0.0,
+            "disc": False,
+            "disc_r_out": 20.0,
+            "backend": "python",
+            "rtol": 1e-8,
+            "atol": 1e-10,
+            "workers": 1,
+            "provenance": {"package": "simularity", "version": "0.3.0", "commit": "abc"},
+        },
+        capabilities=["volumetric_synchrotron"],
+    )
+
+
+def test_uncalibrated_eht_archive_opens_and_falls_back(qapp, tmp_path):
+    path = tmp_path / "uncalibrated.npz"
+    _write_uncalibrated_volume(path)
+    window = _window(qapp, path)
+    panel = window.load_panel
+    assert panel.archive is not None
+    assert panel.current_rgb is not None
+    assert panel.current_view_id != "eht_230ghz"
+    panel.set_instrument("optical_depth")
+    qapp.processEvents()
+    assert panel.current_view_id == "optical_depth"
+    assert panel.current_rgb is not None
+    panel.set_instrument("eht_230ghz")
+    qapp.processEvents()
+    assert panel.current_view_id == "eht_230ghz"
+    assert panel.current_rgb is None
+    assert "calibrated M_solar and distance_pc" in panel.image.text()
+    window.close()
+
+
+def test_escape_angles_view_renders(qapp, geodesic_archive):
+    window = _window(qapp, geodesic_archive / "fields.npz")
+    panel = window.load_panel
+    panel.set_instrument("escape_angles")
+    qapp.processEvents()
+    assert panel.current_view_id == "escape_angles"
+    assert panel.current_rgb is not None
+    assert panel.current_rgb.shape == (4, 4, 3)
+    assert "two-dimensional" not in panel.image.text()
     window.close()
 
 
