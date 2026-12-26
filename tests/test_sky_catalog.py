@@ -197,6 +197,18 @@ def test_sha256_verify_rejects_tampered_raw(tmp_path):
     assert verify_hipparcos_raw(path) is False
 
 
+def test_parse_gaia_csv_accepts_multirow_text():
+    text = GAIA_FIXTURE.read_text(encoding="utf-8")
+    assert len(text) > 255
+    assert "\n" in text
+    from_text = parse_gaia_csv(text)
+    from_path = parse_gaia_csv(GAIA_FIXTURE)
+    assert len(from_text) == len(from_path)
+    np.testing.assert_array_equal(from_text.stars["source_id"], from_path.stars["source_id"])
+    np.testing.assert_allclose(from_text.ra_deg, from_path.ra_deg)
+    np.testing.assert_allclose(from_text.g_mag, from_path.g_mag)
+
+
 def test_gaia_cache_names_depend_on_g_max(tmp_path):
     from simularity.sky.gaia import build_gaia_cache, load_gaia_catalog
     from simularity.sky.provenance import gaia_binary_name, gaia_raw_csv_name

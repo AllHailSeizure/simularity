@@ -67,12 +67,28 @@ def _optional_hip(value) -> int:
     return int(number)
 
 
+def _gaia_csv_text(source) -> str:
+    """Return Gaia CSV text from a filesystem path or an in-memory string."""
+    if isinstance(source, Path):
+        return source.read_text(encoding="utf-8")
+    if not isinstance(source, str):
+        return str(source)
+    # Newlines cannot appear in a POSIX filename, so multirow CSV is text.
+    if "\n" in source or "\r" in source:
+        return source
+    try:
+        path = Path(source)
+        if path.exists():
+            return path.read_text(encoding="utf-8")
+    except OSError:
+        # Filename-too-long and similar path errors mean this is CSV text.
+        pass
+    return source
+
+
 def parse_gaia_csv(source) -> StarCatalog:
     """Parse a Gaia TAP CSV (path or text) onto the unified schema."""
-    if isinstance(source, (str, Path)) and Path(source).exists():
-        text = Path(source).read_text(encoding="utf-8")
-    else:
-        text = str(source)
+    text = _gaia_csv_text(source)
     reader = csv.DictReader(io.StringIO(text))
     if reader.fieldnames is None:
         raise ValueError("Gaia CSV is missing a header")
