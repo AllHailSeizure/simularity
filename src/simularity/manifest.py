@@ -387,6 +387,15 @@ def compatible_instruments(archive: LoadedArchive) -> tuple[str, ...]:
     return tuple(names)
 
 
+def _available_identity(value: Any) -> bool:
+    """True when a retrace identity field is present and usable."""
+    if value is None:
+        return False
+    if isinstance(value, str) and not value.strip():
+        return False
+    return True
+
+
 def retrace_verification(
     saved_config: Mapping[str, Any] | None,
     current: Mapping[str, Any] | None,
@@ -394,12 +403,15 @@ def retrace_verification(
     """Label a single-ray retrace ``verified`` or ``unverified``.
 
     Backend, solver tolerances and package/source provenance must all
-    match. Any missing or unequal value yields ``unverified``.
+    match. Missing, null or empty identity fields, including a wheel
+    ``commit`` of ``None``, yield ``unverified``.
     """
     if not isinstance(saved_config, Mapping) or not isinstance(current, Mapping):
         return "unverified"
     for key in RETRACE_CONFIG_KEYS:
         if key not in saved_config or key not in current:
+            return "unverified"
+        if not _available_identity(saved_config[key]) or not _available_identity(current[key]):
             return "unverified"
         if saved_config[key] != current[key]:
             return "unverified"
@@ -409,6 +421,8 @@ def retrace_verification(
         return "unverified"
     for key in RETRACE_PROVENANCE_KEYS:
         if key not in saved_prov or key not in current_prov:
+            return "unverified"
+        if not _available_identity(saved_prov[key]) or not _available_identity(current_prov[key]):
             return "unverified"
         if saved_prov[key] != current_prov[key]:
             return "unverified"

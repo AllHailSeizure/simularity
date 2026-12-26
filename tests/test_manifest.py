@@ -249,6 +249,14 @@ def test_retrace_verification_requires_backend_tolerances_and_provenance():
     other_backend = dict(saved)
     other_backend["backend"] = "cpp"
     assert retrace_verification(saved, other_backend) == "unverified"
+    unknown_commit = _config()
+    unknown_commit["provenance"] = {**unknown_commit["provenance"], "commit": None}
+    matching_unknown = _config()
+    matching_unknown["provenance"] = {**matching_unknown["provenance"], "commit": None}
+    assert retrace_verification(unknown_commit, matching_unknown) == "unverified"
+    empty_commit = _config()
+    empty_commit["provenance"] = {**empty_commit["provenance"], "commit": ""}
+    assert retrace_verification(empty_commit, dict(empty_commit)) == "unverified"
 
 
 def test_parse_manifest_json_round_trip():

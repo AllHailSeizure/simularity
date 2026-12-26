@@ -72,10 +72,10 @@ def detached_popen_kwargs(*, os_name: str | None = None) -> dict[str, Any]:
 
 def allocate_run_directory(parent: str | Path, *, run_id: str | None = None) -> tuple[str, Path]:
     """Create a unique immutable run directory. Existing paths are refused."""
-    parent_path = Path(parent)
+    parent_path = Path(parent).resolve()
     parent_path.mkdir(parents=True, exist_ok=True)
     identity = run_id or uuid.uuid4().hex
-    directory = parent_path / identity
+    directory = (parent_path / identity).resolve()
     try:
         directory.mkdir(parents=False, exist_ok=False)
     except FileExistsError as exc:
@@ -85,9 +85,13 @@ def allocate_run_directory(parent: str | Path, *, run_id: str | None = None) -> 
 
 def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
     path = Path(path)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(dict(payload), indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(json.dumps(dict(payload), indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
 
 
 def read_run_status(directory: str | Path) -> dict[str, Any]:
@@ -120,6 +124,21 @@ def write_run_status(directory: str | Path, payload: Mapping[str, Any]) -> dict[
     return record
 
 
+def mark_run_running(directory: str | Path) -> dict[str, Any] | None:
+    """Record the child PID and mark a tracked run as running."""
+    directory = Path(directory)
+    status_path = directory / STATUS_NAME
+    if not status_path.is_file():
+        return None
+    current = read_run_status(directory)
+    if current.get("state") in {"completed", "failed"}:
+        return current
+    current["state"] = "running"
+    current["pid"] = os.getpid()
+    current["error"] = None
+    return write_run_status(directory, current)
+
+
 def mark_run_failed(directory: str | Path, error: str) -> dict[str, Any] | None:
     """Mark a tracked run failed without claiming completion."""
     directory = Path(directory)
@@ -131,6 +150,8 @@ def mark_run_failed(directory: str | Path, error: str) -> dict[str, Any] | None:
         return current
     current["state"] = "failed"
     current["error"] = error
+    if current.get("pid") is None:
+        current["pid"] = os.getpid()
     return write_run_status(directory, current)
 
 
@@ -199,11 +220,11 @@ def launch_detached_run(
     extra_args: Sequence[str] = (),
 ) -> DetachedRun:
     """Spawn ``simularity run`` in a unique directory as a detached process."""
-    parent_dir = Path(parent_dir)
+    parent_dir = Path(parent_dir).resolve()
     if output_dir is None:
         identity, directory = allocate_run_directory(parent_dir, run_id=run_id)
     else:
-        directory = Path(output_dir)
+        directory = Path(output_dir).resolve()
         if directory.exists():
             raise FileExistsError(f"run directory already exists: {directory}")
         directory.mkdir(parents=True, exist_ok=False)
@@ -218,12 +239,12 @@ def launch_detached_run(
     if not isinstance(payload, dict):
         raise ManifestError("config must be a JSON object")
 
-    config_path = directory / CONFIG_SIDECAR_NAME
-    log_path = directory / LOG_NAME
+    config_path = (directory / CONFIG_SIDECAR_NAME).resolve()
+    log_path = (directory / LOG_NAME).resolve()
     _atomic_write_json(config_path, payload)
     write_run_status(
         directory,
-        {"run_id": identity, "state": "running", "pid": None, "error": None},
+        {"run_id": identity, "state": "queued", "pid": None, "error": None},
     )
 
     command = simularity_run_command(config_path, directory, python=python)
@@ -243,10 +264,6 @@ def launch_detached_run(
         mark_run_failed(directory, "failed to spawn detached run")
         raise
     log_handle.close()
-    current = read_run_status(directory)
-    if current.get("state") == "running":
-        current["pid"] = process.pid
-        write_run_status(directory, current)
     return DetachedRun(
         run_id=identity,
         directory=directory,

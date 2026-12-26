@@ -135,7 +135,7 @@ def test_detached_launch_completes_tiny_run(tmp_path):
     )
     deadline = time.time() + 30
     status = read_run_status(launched.directory)
-    while status["state"] == "running" and time.time() < deadline:
+    while status["state"] in {"queued", "running"} and time.time() < deadline:
         time.sleep(0.05)
         status = read_run_status(launched.directory)
     log = launched.log_path.read_text(encoding="utf-8")
@@ -153,6 +153,27 @@ def test_detached_launch_completes_tiny_run(tmp_path):
     assert retrace_verification(loaded.config, {**current, "backend": "cpp"}) == "unverified"
     assert launched.log_path.is_file()
     assert os.path.isdir(launched.directory)
+    assert launched.directory.is_absolute()
+    assert status["pid"] == launched.pid
+
+
+def test_relative_parent_dir_resolves_before_child_cwd(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    launched = launch_detached_run(_tiny_config(), parent_dir="runs")
+    assert launched.directory.is_absolute()
+    assert launched.config_path.is_absolute()
+    assert launched.status_path.is_absolute()
+    assert launched.log_path.is_absolute()
+    deadline = time.time() + 30
+    status = read_run_status(launched.directory)
+    while status["state"] in {"queued", "running"} and time.time() < deadline:
+        time.sleep(0.05)
+        status = read_run_status(launched.directory)
+    log = launched.log_path.read_text(encoding="utf-8")
+    assert status["state"] == "completed", log
+    loaded = load_archive(launched.directory, require_complete=True)
+    assert loaded.config["yaw"] == 180.0
+    assert status["pid"] == launched.pid
 
 
 def test_cli_success_marks_tracked_run_complete_only_after_sidecars(tmp_path):

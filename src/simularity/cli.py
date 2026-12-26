@@ -16,7 +16,12 @@ from simularity.bl.observer.observer import Event
 from simularity.ks.backend import BACKENDS
 from simularity.ks.camera import MODELS, CartesianObserver
 from simularity.ks.render import render
-from simularity.launcher import finalize_tracked_run, mark_run_failed, notify_commit
+from simularity.launcher import (
+    finalize_tracked_run,
+    mark_run_failed,
+    mark_run_running,
+    notify_commit,
+)
 from simularity.manifest import build_manifest, dumps_manifest
 
 SCHEMA_VERSION = 1
@@ -150,6 +155,7 @@ def _run(config, directory):
     config_json = json.dumps(resolved, indent=2, allow_nan=False) + "\n"
 
     directory.mkdir(parents=True, exist_ok=True)
+    mark_run_running(directory)
     with TemporaryDirectory(dir=directory) as staging:
         pending = Path(staging)
         if disc is None:
