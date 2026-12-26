@@ -215,6 +215,29 @@ def test_legacy_thin_disc_archive_infers_fields(tmp_path):
         require_instrument(loaded, "eht")
 
 
+def test_legacy_thin_disc_without_optional_fields_stays_compatible(tmp_path):
+    archive = tmp_path / "fields.npz"
+    optional = {"geometric_mass", "status"}
+    arrays = {
+        name: np.zeros(1)
+        for name in FIELD_CATALOG["thin_disc"]
+        if name not in optional
+    }
+    _write_legacy(archive, arrays, _config(disc=True))
+    loaded = load_archive(archive)
+    assert loaded.legacy is True
+    assert "geometric_mass" not in loaded.arrays
+    assert "status" not in loaded.arrays
+    require_instrument(loaded, "xmm")
+    require_instrument(loaded, "thin_disc")
+    require_instrument(loaded, "human_eye")
+    compatible = compatible_instruments(loaded)
+    assert "xmm" in compatible
+    assert "thin_disc" in compatible
+    assert "human_eye" in compatible
+    assert "eht" not in compatible
+
+
 def test_thin_disc_physical_scale_rejects_live_mass_keys():
     with pytest.raises(ManifestError, match="M_solar"):
         build_manifest(

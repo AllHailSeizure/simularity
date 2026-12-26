@@ -365,14 +365,6 @@ def require_instrument(archive: LoadedArchive, instrument: str) -> None:
         raise ManifestError(f"unknown instrument: {instrument}") from exc
     require_capabilities(archive.manifest, spec["capabilities"])
     require_fields(archive, spec["fields"])
-    for capability in spec["capabilities"]:
-        missing = [
-            name for name in FIELD_CATALOG[capability] if name not in archive.arrays
-        ]
-        if missing:
-            raise ManifestError(
-                f"{instrument} requires {capability} fields: " + ", ".join(missing)
-            )
 
 
 def compatible_instruments(archive: LoadedArchive) -> tuple[str, ...]:
