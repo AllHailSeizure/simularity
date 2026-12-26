@@ -1,0 +1,33 @@
+{
+  "source": "CDS I/239 hip_main.dat records copied into hip_main_bright.dat",
+  "stars": {
+    "Sirius": {
+      "hip": 32349,
+      "ra_deg": 101.28854105,
+      "dec_deg": -16.71314306,
+      "vmag": -1.44,
+      "b_v": 0.009
+    },
+    "Vega": {
+      "hip": 91262,
+      "ra_deg": 279.23410832,
+      "dec_deg": 38.78299311,
+      "vmag": 0.03,
+      "b_v": -0.001
+    },
+    "Betelgeuse": {
+      "hip": 27989,
+      "ra_deg": 88.79287161,
+      "dec_deg": 7.40703634,
+      "vmag": 0.45,
+      "b_v": 1.5
+    },
+    "Polaris": {
+      "hip": 11767,
+      "ra_deg": 37.94614689,
+      "dec_deg": 89.26413805,
+      "vmag": 1.97,
+      "b_v": 0.636
+    }
+  }
+}
