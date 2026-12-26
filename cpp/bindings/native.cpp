@@ -9,6 +9,7 @@
 #include "simularity/fluid.hpp"
 #include "simularity/geometry.hpp"
 #include "simularity/gold2020.hpp"
+#include "simularity/grmhd.hpp"
 #include "simularity/hamiltonian.hpp"
 #include "simularity/riaf.hpp"
 #include "simularity/synchrotron.hpp"
@@ -258,6 +259,98 @@ private:
     py::object medium_;
     std::optional<double> r_max_;
 };
+
+class PyGrmhdMedium : public GrmhdMedium {
+public:
+    PyGrmhdMedium(GrmhdPlasma plasma, py::array keepalive, bool zero_copy)
+        : GrmhdMedium(std::move(plasma)), keepalive_(std::move(keepalive)), zero_copy_(zero_copy) {}
+
+    bool primitives_zero_copy() const { return zero_copy_; }
+
+private:
+    py::array keepalive_;
+    bool zero_copy_ = false;
+};
+
+py::array_t<double> primitives_to_numpy(const std::vector<double>& values) {
+    py::array_t<double> out(static_cast<py::ssize_t>(values.size()));
+    auto r = out.mutable_unchecked<1>();
+    for (py::ssize_t i = 0; i < r.shape(0); ++i) {
+        r(i) = values[static_cast<size_t>(i)];
+    }
+    return out;
+}
+
+std::shared_ptr<PyGrmhdMedium> make_native_grmhd_medium(
+    const py::array& primitives,
+    const std::string& system,
+    double spin,
+    double hslope,
+    double r0,
+    double startx1,
+    double poly_xt,
+    double poly_alpha,
+    double mks_smooth,
+    double coord_mass,
+    int n1,
+    int n2,
+    int n3,
+    double startx1_grid,
+    double startx2,
+    double startx3,
+    double dx1,
+    double dx2,
+    double dx3,
+    double r_in,
+    double r_out,
+    double gamma,
+    const Geometry& geometry,
+    double mass_msun,
+    double m_unit_g,
+    double r_high,
+    double r_low,
+    double sigma_cut,
+    double gamma_electron
+) {
+    py::array keepalive = primitives;
+    bool zero_copy = py::isinstance<py::array_t<double>>(primitives)
+        && (primitives.flags() & py::array::c_style) != 0
+        && primitives.dtype().equal(py::dtype::of<double>());
+    if (!zero_copy) {
+        keepalive = py::array_t<double, py::array::c_style | py::array::forcecast>::ensure(primitives);
+        if (!keepalive) {
+            throw std::invalid_argument("primitives must be a numeric array");
+        }
+        zero_copy = false;
+    }
+    auto buf = keepalive.request();
+    if (buf.ndim != 4 || buf.shape[3] < 8) {
+        throw std::invalid_argument("primitives must have shape (n1, n2, n3, n_prim>=8)");
+    }
+    if (buf.shape[0] != n1 || buf.shape[1] != n2 || buf.shape[2] != n3) {
+        throw std::invalid_argument("primitive grid shape does not match n1, n2, n3");
+    }
+    GrmhdCoordinateMap coords(
+        system, spin, hslope, r0, startx1, poly_xt, poly_alpha, mks_smooth, coord_mass
+    );
+    GrmhdGrid grid;
+    grid.n1 = n1;
+    grid.n2 = n2;
+    grid.n3 = n3;
+    grid.nprim = static_cast<int>(buf.shape[3]);
+    grid.startx = {startx1_grid, startx2, startx3};
+    grid.dx = {dx1, dx2, dx3};
+    grid.r_in = r_in;
+    grid.r_out = r_out;
+    grid.gamma = gamma;
+    grid.bind_view(
+        static_cast<const double*>(buf.ptr), n1, n2, n3, static_cast<int>(buf.shape[3])
+    );
+    GrmhdPlasma plasma(
+        coords, grid, geometry, mass_msun, m_unit_g, r_high, r_low, sigma_cut, gamma_electron
+    );
+    return std::make_shared<PyGrmhdMedium>(std::move(plasma), keepalive, zero_copy);
+}
 
 py::dict disc_hit_to_dict(const DiscHit& hit) {
     py::dict out;
@@ -1257,6 +1350,256 @@ PYBIND11_MODULE(_native, m) {
             py::arg("kappa"),
             py::arg("kappa_width") = py::none()
         );
+
+    py::class_<PyGrmhdMedium, TransferMedium, std::shared_ptr<PyGrmhdMedium>>(m, "GrmhdMedium")
+        .def(
+            py::init([](const py::array& primitives,
+                        const std::string& system,
+                        double spin,
+                        double hslope,
+                        double r0,
+                        double startx1,
+                        double poly_xt,
+                        double poly_alpha,
+                        double mks_smooth,
+                        double coord_mass,
+                        int n1,
+                        int n2,
+                        int n3,
+                        double startx1_grid,
+                        double startx2,
+                        double startx3,
+                        double dx1,
+                        double dx2,
+                        double dx3,
+                        double r_in,
+                        double r_out,
+                        double gamma,
+                        const Geometry& geometry,
+                        double mass_msun,
+                        double m_unit_g,
+                        double r_high,
+                        double r_low,
+                        double sigma_cut,
+                        double gamma_electron) {
+                return make_native_grmhd_medium(
+                    primitives,
+                    system,
+                    spin,
+                    hslope,
+                    r0,
+                    startx1,
+                    poly_xt,
+                    poly_alpha,
+                    mks_smooth,
+                    coord_mass,
+                    n1,
+                    n2,
+                    n3,
+                    startx1_grid,
+                    startx2,
+                    startx3,
+                    dx1,
+                    dx2,
+                    dx3,
+                    r_in,
+                    r_out,
+                    gamma,
+                    geometry,
+                    mass_msun,
+                    m_unit_g,
+                    r_high,
+                    r_low,
+                    sigma_cut,
+                    gamma_electron
+                );
+            }),
+            py::arg("primitives"),
+            py::arg("system"),
+            py::arg("spin"),
+            py::arg("hslope"),
+            py::arg("r0"),
+            py::arg("startx1"),
+            py::arg("poly_xt"),
+            py::arg("poly_alpha"),
+            py::arg("mks_smooth"),
+            py::arg("coord_mass"),
+            py::arg("n1"),
+            py::arg("n2"),
+            py::arg("n3"),
+            py::arg("startx1_grid"),
+            py::arg("startx2"),
+            py::arg("startx3"),
+            py::arg("dx1"),
+            py::arg("dx2"),
+            py::arg("dx3"),
+            py::arg("r_in"),
+            py::arg("r_out"),
+            py::arg("gamma"),
+            py::arg("geometry"),
+            py::arg("mass_msun"),
+            py::arg("m_unit_g"),
+            py::arg("r_high"),
+            py::arg("r_low"),
+            py::arg("sigma_cut"),
+            py::arg("gamma_electron") = kGammaElectron
+        )
+        .def_property_readonly("primitives_zero_copy", &PyGrmhdMedium::primitives_zero_copy)
+        .def(
+            "fluid_state",
+            [](const PyGrmhdMedium& medium, double x, double y, double z) {
+                const FluidState fluid = medium.fluid_state(x, y, z);
+                py::dict out;
+                out["u_up"] = vec4_to_numpy(fluid.u_up);
+                out["b_up"] = vec4_to_numpy(fluid.b_up);
+                out["n_e"] = fluid.n_e;
+                out["theta_e"] = fluid.theta_e;
+                return out;
+            },
+            py::arg("x"),
+            py::arg("y"),
+            py::arg("z")
+        );
+
+    m.def(
+        "grmhd_ks_to_native",
+        [](const std::string& system,
+           double spin,
+           double hslope,
+           double r0,
+           double startx1,
+           double poly_xt,
+           double poly_alpha,
+           double mks_smooth,
+           double coord_mass,
+           double r,
+           double theta,
+           double phi) {
+            const GrmhdCoordinateMap coords(
+                system, spin, hslope, r0, startx1, poly_xt, poly_alpha, mks_smooth, coord_mass
+            );
+            const Vec3 native = grmhd_ks_to_native(coords, r, theta, phi);
+            return py::make_tuple(native[0], native[1], native[2]);
+        },
+        py::arg("system"),
+        py::arg("spin"),
+        py::arg("hslope"),
+        py::arg("r0"),
+        py::arg("startx1"),
+        py::arg("poly_xt"),
+        py::arg("poly_alpha"),
+        py::arg("mks_smooth"),
+        py::arg("coord_mass"),
+        py::arg("r"),
+        py::arg("theta"),
+        py::arg("phi")
+    );
+    m.def(
+        "grmhd_cartesian_to_native",
+        [](const std::string& system,
+           double spin,
+           double hslope,
+           double r0,
+           double startx1,
+           double poly_xt,
+           double poly_alpha,
+           double mks_smooth,
+           double coord_mass,
+           const Geometry& geometry,
+           double x,
+           double y,
+           double z) {
+            const GrmhdCoordinateMap coords(
+                system, spin, hslope, r0, startx1, poly_xt, poly_alpha, mks_smooth, coord_mass
+            );
+            const Vec3 native = grmhd_cartesian_to_native(coords, geometry, x, y, z);
+            return py::make_tuple(native[0], native[1], native[2]);
+        },
+        py::arg("system"),
+        py::arg("spin"),
+        py::arg("hslope"),
+        py::arg("r0"),
+        py::arg("startx1"),
+        py::arg("poly_xt"),
+        py::arg("poly_alpha"),
+        py::arg("mks_smooth"),
+        py::arg("coord_mass"),
+        py::arg("geometry"),
+        py::arg("x"),
+        py::arg("y"),
+        py::arg("z")
+    );
+    m.def(
+        "grmhd_interpolate_primitives",
+        [](const py::array& primitives,
+           double startx1,
+           double startx2,
+           double startx3,
+           double dx1,
+           double dx2,
+           double dx3,
+           double x1,
+           double x2,
+           double x3) {
+            py::array keepalive = primitives;
+            const bool contiguous = py::isinstance<py::array_t<double>>(primitives)
+                && (primitives.flags() & py::array::c_style) != 0
+                && primitives.dtype().equal(py::dtype::of<double>());
+            if (!contiguous) {
+                keepalive =
+                    py::array_t<double, py::array::c_style | py::array::forcecast>::ensure(primitives);
+                if (!keepalive) {
+                    throw std::invalid_argument("primitives must be a numeric array");
+                }
+            }
+            auto buf = keepalive.request();
+            if (buf.ndim != 4 || buf.shape[3] < 8) {
+                throw std::invalid_argument("primitives must have shape (n1, n2, n3, n_prim>=8)");
+            }
+            GrmhdGrid grid;
+            grid.startx = {startx1, startx2, startx3};
+            grid.dx = {dx1, dx2, dx3};
+            grid.bind_view(
+                static_cast<const double*>(buf.ptr),
+                static_cast<int>(buf.shape[0]),
+                static_cast<int>(buf.shape[1]),
+                static_cast<int>(buf.shape[2]),
+                static_cast<int>(buf.shape[3])
+            );
+            return primitives_to_numpy(grmhd_interpolate_primitives(grid, x1, x2, x3));
+        },
+        py::arg("primitives"),
+        py::arg("startx1"),
+        py::arg("startx2"),
+        py::arg("startx3"),
+        py::arg("dx1"),
+        py::arg("dx2"),
+        py::arg("dx3"),
+        py::arg("x1"),
+        py::arg("x2"),
+        py::arg("x3")
+    );
+    m.def(
+        "grmhd_pitch_angle_sine",
+        [](const Geometry& geometry,
+           double x,
+           double y,
+           double z,
+           const py::array& k_cov,
+           const py::array& u_up,
+           const py::array& b_up) {
+            return grmhd_pitch_angle_sine(
+                geometry, x, y, z, numpy_to_vec4(k_cov), numpy_to_vec4(u_up), numpy_to_vec4(b_up)
+            );
+        },
+        py::arg("geometry"),
+        py::arg("x"),
+        py::arg("y"),
+        py::arg("z"),
+        py::arg("k_cov"),
+        py::arg("u_up"),
+        py::arg("b_up")
+    );
 
     m.def(
         "integrate_transfer_ray",

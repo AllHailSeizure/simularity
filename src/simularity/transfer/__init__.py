@@ -19,7 +19,7 @@ from simularity.transfer.grmhd.benchmark import (
 )
 from simularity.transfer.grmhd.manifest import (
     manifest_json,
-    volumetric_230ghz_manifest,
+    volumetric_synchrotron_manifest,
 )
 from simularity.transfer.gold2020 import (
     GOLD_EXACT_FLUX_JY,
@@ -112,7 +112,7 @@ __all__ = [
     "riaf_four_velocity_ks",
     "riaf_medium",
     "sample_dump_mks_benchmark",
-    "volumetric_230ghz_manifest",
+    "volumetric_synchrotron_manifest",
     "synchrotron_emission",
     "thermal_synchrotron_absorptivity",
     "thermal_synchrotron_emissivity",
