@@ -22,9 +22,7 @@ import numpy as np
 
 from simularity.instruments.eye.cie import (
     observed_blackbody_bolometric_radiance,
-    observed_blackbody_photopic_luminance,
-    observed_blackbody_scotopic_luminance,
-    observed_blackbody_xyz,
+    observed_blackbody_xyz_and_scotopic,
     observed_temperature,
 )
 from simularity.instruments.eye.nd import nd_transmission, resolve_nd
@@ -115,19 +113,28 @@ def effective_temperature_k(
     return temperature
 
 
-def _resolve_fov_rad(fov, config: Mapping[str, Any] | None) -> float | None:
-    if fov is not None:
-        value = float(fov)
-        if not math.isfinite(value) or value <= 0.0:
-            raise ValueError("fov must be a positive finite angle")
-        # Values above π are treated as degrees, matching stored configs.
-        return math.radians(value) if value > math.pi else value
+def _caller_fov_rad(fov) -> float | None:
+    """Interpret a caller-supplied field of view as radians."""
+    if fov is None:
+        return None
+    value = float(fov)
+    if not math.isfinite(value) or value <= 0.0:
+        raise ValueError("fov must be a positive finite angle in radians")
+    return value
+
+
+def _config_fov_rad(config: Mapping[str, Any] | None) -> float | None:
+    """Convert a stored configuration FOV from degrees to radians."""
     if config is None or "fov" not in config:
         return None
     value = float(config["fov"])
     if not math.isfinite(value) or value <= 0.0:
         return None
-    return math.radians(value) if value > math.pi else value
+    return math.radians(value)
+
+
+def _unavailable_bolometric(shape: tuple[int, int]) -> np.ndarray:
+    return np.full(shape, np.nan, dtype=float)
 
 
 def _empty_like_xyz(shape: tuple[int, int]) -> np.ndarray:
@@ -154,13 +161,15 @@ def _finalise(
     photopic_nd = np.asarray(photopic, dtype=float) * transmission
     scotopic_nd = np.asarray(scotopic, dtype=float) * transmission
     bolo_nd = np.asarray(bolometric, dtype=float) * transmission
+    bolometric_available = bool(np.all(np.isfinite(bolo_nd)))
     if glare:
         if fov_rad is None:
             raise ValueError("ocular glare requires an angular field of view")
         xyz_nd = apply_ocular_psf(xyz_nd, fov_rad, enabled=True)
         photopic_nd = apply_ocular_psf(photopic_nd, fov_rad, enabled=True)
         scotopic_nd = apply_ocular_psf(scotopic_nd, fov_rad, enabled=True)
-        bolo_nd = apply_ocular_psf(bolo_nd, fov_rad, enabled=True)
+        if bolometric_available:
+            bolo_nd = apply_ocular_psf(bolo_nd, fov_rad, enabled=True)
     mesopic = mesopic_luminance(photopic_nd, scotopic_nd)
     adapted = mesopic_xyz(xyz_nd, photopic_nd, scotopic_nd)
     saturation = retinal_saturation_luminance()
@@ -174,6 +183,7 @@ def _finalise(
             "exposure": float(exposure),
             "glare": bool(glare),
             "saturation_cd_m2": saturation,
+            "bolometric_available": bolometric_available,
         }
     )
     return EyeObservation(
@@ -255,17 +265,16 @@ def observe_thin_disc(
         photopic[mask] = radiance[mask, 1]
         # Without a spectrum, scotopic luminance follows photopic Y.
         scotopic[mask] = radiance[mask, 1]
-        bolometric[mask] = np.maximum(radiance[mask, 1], 0.0)
+        bolometric = _unavailable_bolometric(shape)
     else:
         valid = mask & np.isfinite(temperature) & (temperature > 0.0)
         if np.any(valid):
-            xyz[valid] = observed_blackbody_xyz(redshift[valid], temperature[valid])
-            photopic[valid] = observed_blackbody_photopic_luminance(
+            xyz_valid, scotopic_valid = observed_blackbody_xyz_and_scotopic(
                 redshift[valid], temperature[valid]
             )
-            scotopic[valid] = observed_blackbody_scotopic_luminance(
-                redshift[valid], temperature[valid]
-            )
+            xyz[valid] = xyz_valid
+            photopic[valid] = xyz_valid[..., 1]
+            scotopic[valid] = scotopic_valid
             bolometric[valid] = observed_blackbody_bolometric_radiance(
                 redshift[valid], temperature[valid]
             )
@@ -286,7 +295,7 @@ def observe_thin_disc(
         nd=nd,
         exposure=exposure,
         glare=glare,
-        fov_rad=_resolve_fov_rad(fov, None),
+        fov_rad=_caller_fov_rad(fov),
         metadata=metadata,
     )
 
@@ -305,7 +314,7 @@ def observe_sky(
         raise ValueError("sky_radiance_xyz must have shape (height, width, 3)")
     photopic = np.asarray(radiance[..., 1], dtype=float)
     scotopic = np.array(photopic, copy=True)
-    bolometric = np.maximum(photopic, 0.0)
+    bolometric = _unavailable_bolometric(photopic.shape)
     return _finalise(
         radiance,
         photopic,
@@ -314,7 +323,7 @@ def observe_sky(
         nd=nd,
         exposure=exposure,
         glare=glare,
-        fov_rad=_resolve_fov_rad(fov, None),
+        fov_rad=_caller_fov_rad(fov),
         metadata={"source": "physical_sky", "distance_invariant": True},
     )
 
@@ -367,7 +376,7 @@ def observe_archive(
     if not has_disc and not has_sky:
         raise ManifestError("eye camera requires thin_disc and/or physical_sky fields")
 
-    fov_rad = _resolve_fov_rad(fov, loaded.config)
+    fov_rad = _caller_fov_rad(fov) if fov is not None else _config_fov_rad(loaded.config)
     disc_obs = None
     sky_obs = None
     if has_disc:
@@ -405,7 +414,7 @@ def observe_archive(
         xyz = disc_obs.xyz + sky_obs.xyz
         photopic = disc_obs.luminance_photopic + sky_obs.luminance_photopic
         scotopic = disc_obs.luminance_scotopic + sky_obs.luminance_scotopic
-        bolometric = disc_obs.bolometric_radiance + sky_obs.bolometric_radiance
+        bolometric = _unavailable_bolometric(photopic.shape)
         source = "thin_disc+physical_sky"
     elif disc_obs is not None:
         xyz = disc_obs.xyz

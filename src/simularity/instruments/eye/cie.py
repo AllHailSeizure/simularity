@@ -106,6 +106,7 @@ _Z_BAR = np.interp(WAVELENGTH_NM, CIE_WAVELENGTH_NM, CIE_Z_BAR, left=0.0, right=
 _V_PRIME = np.interp(WAVELENGTH_NM, CIE_WAVELENGTH_NM, CIE_V_PRIME, left=0.0, right=0.0)
 _WAVELENGTH_M = WAVELENGTH_NM * 1.0e-9
 _PLANCK_WIEN_CUTOFF = 80.0
+_PIXEL_BATCH = 4096
 
 
 def photopic_luminous_efficiency(wavelength_nm):
@@ -232,18 +233,27 @@ def _integrate_spectrum(spectral_radiance: np.ndarray, weights: np.ndarray) -> n
     return np.trapezoid(weighted, _WAVELENGTH_M, axis=-1)
 
 
+def _blackbody_xyz_scotopic(temperature_k) -> tuple[np.ndarray, np.ndarray, bool]:
+    """Integrate XYZ and scotopic luminance in bounded pixel batches."""
+    temperature, scalar = _as_temperature_array(temperature_k)
+    flat = np.asarray(temperature, dtype=float).reshape(-1)
+    xyz = np.zeros((flat.size, 3), dtype=float)
+    scotopic = np.zeros(flat.size, dtype=float)
+    for start in range(0, flat.size, _PIXEL_BATCH):
+        stop = min(start + _PIXEL_BATCH, flat.size)
+        spectrum = _spectrum_stack(flat[start:stop])
+        xyz[start:stop, 0] = PHOTOPIC_LUMINOUS_EFFICACY * _integrate_spectrum(spectrum, _X_BAR)
+        xyz[start:stop, 1] = PHOTOPIC_LUMINOUS_EFFICACY * _integrate_spectrum(spectrum, _Y_BAR)
+        xyz[start:stop, 2] = PHOTOPIC_LUMINOUS_EFFICACY * _integrate_spectrum(spectrum, _Z_BAR)
+        scotopic[start:stop] = SCOTOPIC_LUMINOUS_EFFICACY * _integrate_spectrum(
+            spectrum, _V_PRIME
+        )
+    return xyz.reshape(temperature.shape + (3,)), scotopic.reshape(temperature.shape), scalar
+
+
 def blackbody_xyz(temperature_k):
     """CIE 1931 XYZ radiance of a blackbody, ``Y`` in ``cd m^-2``."""
-    temperature, scalar = _as_temperature_array(temperature_k)
-    spectrum = _spectrum_stack(temperature)
-    xyz = np.stack(
-        [
-            PHOTOPIC_LUMINOUS_EFFICACY * _integrate_spectrum(spectrum, _X_BAR),
-            PHOTOPIC_LUMINOUS_EFFICACY * _integrate_spectrum(spectrum, _Y_BAR),
-            PHOTOPIC_LUMINOUS_EFFICACY * _integrate_spectrum(spectrum, _Z_BAR),
-        ],
-        axis=-1,
-    )
+    xyz, _, scalar = _blackbody_xyz_scotopic(temperature_k)
     if scalar:
         return xyz[0]
     return xyz
@@ -260,12 +270,18 @@ def blackbody_photopic_luminance(temperature_k):
 
 def blackbody_scotopic_luminance(temperature_k):
     """Scotopic luminance ``L'_v = 1700 ∫ V'(λ) B_λ(λ, T) dλ`` in ``cd m^-2``."""
-    temperature, scalar = _as_temperature_array(temperature_k)
-    spectrum = _spectrum_stack(temperature)
-    luminance = SCOTOPIC_LUMINOUS_EFFICACY * _integrate_spectrum(spectrum, _V_PRIME)
+    _, scotopic, scalar = _blackbody_xyz_scotopic(temperature_k)
     if scalar:
-        return float(luminance[0])
-    return luminance
+        return float(scotopic.reshape(-1)[0])
+    return scotopic
+
+
+def blackbody_xyz_and_scotopic(temperature_k):
+    """Return CIE XYZ and scotopic luminance from one batched integration."""
+    xyz, scotopic, scalar = _blackbody_xyz_scotopic(temperature_k)
+    if scalar:
+        return xyz[0], float(scotopic.reshape(-1)[0])
+    return xyz, scotopic
 
 
 def observed_blackbody_xyz(g, temperature_k):
@@ -281,6 +297,11 @@ def observed_blackbody_photopic_luminance(g, temperature_k):
 def observed_blackbody_scotopic_luminance(g, temperature_k):
     """Observed scotopic luminance of a redshifted blackbody."""
     return blackbody_scotopic_luminance(observed_temperature(g, temperature_k))
+
+
+def observed_blackbody_xyz_and_scotopic(g, temperature_k):
+    """Observed XYZ and scotopic luminance from one batched integration."""
+    return blackbody_xyz_and_scotopic(observed_temperature(g, temperature_k))
 
 
 def observed_blackbody_bolometric_radiance(g, temperature_k):

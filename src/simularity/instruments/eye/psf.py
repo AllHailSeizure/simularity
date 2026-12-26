@@ -100,6 +100,12 @@ def apply_ocular_psf(
             glare_soften_rad=glare_soften_rad,
             glare_fraction=glare_fraction,
         )
+        finite = np.isfinite(values)
+        if not np.all(finite):
+            cleaned = np.where(finite, np.maximum(values, 0.0), 0.0)
+            convolved = _fft_convolve2d(cleaned, kernel)
+            convolved[~finite] = np.nan
+            return convolved
         return _fft_convolve2d(np.maximum(values, 0.0), kernel)
     if values.ndim == 3:
         channels = [

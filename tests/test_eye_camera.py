@@ -299,6 +299,8 @@ def test_archive_loader_consumes_thin_disc_and_physical_sky(tmp_path):
     assert observation.luminance_photopic == pytest.approx(
         blackbody_photopic_luminance(1500.0) * 0.1
     )
+    assert observation.metadata["bolometric_available"] is True
+    assert np.all(np.isfinite(observation.bolometric_radiance))
     reloaded = load_archive(disc_path)
     assert json.dumps(reloaded.config, sort_keys=True) == config_before
     assert json.dumps(reloaded.manifest, sort_keys=True) == manifest_before
@@ -323,9 +325,48 @@ def test_archive_loader_consumes_thin_disc_and_physical_sky(tmp_path):
     sky_loaded = load_archive(sky_path)
     sky_obs = observe_archive(sky_loaded, nd=0)
     assert sky_obs.luminance_photopic == pytest.approx(12.0)
+    assert np.all(np.isnan(sky_obs.bolometric_radiance))
+    assert sky_obs.metadata["bolometric_available"] is False
     sky_nd = observe_archive(sky_loaded, nd=5, glare=True)
     assert sky_nd.transmission == pytest.approx(1.0e-5)
     assert np.all(sky_nd.xyz >= 0.0)
+    assert np.all(np.isnan(sky_nd.bolometric_radiance))
+
+
+def test_archive_fov_is_always_interpreted_as_degrees(tmp_path):
+    sky_path = tmp_path / "sky.npz"
+    sky = np.zeros((9, 9, 3), dtype=float)
+    sky[4, 4, 1] = 8.0
+    write_archive(
+        sky_path,
+        {"g_sky": np.ones((9, 9)), "sky_radiance_xyz": sky},
+        _config(disc=False, fov=1.0, size=9),
+        capabilities=["physical_sky"],
+        physical_scale={"sky_catalog": {"name": "fixture"}, "sky_map": {"name": "impulse"}},
+    )
+    loaded = load_archive(sky_path)
+    from_archive = observe_archive(loaded, nd=0, glare=True)
+    explicit = observe_sky(sky, nd=0, glare=True, fov=math.radians(1.0))
+    assert from_archive.xyz == pytest.approx(explicit.xyz)
+    wrong_radians = observe_sky(sky, nd=0, glare=True, fov=1.0)
+    assert not np.allclose(from_archive.xyz, wrong_radians.xyz)
+
+
+def test_batched_blackbody_integration_matches_small_images():
+    from simularity.instruments.eye.cie import blackbody_xyz_and_scotopic
+
+    temperature = np.linspace(800.0, 4000.0, 32 * 32).reshape(32, 32)
+    xyz, scotopic = blackbody_xyz_and_scotopic(temperature)
+    assert xyz.shape == temperature.shape + (3,)
+    assert scotopic.shape == temperature.shape
+    expected_y = np.array(
+        [blackbody_photopic_luminance(float(temp)) for temp in temperature.reshape(-1)]
+    ).reshape(temperature.shape)
+    expected_s = np.array(
+        [blackbody_scotopic_luminance(float(temp)) for temp in temperature.reshape(-1)]
+    ).reshape(temperature.shape)
+    assert xyz[..., 1] == pytest.approx(expected_y)
+    assert scotopic == pytest.approx(expected_s)
 
 
 def test_eye_camera_does_not_use_distant_observer_flux_bridge():
