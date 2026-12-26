@@ -12,7 +12,10 @@ from simularity.ks.backend import native_module, native_observer
 
 BACKEND_PYTHON = "python"
 BACKEND_CPP = "cpp"
+BACKEND_NATIVE = "native"
+BACKEND_AUTO = "auto"
 BACKENDS = (BACKEND_PYTHON, BACKEND_CPP)
+GRMHD_BACKENDS = (BACKEND_AUTO, BACKEND_NATIVE, BACKEND_PYTHON, BACKEND_CPP)
 
 
 def native_available() -> bool:
@@ -21,6 +24,14 @@ def native_available() -> bool:
     except ImportError:
         return False
     return hasattr(native, "render_transfer_batch")
+
+
+def native_grmhd_available() -> bool:
+    try:
+        native = native_module()
+    except ImportError:
+        return False
+    return hasattr(native, "GrmhdMedium") and hasattr(native, "render_transfer_batch")
 
 
 def default_backend() -> str:
@@ -37,6 +48,27 @@ def require_backend(backend: str | None) -> str:
             "backend='cpp' requires the compiled simularity.ks._native extension"
         )
     return backend
+
+
+def resolve_grmhd_backend(backend: str | None, medium=None) -> str:
+    """Resolve GRMHD ``auto`` / ``native`` / ``python`` onto the transfer backends.
+
+    A custom Python electron distribution always stays on the Python path.
+    ``native`` and ``cpp`` both select the C++20 volumetric integrator.
+    """
+    if medium is not None and grmhd_custom_emission(medium):
+        return BACKEND_PYTHON
+    if backend is None or backend == BACKEND_AUTO:
+        return BACKEND_CPP if native_grmhd_available() else BACKEND_PYTHON
+    if backend in (BACKEND_NATIVE, BACKEND_CPP):
+        if not native_grmhd_available():
+            raise ImportError(
+                "backend='native' requires the compiled simularity.ks._native extension"
+            )
+        return BACKEND_CPP
+    if backend == BACKEND_PYTHON:
+        return BACKEND_PYTHON
+    raise ValueError("backend must be 'auto', 'native' or 'python'")
 
 
 def native_gold_medium(medium):
@@ -94,8 +126,69 @@ def native_riaf_medium(medium):
     return native.RiafMedium(native_plasma)
 
 
+def _native_grmhd_emission(medium) -> bool:
+    from simularity.transfer.synchrotron import ThermalSynchrotronEmission
+
+    emission = medium.emission
+    return (
+        type(emission) is ThermalSynchrotronEmission
+        and emission.geometry == medium.plasma.geometry
+    )
+
+
+def grmhd_custom_emission(medium) -> bool:
+    from simularity.transfer.grmhd.medium import GrmhdMedium, GrmhdPlasma
+
+    return (
+        type(medium) is GrmhdMedium
+        and type(medium.plasma) is GrmhdPlasma
+        and not _native_grmhd_emission(medium)
+    )
+
+
+def native_grmhd_medium(medium):
+    native = native_module()
+    plasma = medium.plasma
+    dump = plasma.dump
+    coords = dump.coords
+    geometry = native.Geometry(plasma.geometry.M, plasma.geometry.a, plasma.geometry.charge)
+    primitives = dump.primitives
+    return native.GrmhdMedium(
+        primitives,
+        coords.system,
+        float(coords.a),
+        float(coords.hslope),
+        float(coords.r0),
+        float(coords.startx1),
+        float(coords.poly_xt),
+        float(coords.poly_alpha),
+        float(coords.mks_smooth),
+        float(coords.mass),
+        int(dump.n1),
+        int(dump.n2),
+        int(dump.n3),
+        float(dump.startx[0]),
+        float(dump.startx[1]),
+        float(dump.startx[2]),
+        float(dump.dx[0]),
+        float(dump.dx[1]),
+        float(dump.dx[2]),
+        float(dump.r_in),
+        float(dump.r_out),
+        float(dump.gamma),
+        geometry,
+        float(plasma.mass_msun),
+        float(plasma.m_unit_g),
+        float(plasma.r_high),
+        float(plasma.r_low),
+        float(plasma.sigma_cut),
+        float(plasma.gamma_electron),
+    )
+
+
 def native_medium(medium):
     from simularity.transfer.gold2020 import GoldAnalyticMedium
+    from simularity.transfer.grmhd.medium import GrmhdMedium, GrmhdPlasma
     from simularity.transfer.riaf import RiafMedium, RiafPlasma
 
     if type(medium) is GoldAnalyticMedium:
@@ -106,6 +199,13 @@ def native_medium(medium):
         and _native_riaf_emission(medium)
     ):
         return native_riaf_medium(medium)
+    if (
+        type(medium) is GrmhdMedium
+        and type(medium.plasma) is GrmhdPlasma
+        and _native_grmhd_emission(medium)
+        and native_grmhd_available()
+    ):
+        return native_grmhd_medium(medium)
     return native_module().PyTransferMedium(medium)
 
 
