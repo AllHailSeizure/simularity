@@ -183,6 +183,21 @@ def test_uncalibrated_eht_archive_opens_and_falls_back(qapp, tmp_path):
     window.close()
 
 
+def test_ray_class_view_renders_string_labels(qapp, geodesic_archive):
+    window = _window(qapp, geodesic_archive / "fields.npz")
+    panel = window.load_panel
+    labels = np.asarray(panel.archive.arrays["ray_class"])
+    assert labels.dtype.kind in {"U", "S", "O"}
+    panel.set_instrument("ray_class")
+    qapp.processEvents()
+    assert panel.current_view_id == "ray_class"
+    assert panel.current_rgb is not None
+    assert panel.current_rgb.shape == (4, 4, 3)
+    assert panel.current_rgb.dtype == np.uint8
+    assert "could not convert" not in panel.image.text().lower()
+    window.close()
+
+
 def test_escape_angles_view_renders(qapp, geodesic_archive):
     window = _window(qapp, geodesic_archive / "fields.npz")
     panel = window.load_panel

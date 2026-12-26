@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 
 import numpy as np
 
 from simularity.viewer.registry import ProjectionResult
+
+# Deterministic colours for known ray-class labels. Unknown labels hash to RGB.
+_LABEL_RGB = {
+    "escaped": (230, 230, 230),
+    "captured": (0, 0, 0),
+    "critical": (255, 190, 0),
+    "unresolved": (255, 0, 0),
+    "disc": (40, 160, 80),
+}
 
 
 def _as_rgb8(values: np.ndarray) -> np.ndarray:
@@ -43,8 +53,41 @@ def _angles_to_rgb8(image: np.ndarray) -> np.ndarray:
     return _as_rgb8(rgb)
 
 
+def _label_text(value) -> str:
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
+
+
+def _fallback_label_rgb(label: str) -> tuple[int, int, int]:
+    digest = hashlib.sha256(label.encode("utf-8")).digest()
+    return (64 + digest[0] % 160, 64 + digest[1] % 160, 64 + digest[2] % 160)
+
+
+def _is_label_array(image: np.ndarray) -> bool:
+    values = np.asarray(image)
+    return values.dtype.kind in {"U", "S", "O"}
+
+
+def _labels_to_rgb8(image: np.ndarray) -> np.ndarray:
+    """Map string, bytes or object label arrays onto a categorical RGB image."""
+    values = np.asarray(image)
+    if values.ndim != 2:
+        values = np.squeeze(values)
+    if values.ndim != 2:
+        raise ValueError("label projections must be two-dimensional")
+    rgb = np.zeros((*values.shape, 3), dtype=np.uint8)
+    for index, raw in np.ndenumerate(values):
+        label = _label_text(raw)
+        rgb[index] = _LABEL_RGB.get(label, _fallback_label_rgb(label))
+    return np.ascontiguousarray(rgb)
+
+
 def _scalar_to_rgb8(image: np.ndarray) -> np.ndarray:
-    values = np.asarray(image, dtype=float)
+    raw = np.asarray(image)
+    if _is_label_array(raw):
+        return _labels_to_rgb8(raw)
+    values = np.asarray(raw, dtype=float)
     if values.ndim == 3 and values.shape[-1] == 2:
         return _angles_to_rgb8(values)
     if values.ndim == 3 and values.shape[-1] == 3:
