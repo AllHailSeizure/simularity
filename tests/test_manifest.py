@@ -1,0 +1,257 @@
+"""Capability-manifest serialization, schema sync and instrument gating."""
+
+import json
+from importlib.resources import files
+
+import numpy as np
+import pytest
+
+from simularity.cli import main
+from simularity.manifest import (
+    CAPABILITIES,
+    FIELD_CATALOG,
+    ManifestError,
+    build_manifest,
+    compatible_instruments,
+    infer_legacy_manifest,
+    load_archive,
+    parse_manifest_json,
+    require_instrument,
+    retrace_verification,
+    validate_manifest,
+    write_archive,
+)
+from simularity.schemas import load_manifest_schema, manifest_schema_text
+from tests.schema_subset import assert_schema_invalid, assert_schema_valid
+
+
+def _config(**overrides):
+    payload = {
+        "schema_version": 1,
+        "spin": 0.0,
+        "charge": 0.0,
+        "r": 10.0,
+        "theta": 90.0,
+        "phi": 0.0,
+        "observer": "zamo",
+        "beta": None,
+        "size": 1,
+        "fov": 60.0,
+        "yaw": 0.0,
+        "disc": False,
+        "disc_r_out": 20.0,
+        "backend": "python",
+        "rtol": 1e-8,
+        "atol": 1e-10,
+        "workers": 1,
+        "provenance": {"package": "simularity", "version": "0.3.0", "commit": "abc"},
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _write_legacy(path, arrays, config):
+    np.savez_compressed(path, config_json=json.dumps(config), **arrays)
+
+
+def test_schema_file_loads_via_importlib_resources():
+    packaged = files("simularity.schemas").joinpath("manifest.v1.schema.json")
+    text = packaged.read_text(encoding="utf-8")
+    assert text == manifest_schema_text()
+    schema = load_manifest_schema()
+    assert schema["properties"]["schema_version"]["const"] == 1
+    assert schema["required"] == ["schema_version", "capabilities", "fields"]
+    assert schema["additionalProperties"] is False
+    assert tuple(schema["properties"]["capabilities"]["items"]["enum"]) == CAPABILITIES
+    catalog = schema["x-simularity-field-catalog"]
+    assert catalog == {
+        capability: {
+            name: {"units": spec["units"], "color_space": spec["color_space"]}
+            for name, spec in fields.items()
+        }
+        for capability, fields in FIELD_CATALOG.items()
+    }
+
+
+def test_runtime_validator_stays_in_sync_with_schema():
+    schema = load_manifest_schema()
+    manifest = build_manifest(
+        FIELD_CATALOG["geodesic"],
+        capabilities=["geodesic"],
+    )
+    assert_schema_valid(manifest, schema)
+    assert validate_manifest(manifest)["capabilities"] == ["geodesic"]
+
+    invalid = dict(manifest)
+    invalid["spin"] = 0.0
+    assert_schema_invalid(invalid, schema)
+    with pytest.raises(ManifestError, match="config_json"):
+        validate_manifest(invalid)
+
+    bad_version = dict(manifest)
+    bad_version["schema_version"] = 2
+    assert_schema_invalid(bad_version, schema)
+    with pytest.raises(ManifestError, match="schema_version"):
+        validate_manifest(bad_version)
+
+
+@pytest.mark.parametrize(
+    ("capabilities", "arrays", "physical_scale"),
+    [
+        ("geodesic", {name: np.zeros(1) for name in FIELD_CATALOG["geodesic"]}, None),
+        ("thin_disc", {name: np.zeros(1) for name in FIELD_CATALOG["thin_disc"]}, None),
+        (
+            "volumetric_230ghz",
+            {name: np.zeros(1) for name in FIELD_CATALOG["volumetric_230ghz"]},
+            {
+                "M_solar": 6.5e9,
+                "mdot_eddington": 1.0e-4,
+                "distance_pc": 16.8e6,
+                "freq_hz": 2.3e11,
+                "grmhd_source": {
+                    "filename": "sample.h5",
+                    "doi": "10.example/grmhd",
+                    "R_high": 20.0,
+                    "R_low": 1.0,
+                    "sigma_cut": 1.0,
+                },
+            },
+        ),
+        (
+            "physical_sky",
+            {
+                "g_sky": np.ones((1, 1)),
+                "sky_radiance_xyz": np.ones((1, 1, 3)),
+            },
+            {"sky_catalog": {"name": "hipparcos"}, "sky_map": {"name": "milky-way"}},
+        ),
+    ],
+)
+def test_manifest_round_trip_for_each_capability(
+    tmp_path, capabilities, arrays, physical_scale
+):
+    archive = tmp_path / "fields.npz"
+    manifest = write_archive(
+        archive,
+        arrays,
+        _config(),
+        capabilities=[capabilities],
+        physical_scale=physical_scale,
+    )
+    assert_schema_valid(manifest, load_manifest_schema())
+    loaded = load_archive(archive)
+    assert loaded.legacy is False
+    assert loaded.capabilities == (capabilities,)
+    assert set(loaded.fields) == set(arrays)
+    if capabilities == "thin_disc":
+        assert "physical_scale" not in loaded.manifest
+        assert "M_solar" not in loaded.manifest.get("physical_scale", {})
+    if capabilities == "physical_sky":
+        assert loaded.fields["sky_radiance_xyz"]["color_space"] == "CIE_1931_XYZ"
+        assert loaded.fields["sky_radiance_xyz"]["units"] == "cd m^-2"
+    if capabilities == "volumetric_230ghz":
+        assert loaded.manifest["physical_scale"]["freq_hz"] == 2.3e11
+
+
+def test_cli_checkerboard_and_thin_disc_archives(tmp_path):
+    checker = tmp_path / "checker"
+    disc = tmp_path / "disc"
+    assert main([
+        "run", "--backend", "python", "--size", "1", "--yaw", "180",
+        "--output-dir", str(checker),
+    ]) == 0
+    assert main([
+        "run", "--backend", "python", "--size", "1", "--disc", "--theta", "60",
+        "--output-dir", str(disc),
+    ]) == 0
+
+    checker_loaded = load_archive(checker)
+    disc_loaded = load_archive(disc)
+    assert checker_loaded.capabilities == ("geodesic",)
+    assert disc_loaded.capabilities == ("thin_disc",)
+    assert "manifest_json" in checker_loaded.arrays
+    assert checker_loaded.config == checker_loaded.sidecar_config
+    assert "M_solar" not in disc_loaded.manifest.get("physical_scale", {})
+    require_instrument(checker_loaded, "checkerboard")
+    require_instrument(disc_loaded, "xmm")
+    require_instrument(disc_loaded, "thin_disc")
+    with pytest.raises(ManifestError, match="missing required"):
+        require_instrument(disc_loaded, "eht")
+    with pytest.raises(ManifestError, match="missing required"):
+        require_instrument(checker_loaded, "xmm")
+    assert "eht" not in compatible_instruments(disc_loaded)
+    assert "xmm" not in compatible_instruments(checker_loaded)
+
+
+def test_legacy_config_json_only_archive_is_readable(tmp_path):
+    archive = tmp_path / "fields.npz"
+    arrays = {
+        "ray_class": np.array(["escaped"]),
+        "theta": np.array([0.1]),
+        "phi": np.array([0.2]),
+        "g": np.array([1.0]),
+        "g4": np.array([1.0]),
+        "temperature_ratio": np.array([1.0]),
+        "rgb": np.zeros((1, 3), dtype=np.uint8),
+    }
+    _write_legacy(archive, arrays, _config())
+    loaded = load_archive(archive)
+    assert loaded.legacy is True
+    assert loaded.capabilities == ("geodesic",)
+    inferred = infer_legacy_manifest(arrays)
+    assert inferred["fields"]["rgb"]["units"] == "sRGB_u8"
+    require_instrument(loaded, "checkerboard")
+
+
+def test_legacy_thin_disc_archive_infers_fields(tmp_path):
+    archive = tmp_path / "fields.npz"
+    arrays = {name: np.zeros(1) for name in FIELD_CATALOG["thin_disc"]}
+    _write_legacy(archive, arrays, _config(disc=True))
+    loaded = load_archive(archive)
+    assert loaded.legacy is True
+    assert loaded.capabilities == ("thin_disc",)
+    require_instrument(loaded, "xmm")
+    with pytest.raises(ManifestError):
+        require_instrument(loaded, "eht")
+
+
+def test_thin_disc_physical_scale_rejects_live_mass_keys():
+    with pytest.raises(ManifestError, match="M_solar"):
+        build_manifest(
+            FIELD_CATALOG["thin_disc"],
+            capabilities=["thin_disc"],
+            physical_scale={"M_solar": 1.0e6, "mdot_eddington": 0.1},
+        )
+
+
+def test_sidecar_mismatch_is_rejected(tmp_path):
+    archive = tmp_path / "fields.npz"
+    write_archive(
+        archive,
+        {name: np.zeros(1) for name in FIELD_CATALOG["geodesic"]},
+        _config(yaw=0.0),
+        capabilities=["geodesic"],
+    )
+    (tmp_path / "config.json").write_text(json.dumps(_config(yaw=180.0)), encoding="utf-8")
+    with pytest.raises(ManifestError, match="sidecar config.json"):
+        load_archive(tmp_path)
+
+
+def test_retrace_verification_requires_backend_tolerances_and_provenance():
+    saved = _config()
+    assert retrace_verification(saved, dict(saved)) == "verified"
+    drifted = dict(saved)
+    drifted["rtol"] = 1e-6
+    assert retrace_verification(saved, drifted) == "unverified"
+    missing = dict(saved)
+    missing.pop("provenance")
+    assert retrace_verification(saved, missing) == "unverified"
+    other_backend = dict(saved)
+    other_backend["backend"] = "cpp"
+    assert retrace_verification(saved, other_backend) == "unverified"
+
+
+def test_parse_manifest_json_round_trip():
+    manifest = build_manifest(FIELD_CATALOG["geodesic"], capabilities=["geodesic"])
+    parsed = parse_manifest_json(json.dumps(manifest))
+    assert parsed == manifest

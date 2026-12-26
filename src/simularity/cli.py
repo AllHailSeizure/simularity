@@ -16,6 +16,8 @@ from simularity.bl.observer.observer import Event
 from simularity.ks.backend import BACKENDS
 from simularity.ks.camera import MODELS, CartesianObserver
 from simularity.ks.render import render
+from simularity.launcher import finalize_tracked_run, mark_run_failed, notify_commit
+from simularity.manifest import build_manifest, dumps_manifest
 
 SCHEMA_VERSION = 1
 DEFAULTS = {
@@ -152,12 +154,23 @@ def _run(config, directory):
         pending = Path(staging)
         if disc is None:
             fields = render(camera, size, fov, **options)
+            capabilities = ["geodesic"]
         else:
             fields = asdict(trace_disc_image(camera, disc, size, size, fov, **options))
-        np.savez_compressed(pending / "fields.npz", config_json=config_json, **fields)
+            capabilities = ["thin_disc"]
+        manifest_json = dumps_manifest(build_manifest(fields, capabilities=capabilities))
+        np.savez_compressed(
+            pending / "fields.npz",
+            config_json=config_json,
+            manifest_json=manifest_json,
+            **fields,
+        )
         (pending / "config.json").write_text(config_json, encoding="utf-8", newline="\n")
         (pending / "fields.npz").replace(directory / "fields.npz")
+        notify_commit("after_fields")
         (pending / "config.json").replace(directory / "config.json")
+        notify_commit("after_config")
+    finalize_tracked_run(directory)
 
 
 def main(argv=None):
@@ -166,8 +179,14 @@ def main(argv=None):
     args.pop("command")
     config_path = args.pop("config")
     directory = args.pop("output_dir")
+    output = directory if directory is not None else Path.cwd()
     try:
-        _run(_resolve(config_path, args), directory if directory is not None else Path.cwd())
+        _run(_resolve(config_path, args), output)
     except (ValueError, OSError, ImportError, RuntimeError, OverflowError) as exc:
+        mark_run_failed(output, str(exc))
         parser.error(str(exc))
     return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
