@@ -3,11 +3,11 @@
   "backend": "cpp",
   "rtol": 1e-10,
   "atol": 1e-12,
-  "size": 64,
+  "size": 512,
   "fast": false,
-  "t_max": 6500.0,
   "M_solar": 10.0,
   "mdot_eddington": 0.1,
+  "brightness": "visible",
   "hardware": {
     "cpu_model": "Intel(R) Xeon(R) Processor",
     "cpu_count": 4,
@@ -25,8 +25,8 @@
       "version": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
       "detail": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."
     },
-    "git_revision": "69684dd9caa1f703f7f0d4df45acb0291ad78d38",
-    "master_commit": "f962d6a70d5c8c59898dc7727113328d78fc215c",
+    "git_revision": "94191964ffde1fa03ee38277b9be6a4d049ea3ea",
+    "master_commit": "94191964ffde1fa03ee38277b9be6a4d049ea3ea",
     "cache_state": "cold process start; frames rendered in memory",
     "hostname": "cursor"
   },
@@ -40,20 +40,21 @@
       "r_out": 20.0,
       "fov": 0.8726646259971648,
       "timing": {
-        "wall_seconds": 1.482257632000028,
-        "core_seconds": 5.8263202629999995,
+        "wall_seconds": 186.57267160499998,
+        "core_seconds": 446.352579781,
         "backend": "cpp",
-        "size": 64,
-        "n_hit": 3436,
-        "n_pixels": 4096,
-        "core_hours": 0.0016184222952777777
+        "size": 512,
+        "n_hit": 218808,
+        "n_unresolved": 0,
+        "n_pixels": 262144,
+        "core_hours": 0.12398682771694444
       },
       "metrics": {
-        "g_min": 0.7303702870102091,
-        "g_max": 0.94583356997507,
+        "g_min": 0.7255533030103692,
+        "g_max": 0.945902808904199,
         "line_peak_kev": 5.85,
-        "line_flux": 0.0006866955738502836,
-        "continuum_flux": 1.0817729327313507e-06,
+        "line_flux": 0.0006820060310682176,
+        "continuum_flux": 1.0794879509736319e-06,
         "r_isco": 6.0
       },
       "figures": {
@@ -62,53 +63,39 @@
           "flux": "/agent/repos/simularity/renders/m5/a0_face_on_flux.png",
           "g": "/agent/repos/simularity/renders/m5/a0_face_on_g.png",
           "order": "/agent/repos/simularity/renders/m5/a0_face_on_order.png",
-          "feka": "/agent/repos/simularity/renders/m5/a0_face_on_feka.png",
-          "rgb_physical": "/agent/repos/simularity/renders/m5/a0_face_on_rgb_physical.png"
+          "feka": "/agent/repos/simularity/renders/m5/a0_face_on_feka.png"
         },
-        "fiducial": {
-          "scaling": {
-            "mode": "t_max",
-            "t_max": 6500.0,
-            "M_solar": null,
-            "mdot_eddington": null,
-            "scale": 106882.9271134983,
-            "peak_dimensionless": 0.0608142027500584
-          },
-          "exposure": 334859.8728354457,
-          "auto_exposure": true,
-          "t_obs_min": 1373.0605514251981,
-          "t_obs_max": 5594.571727229036,
-          "n_hit": 3436
-        },
-        "physical": {
+        "display": {
           "scaling": {
             "mode": "mass_accretion",
-            "t_max": 3435999.0835175603,
+            "t_max": 3436011.0446255906,
             "M_solar": 10.0,
             "mdot_eddington": 0.1,
+            "mdot": 1.0,
             "scale": 56499944.55471605,
-            "peak_dimensionless": 0.0608142027500584
+            "peak_dimensionless": 0.060814414451293236
           },
-          "exposure": 334859.8728354457,
+          "exposure": 2.8558740915731608e-11,
           "auto_exposure": true,
-          "t_obs_min": 725820.7378940148,
-          "t_obs_max": 2957375.8965280335,
-          "n_hit": 3436
+          "t_obs_min": 91587.78921091127,
+          "t_obs_max": 2957386.099742684,
+          "n_hit": 218808,
+          "brightness_mode": "visible",
+          "brightness": "visible_cie_y_planck_chromaticity"
         },
-        "chroma_span_fiducial": 0.858957739175525,
-        "chroma_span_physical": 0.20037720460801303,
+        "chroma_span": 0.03176472144680964,
         "band_edges": {
           "rest_energy": 6.4,
           "red_wing": [
-            4.674369836865338,
+            4.643541139266364,
             6.4
           ],
           "blue_horn": [
             6.4,
             6.4000064
           ],
-          "g_min": 0.7303702870102091,
-          "g_max": 0.94583356997507
+          "g_min": 0.7255533030103692,
+          "g_max": 0.945902808904199
         }
       }
     },
@@ -121,20 +108,21 @@
       "r_out": 20.0,
       "fov": 0.8726646259971648,
       "timing": {
-        "wall_seconds": 2.0798083729999917,
-        "core_seconds": 8.204212849000001,
+        "wall_seconds": 262.511645714,
+        "core_seconds": 614.458773734,
         "backend": "cpp",
-        "size": 64,
-        "n_hit": 2458,
-        "n_pixels": 4096,
-        "core_hours": 0.002278948013611111
+        "size": 512,
+        "n_hit": 157686,
+        "n_unresolved": 0,
+        "n_pixels": 262144,
+        "core_hours": 0.1706829927038889
       },
       "metrics": {
-        "g_min": 0.5125682163459785,
-        "g_max": 1.2693393771233723,
-        "line_peak_kev": 7.9,
-        "line_flux": 0.0006182640857777419,
-        "continuum_flux": 1.1065151101125604e-06,
+        "g_min": 0.5090749865531883,
+        "g_max": 1.269998298410149,
+        "line_peak_kev": 7.82,
+        "line_flux": 0.000616391145197679,
+        "continuum_flux": 1.1070864946006547e-06,
         "r_isco": 6.0
       },
       "figures": {
@@ -143,53 +131,39 @@
           "flux": "/agent/repos/simularity/renders/m5/a0_moderate_flux.png",
           "g": "/agent/repos/simularity/renders/m5/a0_moderate_g.png",
           "order": "/agent/repos/simularity/renders/m5/a0_moderate_order.png",
-          "feka": "/agent/repos/simularity/renders/m5/a0_moderate_feka.png",
-          "rgb_physical": "/agent/repos/simularity/renders/m5/a0_moderate_rgb_physical.png"
+          "feka": "/agent/repos/simularity/renders/m5/a0_moderate_feka.png"
         },
-        "fiducial": {
-          "scaling": {
-            "mode": "t_max",
-            "t_max": 6500.0,
-            "M_solar": null,
-            "mdot_eddington": null,
-            "scale": 106882.9271134983,
-            "peak_dimensionless": 0.0608142027500584
-          },
-          "exposure": 83852.39214261202,
-          "auto_exposure": true,
-          "t_obs_min": 217.50062318156836,
-          "t_obs_max": 8063.757458274652,
-          "n_hit": 2458
-        },
-        "physical": {
+        "display": {
           "scaling": {
             "mode": "mass_accretion",
-            "t_max": 3435999.0835175603,
+            "t_max": 3436011.0446255906,
             "M_solar": 10.0,
             "mdot_eddington": 0.1,
+            "mdot": 1.0,
             "scale": 56499944.55471605,
-            "peak_dimensionless": 0.0608142027500584
+            "peak_dimensionless": 0.060814414451293236
           },
-          "exposure": 83852.39214261202,
+          "exposure": 2.0194006021462932e-11,
           "auto_exposure": true,
-          "t_obs_min": 114974.1449102103,
-          "t_obs_max": 4262625.113283015,
-          "n_hit": 2458
+          "t_obs_min": 18079.274698526442,
+          "t_obs_max": 4266952.225182072,
+          "n_hit": 157686,
+          "brightness_mode": "visible",
+          "brightness": "visible_cie_y_planck_chromaticity"
         },
-        "chroma_span_fiducial": 0.9583333333333333,
-        "chroma_span_physical": 0.28376068376068375,
+        "chroma_span": 0.10063295908371636,
         "band_edges": {
           "rest_energy": 6.4,
           "red_wing": [
-            3.2804365846142627,
+            3.258079913940405,
             6.4
           ],
           "blue_horn": [
             6.4,
-            8.123772013589583
+            8.127989109824954
           ],
-          "g_min": 0.5125682163459785,
-          "g_max": 1.2693393771233723
+          "g_min": 0.5090749865531883,
+          "g_max": 1.269998298410149
         }
       }
     },
@@ -202,20 +176,21 @@
       "r_out": 20.0,
       "fov": 0.8726646259971648,
       "timing": {
-        "wall_seconds": 3.2008824769999933,
-        "core_seconds": 12.698249319000002,
+        "wall_seconds": 393.099045638,
+        "core_seconds": 963.0006149140002,
         "backend": "cpp",
-        "size": 64,
-        "n_hit": 1102,
-        "n_pixels": 4096,
-        "core_hours": 0.0035272914775000006
+        "size": 512,
+        "n_hit": 71062,
+        "n_unresolved": 0,
+        "n_pixels": 262144,
+        "core_hours": 0.2675001708094445
       },
       "metrics": {
-        "g_min": 0.4881603780963709,
-        "g_max": 1.4242150532977007,
-        "line_peak_kev": 8.55,
-        "line_flux": 0.00022521203294811957,
-        "continuum_flux": 5.625827605061524e-07,
+        "g_min": 0.4883667721702736,
+        "g_max": 1.424113668789457,
+        "line_peak_kev": 8.100000000000001,
+        "line_flux": 0.00023132132893394743,
+        "continuum_flux": 5.632496229024427e-07,
         "r_isco": 6.0
       },
       "figures": {
@@ -224,53 +199,39 @@
           "flux": "/agent/repos/simularity/renders/m5/a0_edge_on_flux.png",
           "g": "/agent/repos/simularity/renders/m5/a0_edge_on_g.png",
           "order": "/agent/repos/simularity/renders/m5/a0_edge_on_order.png",
-          "feka": "/agent/repos/simularity/renders/m5/a0_edge_on_feka.png",
-          "rgb_physical": "/agent/repos/simularity/renders/m5/a0_edge_on_rgb_physical.png"
+          "feka": "/agent/repos/simularity/renders/m5/a0_edge_on_feka.png"
         },
-        "fiducial": {
-          "scaling": {
-            "mode": "t_max",
-            "t_max": 6500.0,
-            "M_solar": null,
-            "mdot_eddington": null,
-            "scale": 106882.9271134983,
-            "peak_dimensionless": 0.0608142027500584
-          },
-          "exposure": 67991.05674313911,
-          "auto_exposure": true,
-          "t_obs_min": 533.2503150755757,
-          "t_obs_max": 8613.268218394682,
-          "n_hit": 1102
-        },
-        "physical": {
+        "display": {
           "scaling": {
             "mode": "mass_accretion",
-            "t_max": 3435999.0835175603,
+            "t_max": 3436011.0446255906,
             "M_solar": 10.0,
             "mdot_eddington": 0.1,
+            "mdot": 1.0,
             "scale": 56499944.55471605,
-            "peak_dimensionless": 0.0608142027500584
+            "peak_dimensionless": 0.060814414451293236
           },
-          "exposure": 67991.05674313911,
+          "exposure": 1.9039464560929944e-11,
           "auto_exposure": true,
-          "t_obs_min": 281884.2452130967,
-          "t_obs_max": 4553104.877614623,
-          "n_hit": 1102
+          "t_obs_min": 108317.32743873386,
+          "t_obs_max": 4566922.059383687,
+          "n_hit": 71062,
+          "brightness_mode": "visible",
+          "brightness": "visible_cie_y_planck_chromaticity"
         },
-        "chroma_span_fiducial": 0.9622823984526112,
-        "chroma_span_physical": 0.24817127564674396,
+        "chroma_span": 0.04683782275357637,
         "band_edges": {
           "rest_energy": 6.4,
           "red_wing": [
-            3.124226419816774,
+            3.1255473418897513,
             6.4
           ],
           "blue_horn": [
             6.4,
-            9.114976341105285
+            9.114327480252525
           ],
-          "g_min": 0.4881603780963709,
-          "g_max": 1.4242150532977007
+          "g_min": 0.4883667721702736,
+          "g_max": 1.424113668789457
         }
       }
     },
@@ -283,20 +244,21 @@
       "r_out": 20.0,
       "fov": 0.8726646259971648,
       "timing": {
-        "wall_seconds": 1.4087674089999496,
-        "core_seconds": 5.544700880000004,
+        "wall_seconds": 181.19008194399999,
+        "core_seconds": 425.6779967030002,
         "backend": "cpp",
-        "size": 64,
-        "n_hit": 3680,
-        "n_pixels": 4096,
-        "core_hours": 0.00154019468888889
+        "size": 512,
+        "n_hit": 235060,
+        "n_unresolved": 0,
+        "n_pixels": 262144,
+        "core_hours": 0.11824388797305561
       },
       "metrics": {
-        "g_min": 0.5429524065419693,
-        "g_max": 0.9470481222615039,
+        "g_min": 0.5380087583841857,
+        "g_max": 0.9471488481342645,
         "line_peak_kev": 5.85,
-        "line_flux": 0.001026004324347505,
-        "continuum_flux": 3.053581964035879e-06,
+        "line_flux": 0.001024765817207565,
+        "continuum_flux": 3.051882858990524e-06,
         "r_isco": 3.3931284701816296
       },
       "figures": {
@@ -305,53 +267,39 @@
           "flux": "/agent/repos/simularity/renders/m5/a0.7_face_on_flux.png",
           "g": "/agent/repos/simularity/renders/m5/a0.7_face_on_g.png",
           "order": "/agent/repos/simularity/renders/m5/a0.7_face_on_order.png",
-          "feka": "/agent/repos/simularity/renders/m5/a0.7_face_on_feka.png",
-          "rgb_physical": "/agent/repos/simularity/renders/m5/a0.7_face_on_rgb_physical.png"
+          "feka": "/agent/repos/simularity/renders/m5/a0.7_face_on_feka.png"
         },
-        "fiducial": {
-          "scaling": {
-            "mode": "t_max",
-            "t_max": 6500.0,
-            "M_solar": null,
-            "mdot_eddington": null,
-            "scale": 66830.77961358927,
-            "peak_dimensionless": 0.09726057420820959
-          },
-          "exposure": 90358.6441059764,
-          "auto_exposure": true,
-          "t_obs_min": 922.6028411123814,
-          "t_obs_max": 4855.086919755557,
-          "n_hit": 3680
-        },
-        "physical": {
+        "display": {
           "scaling": {
             "mode": "mass_accretion",
-            "t_max": 5495217.050123688,
+            "t_max": 5495223.870915921,
             "M_solar": 10.0,
             "mdot_eddington": 0.1,
-            "scale": 56499944.55471605,
-            "peak_dimensionless": 0.09726057420820959
+            "mdot": 1.0,
+            "scale": 56499944.55471606,
+            "peak_dimensionless": 0.09726069493031449
           },
-          "exposure": 90358.6441059764,
+          "exposure": 2.0555065748688816e-11,
           "auto_exposure": true,
-          "t_obs_min": 779985.0558420484,
-          "t_obs_max": 4104577.9109651125,
-          "n_hit": 3680
+          "t_obs_min": 130268.6959635252,
+          "t_obs_max": 4104582.3980617714,
+          "n_hit": 235060,
+          "brightness_mode": "visible",
+          "brightness": "visible_cie_y_planck_chromaticity"
         },
-        "chroma_span_fiducial": 0.9216061185468452,
-        "chroma_span_physical": 0.279562724970004,
+        "chroma_span": 0.03125955754918952,
         "band_edges": {
           "rest_energy": 6.4,
           "red_wing": [
-            3.474895401868604,
+            3.443256053658789,
             6.4
           ],
           "blue_horn": [
             6.4,
             6.4000064
           ],
-          "g_min": 0.5429524065419693,
-          "g_max": 0.9470481222615039
+          "g_min": 0.5380087583841857,
+          "g_max": 0.9471488481342645
         }
       }
     },
@@ -364,20 +312,21 @@
       "r_out": 20.0,
       "fov": 0.8726646259971648,
       "timing": {
-        "wall_seconds": 2.403552972,
-        "core_seconds": 9.508629071999998,
+        "wall_seconds": 282.50632493800003,
+        "core_seconds": 646.4234477550003,
         "backend": "cpp",
-        "size": 64,
-        "n_hit": 2634,
-        "n_pixels": 4096,
-        "core_hours": 0.002641285853333333
+        "size": 512,
+        "n_hit": 168964,
+        "n_unresolved": 0,
+        "n_pixels": 262144,
+        "core_hours": 0.17956206882083342
       },
       "metrics": {
-        "g_min": 0.3459672625802474,
-        "g_max": 1.2544373607095969,
-        "line_peak_kev": 7.6000000000000005,
-        "line_flux": 0.0012250602679096923,
-        "continuum_flux": 3.391364781831169e-06,
+        "g_min": 0.3275809671419114,
+        "g_max": 1.2563427851458566,
+        "line_peak_kev": 7.92,
+        "line_flux": 0.0012215248411522111,
+        "continuum_flux": 3.3904374410892925e-06,
         "r_isco": 3.3931284701816296
       },
       "figures": {
@@ -386,53 +335,39 @@
           "flux": "/agent/repos/simularity/renders/m5/a0.7_moderate_flux.png",
           "g": "/agent/repos/simularity/renders/m5/a0.7_moderate_g.png",
           "order": "/agent/repos/simularity/renders/m5/a0.7_moderate_order.png",
-          "feka": "/agent/repos/simularity/renders/m5/a0.7_moderate_feka.png",
-          "rgb_physical": "/agent/repos/simularity/renders/m5/a0.7_moderate_rgb_physical.png"
+          "feka": "/agent/repos/simularity/renders/m5/a0.7_moderate_feka.png"
         },
-        "fiducial": {
-          "scaling": {
-            "mode": "t_max",
-            "t_max": 6500.0,
-            "M_solar": null,
-            "mdot_eddington": null,
-            "scale": 66830.77961358927,
-            "peak_dimensionless": 0.09726057420820959
-          },
-          "exposure": 15185.115683900804,
-          "auto_exposure": true,
-          "t_obs_min": 523.1788212839972,
-          "t_obs_max": 8149.422681766244,
-          "n_hit": 2634
-        },
-        "physical": {
+        "display": {
           "scaling": {
             "mode": "mass_accretion",
-            "t_max": 5495217.050123688,
+            "t_max": 5495223.870915921,
             "M_solar": 10.0,
             "mdot_eddington": 0.1,
-            "scale": 56499944.55471605,
-            "peak_dimensionless": 0.09726057420820959
+            "mdot": 1.0,
+            "scale": 56499944.55471606,
+            "peak_dimensionless": 0.09726069493031449
           },
-          "exposure": 15185.115683900804,
+          "exposure": 1.3169954706178417e-11,
           "auto_exposure": true,
-          "t_obs_min": 442304.7967666823,
-          "t_obs_max": 6889668.687616396,
-          "n_hit": 2634
+          "t_obs_min": 8380.446365925376,
+          "t_obs_max": 6902679.584365687,
+          "n_hit": 168964,
+          "brightness_mode": "visible",
+          "brightness": "visible_cie_y_planck_chromaticity"
         },
-        "chroma_span_fiducial": 0.8287435456110155,
-        "chroma_span_physical": 0.17193566278424846,
+        "chroma_span": 0.08611111111111111,
         "band_edges": {
           "rest_energy": 6.4,
           "red_wing": [
-            2.2141904805135835,
+            2.0965181897082332,
             6.4
           ],
           "blue_horn": [
             6.4,
-            8.02839910854142
+            8.040593824933483
           ],
-          "g_min": 0.3459672625802474,
-          "g_max": 1.2544373607095969
+          "g_min": 0.3275809671419114,
+          "g_max": 1.2563427851458566
         }
       }
     },
@@ -445,20 +380,21 @@
       "r_out": 20.0,
       "fov": 0.8726646259971648,
       "timing": {
-        "wall_seconds": 3.7183686829999942,
-        "core_seconds": 14.651176054000004,
+        "wall_seconds": 447.9691113890003,
+        "core_seconds": 1048.8783396380004,
         "backend": "cpp",
-        "size": 64,
-        "n_hit": 1214,
-        "n_pixels": 4096,
-        "core_hours": 0.004069771126111112
+        "size": 512,
+        "n_hit": 77703,
+        "n_unresolved": 0,
+        "n_pixels": 262144,
+        "core_hours": 0.291355094343889
       },
       "metrics": {
-        "g_min": 0.3072563830337906,
-        "g_max": 1.4573977718018691,
-        "line_peak_kev": 8.68,
-        "line_flux": 0.0005238186139210246,
-        "continuum_flux": 1.8907420135666938e-06,
+        "g_min": 0.2992684009588942,
+        "g_max": 1.5027703780414234,
+        "line_peak_kev": 8.73,
+        "line_flux": 0.0005103459511607331,
+        "continuum_flux": 1.8815379949556891e-06,
         "r_isco": 3.3931284701816296
       },
       "figures": {
@@ -467,53 +403,39 @@
           "flux": "/agent/repos/simularity/renders/m5/a0.7_edge_on_flux.png",
           "g": "/agent/repos/simularity/renders/m5/a0.7_edge_on_g.png",
           "order": "/agent/repos/simularity/renders/m5/a0.7_edge_on_order.png",
-          "feka": "/agent/repos/simularity/renders/m5/a0.7_edge_on_feka.png",
-          "rgb_physical": "/agent/repos/simularity/renders/m5/a0.7_edge_on_rgb_physical.png"
+          "feka": "/agent/repos/simularity/renders/m5/a0.7_edge_on_feka.png"
         },
-        "fiducial": {
-          "scaling": {
-            "mode": "t_max",
-            "t_max": 6500.0,
-            "M_solar": null,
-            "mdot_eddington": null,
-            "scale": 66830.77961358927,
-            "peak_dimensionless": 0.09726057420820959
-          },
-          "exposure": 10957.677702811372,
-          "auto_exposure": true,
-          "t_obs_min": 100.50728092511228,
-          "t_obs_max": 9153.431187081093,
-          "n_hit": 1214
-        },
-        "physical": {
+        "display": {
           "scaling": {
             "mode": "mass_accretion",
-            "t_max": 5495217.050123688,
+            "t_max": 5495223.870915921,
             "M_solar": 10.0,
             "mdot_eddington": 0.1,
-            "scale": 56499944.55471605,
-            "peak_dimensionless": 0.09726057420820959
+            "mdot": 1.0,
+            "scale": 56499944.55471606,
+            "peak_dimensionless": 0.09726069493031449
           },
-          "exposure": 10957.677702811372,
+          "exposure": 1.2085802913505426e-11,
           "auto_exposure": true,
-          "t_obs_min": 84970.66520019206,
-          "t_obs_max": 7738475.557904912,
-          "n_hit": 1214
+          "t_obs_min": 22243.88939728769,
+          "t_obs_max": 7746551.110924898,
+          "n_hit": 77703,
+          "brightness_mode": "visible",
+          "brightness": "visible_cie_y_planck_chromaticity"
         },
-        "chroma_span_fiducial": 0.8943894389438944,
-        "chroma_span_physical": 0.2707258341933264,
+        "chroma_span": 0.15816326530612243,
         "band_edges": {
           "rest_energy": 6.4,
           "red_wing": [
-            1.96644085141626,
+            1.9153177661369227,
             6.4
           ],
           "blue_horn": [
             6.4,
-            9.327345739531962
+            9.617730419465111
           ],
-          "g_min": 0.3072563830337906,
-          "g_max": 1.4573977718018691
+          "g_min": 0.2992684009588942,
+          "g_max": 1.5027703780414234
         }
       }
     },
@@ -526,20 +448,21 @@
       "r_out": 20.0,
       "fov": 0.8726646259971648,
       "timing": {
-        "wall_seconds": 1.8013587559999564,
-        "core_seconds": 6.877471268999997,
+        "wall_seconds": 207.2379876609998,
+        "core_seconds": 429.65608529899964,
         "backend": "cpp",
-        "size": 64,
-        "n_hit": 3808,
-        "n_pixels": 4096,
-        "core_hours": 0.0019104086858333326
+        "size": 512,
+        "n_hit": 243688,
+        "n_unresolved": 0,
+        "n_pixels": 262144,
+        "core_hours": 0.11934891258305545
       },
       "metrics": {
-        "g_min": 0.18496132485030803,
-        "g_max": 0.9475094507695988,
-        "line_peak_kev": 5.85,
-        "line_flux": 0.0011623359990895203,
-        "continuum_flux": 7.509394779551079e-06,
+        "g_min": 0.09538850253207481,
+        "g_max": 0.947651954032061,
+        "line_peak_kev": 5.84,
+        "line_flux": 0.0011670809808708728,
+        "continuum_flux": 7.507231393510997e-06,
         "r_isco": 1.2369706551751842
       },
       "figures": {
@@ -548,53 +471,39 @@
           "flux": "/agent/repos/simularity/renders/m5/a0.998_face_on_flux.png",
           "g": "/agent/repos/simularity/renders/m5/a0.998_face_on_g.png",
           "order": "/agent/repos/simularity/renders/m5/a0.998_face_on_order.png",
-          "feka": "/agent/repos/simularity/renders/m5/a0.998_face_on_feka.png",
-          "rgb_physical": "/agent/repos/simularity/renders/m5/a0.998_face_on_rgb_physical.png"
+          "feka": "/agent/repos/simularity/renders/m5/a0.998_face_on_feka.png"
         },
-        "fiducial": {
-          "scaling": {
-            "mode": "t_max",
-            "t_max": 6500.0,
-            "M_solar": null,
-            "mdot_eddington": null,
-            "scale": 24730.875217966422,
-            "peak_dimensionless": 0.2628293557228374
-          },
-          "exposure": 20724.06605070468,
-          "auto_exposure": true,
-          "t_obs_min": 1182.4217826711322,
-          "t_obs_max": 2601.712146615867,
-          "n_hit": 3808
-        },
-        "physical": {
+        "display": {
           "scaling": {
             "mode": "mass_accretion",
-            "t_max": 14849844.025692055,
+            "t_max": 14857341.993047558,
             "M_solar": 10.0,
             "mdot_eddington": 0.1,
-            "scale": 56499944.55471605,
-            "peak_dimensionless": 0.2628293557228374
+            "mdot": 1.0,
+            "scale": 56499944.55471606,
+            "peak_dimensionless": 0.26296206323989063
           },
-          "exposure": 20724.06605070468,
+          "exposure": 1.4200506297359662e-11,
           "auto_exposure": true,
-          "t_obs_min": 2701350.6223457013,
-          "t_obs_max": 5943849.165691396,
-          "n_hit": 3808
+          "t_obs_min": 138457.25268080222,
+          "t_obs_max": 5944023.691975192,
+          "n_hit": 243688,
+          "brightness_mode": "visible",
+          "brightness": "visible_cie_y_planck_chromaticity"
         },
-        "chroma_span_fiducial": 0.49159793285191145,
-        "chroma_span_physical": 0.03022205255455876,
+        "chroma_span": 0.05280687212719465,
         "band_edges": {
           "rest_energy": 6.4,
           "red_wing": [
-            1.1837524790419713,
+            0.6104864162052789,
             6.4
           ],
           "blue_horn": [
             6.4,
             6.4000064
           ],
-          "g_min": 0.18496132485030803,
-          "g_max": 0.9475094507695988
+          "g_min": 0.09538850253207481,
+          "g_max": 0.947651954032061
         }
       }
     },
@@ -607,20 +516,21 @@
       "r_out": 20.0,
       "fov": 0.8726646259971648,
       "timing": {
-        "wall_seconds": 2.3984450179999612,
-        "core_seconds": 9.459673898999995,
+        "wall_seconds": 270.7706942799996,
+        "core_seconds": 650.1580751450001,
         "backend": "cpp",
-        "size": 64,
-        "n_hit": 2739,
-        "n_pixels": 4096,
-        "core_hours": 0.0026276871941666655
+        "size": 512,
+        "n_hit": 175143,
+        "n_unresolved": 0,
+        "n_pixels": 262144,
+        "core_hours": 0.1805994653180556
       },
       "metrics": {
-        "g_min": 0.0432093194573271,
-        "g_max": 1.250771725124215,
-        "line_peak_kev": 7.8100000000000005,
-        "line_flux": 0.002038644211368697,
-        "continuum_flux": 1.2096233122778806e-05,
+        "g_min": 0.04338769639457797,
+        "g_max": 1.2518832508504787,
+        "line_peak_kev": 7.890000000000001,
+        "line_flux": 0.0020514364680264494,
+        "continuum_flux": 1.2103842062307377e-05,
         "r_isco": 1.2369706551751842
       },
       "figures": {
@@ -629,53 +539,39 @@
           "flux": "/agent/repos/simularity/renders/m5/a0.998_moderate_flux.png",
           "g": "/agent/repos/simularity/renders/m5/a0.998_moderate_g.png",
           "order": "/agent/repos/simularity/renders/m5/a0.998_moderate_order.png",
-          "feka": "/agent/repos/simularity/renders/m5/a0.998_moderate_feka.png",
-          "rgb_physical": "/agent/repos/simularity/renders/m5/a0.998_moderate_rgb_physical.png"
+          "feka": "/agent/repos/simularity/renders/m5/a0.998_moderate_feka.png"
         },
-        "fiducial": {
-          "scaling": {
-            "mode": "t_max",
-            "t_max": 6500.0,
-            "M_solar": null,
-            "mdot_eddington": null,
-            "scale": 24730.875217966422,
-            "peak_dimensionless": 0.2628293557228374
-          },
-          "exposure": 2170.45226489118,
-          "auto_exposure": true,
-          "t_obs_min": 32.74385258876256,
-          "t_obs_max": 6116.426319744951,
-          "n_hit": 2739
-        },
-        "physical": {
+        "display": {
           "scaling": {
             "mode": "mass_accretion",
-            "t_max": 14849844.025692055,
+            "t_max": 14857341.993047558,
             "M_solar": 10.0,
             "mdot_eddington": 0.1,
-            "scale": 56499944.55471605,
-            "peak_dimensionless": 0.2628293557228374
+            "mdot": 1.0,
+            "scale": 56499944.55471606,
+            "peak_dimensionless": 0.26296206323989063
           },
-          "exposure": 2170.45226489118,
+          "exposure": 8.062882242373832e-12,
           "auto_exposure": true,
-          "t_obs_min": 74806.32365282722,
-          "t_obs_max": 13973534.898900028,
-          "n_hit": 2739
+          "t_obs_min": 68056.78231871058,
+          "t_obs_max": 14013510.436775262,
+          "n_hit": 175143,
+          "brightness_mode": "visible",
+          "brightness": "visible_cie_y_planck_chromaticity"
         },
-        "chroma_span_fiducial": 0.9849624060150376,
-        "chroma_span_physical": 0.32050445749075884,
+        "chroma_span": 0.13647466987644705,
         "band_edges": {
           "rest_energy": 6.4,
           "red_wing": [
-            0.27653964452689345,
+            0.27768125692529905,
             6.4
           ],
           "blue_horn": [
             6.4,
-            8.004939040794977
+            8.012052805443064
           ],
-          "g_min": 0.0432093194573271,
-          "g_max": 1.250771725124215
+          "g_min": 0.04338769639457797,
+          "g_max": 1.2518832508504787
         }
       }
     },
@@ -688,20 +584,21 @@
       "r_out": 20.0,
       "fov": 0.8726646259971648,
       "timing": {
-        "wall_seconds": 3.3055616340000142,
-        "core_seconds": 13.129545215999997,
+        "wall_seconds": 513.7954269229999,
+        "core_seconds": 1059.4472513190003,
         "backend": "cpp",
-        "size": 64,
-        "n_hit": 1289,
-        "n_pixels": 4096,
-        "core_hours": 0.0036470958933333326
+        "size": 512,
+        "n_hit": 82351,
+        "n_unresolved": 0,
+        "n_pixels": 262144,
+        "core_hours": 0.2942909031441667
       },
       "metrics": {
-        "g_min": 0.04300123102465486,
-        "g_max": 1.4539426133922717,
-        "line_peak_kev": 8.379999999999999,
-        "line_flux": 0.0016399205115151102,
-        "continuum_flux": 1.191308233765514e-05,
+        "g_min": 0.033950375745275756,
+        "g_max": 1.4720132780312731,
+        "line_peak_kev": 8.66,
+        "line_flux": 0.0017004958604300577,
+        "continuum_flux": 1.1868850805015438e-05,
         "r_isco": 1.2369706551751842
       },
       "figures": {
@@ -710,53 +607,39 @@
           "flux": "/agent/repos/simularity/renders/m5/a0.998_edge_on_flux.png",
           "g": "/agent/repos/simularity/renders/m5/a0.998_edge_on_g.png",
           "order": "/agent/repos/simularity/renders/m5/a0.998_edge_on_order.png",
-          "feka": "/agent/repos/simularity/renders/m5/a0.998_edge_on_feka.png",
-          "rgb_physical": "/agent/repos/simularity/renders/m5/a0.998_edge_on_rgb_physical.png"
+          "feka": "/agent/repos/simularity/renders/m5/a0.998_edge_on_feka.png"
         },
-        "fiducial": {
-          "scaling": {
-            "mode": "t_max",
-            "t_max": 6500.0,
-            "M_solar": null,
-            "mdot_eddington": null,
-            "scale": 24730.875217966422,
-            "peak_dimensionless": 0.2628293557228374
-          },
-          "exposure": 930.3147095865902,
-          "auto_exposure": true,
-          "t_obs_min": 173.801564994009,
-          "t_obs_max": 8404.494058840044,
-          "n_hit": 1289
-        },
-        "physical": {
+        "display": {
           "scaling": {
             "mode": "mass_accretion",
-            "t_max": 14849844.025692055,
+            "t_max": 14857341.993047558,
             "M_solar": 10.0,
             "mdot_eddington": 0.1,
-            "scale": 56499944.55471605,
-            "peak_dimensionless": 0.2628293557228374
+            "mdot": 1.0,
+            "scale": 56499944.55471606,
+            "peak_dimensionless": 0.26296206323989063
           },
-          "exposure": 930.3147095865902,
+          "exposure": 6.460287794598903e-12,
           "auto_exposure": true,
-          "t_obs_min": 397065.5587049559,
-          "t_obs_max": 19200834.75209695,
-          "n_hit": 1289
+          "t_obs_min": 50827.25079069984,
+          "t_obs_max": 20402516.378942493,
+          "n_hit": 82351,
+          "brightness_mode": "visible",
+          "brightness": "visible_cie_y_planck_chromaticity"
         },
-        "chroma_span_fiducial": 1.0451977401129944,
-        "chroma_span_physical": 0.36820512820512824,
+        "chroma_span": 0.20893438808748255,
         "band_edges": {
           "rest_energy": 6.4,
           "red_wing": [
-            0.2752078785577911,
+            0.21728240476976485,
             6.4
           ],
           "blue_horn": [
             6.4,
-            9.305232725710539
+            9.420884979400148
           ],
-          "g_min": 0.04300123102465486,
-          "g_max": 1.4539426133922717
+          "g_min": 0.033950375745275756,
+          "g_max": 1.4720132780312731
         }
       }
     },
@@ -769,20 +652,21 @@
       "r_out": 20.0,
       "fov": 0.8726646259971648,
       "timing": {
-        "wall_seconds": 1.7423456380000744,
-        "core_seconds": 6.877124812999995,
+        "wall_seconds": 293.397625481,
+        "core_seconds": 643.1882734630008,
         "backend": "cpp",
-        "size": 64,
-        "n_hit": 2952,
-        "n_pixels": 4096,
-        "core_hours": 0.001910312448055554
+        "size": 512,
+        "n_hit": 188964,
+        "n_unresolved": 0,
+        "n_pixels": 262144,
+        "core_hours": 0.178663409295278
       },
       "metrics": {
-        "g_min": 0.8146552001860005,
-        "g_max": 0.943984603090378,
+        "g_min": 0.8137950092671122,
+        "g_max": 0.944125803427827,
         "line_peak_kev": 5.84,
-        "line_flux": 0.00041199327825589975,
-        "continuum_flux": 3.6045542339550187e-07,
+        "line_flux": 0.0004123348579058378,
+        "continuum_flux": 3.607801221392994e-07,
         "r_isco": 8.717352279606489
       },
       "figures": {
@@ -791,53 +675,39 @@
           "flux": "/agent/repos/simularity/renders/m5/am0.9_face_on_flux.png",
           "g": "/agent/repos/simularity/renders/m5/am0.9_face_on_g.png",
           "order": "/agent/repos/simularity/renders/m5/am0.9_face_on_order.png",
-          "feka": "/agent/repos/simularity/renders/m5/am0.9_face_on_feka.png",
-          "rgb_physical": "/agent/repos/simularity/renders/m5/am0.9_face_on_rgb_physical.png"
+          "feka": "/agent/repos/simularity/renders/m5/am0.9_face_on_feka.png"
         },
-        "fiducial": {
-          "scaling": {
-            "mode": "t_max",
-            "t_max": 6500.0,
-            "M_solar": null,
-            "mdot_eddington": null,
-            "scale": 143871.01652505208,
-            "peak_dimensionless": 0.045179356878097564
-          },
-          "exposure": 876505.2308113549,
-          "auto_exposure": true,
-          "t_obs_min": 741.2216266425686,
-          "t_obs_max": 5920.32988421714,
-          "n_hit": 2952
-        },
-        "physical": {
+        "display": {
           "scaling": {
             "mode": "mass_accretion",
-            "t_max": 2552631.1586302416,
+            "t_max": 2552632.209999034,
             "M_solar": 10.0,
             "mdot_eddington": 0.1,
+            "mdot": 1.0,
             "scale": 56499944.55471605,
-            "peak_dimensionless": 0.045179356878097564
+            "peak_dimensionless": 0.045179375486413036
           },
-          "exposure": 876505.2308113549,
+          "exposure": 3.637004482668546e-11,
           "auto_exposure": true,
-          "t_obs_min": 291086.9876336018,
-          "t_obs_max": 2324987.4664342217,
-          "n_hit": 2952
+          "t_obs_min": 27091.726163719206,
+          "t_obs_max": 2324988.8200819306,
+          "n_hit": 188964,
+          "brightness_mode": "visible",
+          "brightness": "visible_cie_y_planck_chromaticity"
         },
-        "chroma_span_fiducial": 0.89057156814851,
-        "chroma_span_physical": 0.2180242634315425,
+        "chroma_span": 0.06363829851926175,
         "band_edges": {
           "rest_energy": 6.4,
           "red_wing": [
-            5.213793281190403,
+            5.208288059309519,
             6.4
           ],
           "blue_horn": [
             6.4,
             6.4000064
           ],
-          "g_min": 0.8146552001860005,
-          "g_max": 0.943984603090378
+          "g_min": 0.8137950092671122,
+          "g_max": 0.944125803427827
         }
       }
     },
@@ -850,20 +720,21 @@
       "r_out": 20.0,
       "fov": 0.8726646259971648,
       "timing": {
-        "wall_seconds": 2.7375305390000904,
-        "core_seconds": 10.781081848,
+        "wall_seconds": 410.2474925739998,
+        "core_seconds": 774.2021674509997,
         "backend": "cpp",
-        "size": 64,
-        "n_hit": 2194,
-        "n_pixels": 4096,
-        "core_hours": 0.002994744957777778
+        "size": 512,
+        "n_hit": 140708,
+        "n_unresolved": 0,
+        "n_pixels": 262144,
+        "core_hours": 0.2150561576252777
       },
       "metrics": {
-        "g_min": 0.6152360556462915,
-        "g_max": 1.2616043262851686,
+        "g_min": 0.6077224983197872,
+        "g_max": 1.2635616326936656,
         "line_peak_kev": 7.75,
-        "line_flux": 0.00034488428955664526,
-        "continuum_flux": 3.8379079458662706e-07,
+        "line_flux": 0.00034656157849446024,
+        "continuum_flux": 3.8333888046813743e-07,
         "r_isco": 8.717352279606489
       },
       "figures": {
@@ -872,53 +743,39 @@
           "flux": "/agent/repos/simularity/renders/m5/am0.9_moderate_flux.png",
           "g": "/agent/repos/simularity/renders/m5/am0.9_moderate_g.png",
           "order": "/agent/repos/simularity/renders/m5/am0.9_moderate_order.png",
-          "feka": "/agent/repos/simularity/renders/m5/am0.9_moderate_feka.png",
-          "rgb_physical": "/agent/repos/simularity/renders/m5/am0.9_moderate_rgb_physical.png"
+          "feka": "/agent/repos/simularity/renders/m5/am0.9_moderate_feka.png"
         },
-        "fiducial": {
-          "scaling": {
-            "mode": "t_max",
-            "t_max": 6500.0,
-            "M_solar": null,
-            "mdot_eddington": null,
-            "scale": 143871.01652505208,
-            "peak_dimensionless": 0.045179356878097564
-          },
-          "exposure": 283930.8629021779,
-          "auto_exposure": true,
-          "t_obs_min": 290.63465392862577,
-          "t_obs_max": 7911.714599443036,
-          "n_hit": 2194
-        },
-        "physical": {
+        "display": {
           "scaling": {
             "mode": "mass_accretion",
-            "t_max": 2552631.1586302416,
+            "t_max": 2552632.209999034,
             "M_solar": 10.0,
             "mdot_eddington": 0.1,
+            "mdot": 1.0,
             "scale": 56499944.55471605,
-            "peak_dimensionless": 0.045179356878097564
+            "peak_dimensionless": 0.045179375486413036
           },
-          "exposure": 283930.8629021779,
+          "exposure": 2.73756060733426e-11,
           "auto_exposure": true,
-          "t_obs_min": 114135.85744552728,
-          "t_obs_max": 3107029.108419704,
-          "n_hit": 2194
+          "t_obs_min": 7487.475352680471,
+          "t_obs_max": 3107304.717986569,
+          "n_hit": 140708,
+          "brightness_mode": "visible",
+          "brightness": "visible_cie_y_planck_chromaticity"
         },
-        "chroma_span_fiducial": 0.9551282051282051,
-        "chroma_span_physical": 0.279562724970004,
+        "chroma_span": 0.1074979476420688,
         "band_edges": {
           "rest_energy": 6.4,
           "red_wing": [
-            3.9375107561362657,
+            3.8894239892466382,
             6.4
           ],
           "blue_horn": [
             6.4,
-            8.07426768822508
+            8.086794449239461
           ],
-          "g_min": 0.6152360556462915,
-          "g_max": 1.2616043262851686
+          "g_min": 0.6077224983197872,
+          "g_max": 1.2635616326936656
         }
       }
     },
@@ -931,20 +788,21 @@
       "r_out": 20.0,
       "fov": 0.8726646259971648,
       "timing": {
-        "wall_seconds": 3.3645864210000127,
-        "core_seconds": 13.343881658,
+        "wall_seconds": 538.0511300199996,
+        "core_seconds": 1118.9652229569992,
         "backend": "cpp",
-        "size": 64,
-        "n_hit": 974,
-        "n_pixels": 4096,
-        "core_hours": 0.003706633793888889
+        "size": 512,
+        "n_hit": 62537,
+        "n_unresolved": 0,
+        "n_pixels": 262144,
+        "core_hours": 0.3108236730436109
       },
       "metrics": {
-        "g_min": 0.6022488943382194,
-        "g_max": 1.3550169986641454,
-        "line_peak_kev": 8.23,
-        "line_flux": 0.0001266214708980449,
-        "continuum_flux": 1.926095570304256e-07,
+        "g_min": 0.5875722903748307,
+        "g_max": 1.3707336069315785,
+        "line_peak_kev": 8.11,
+        "line_flux": 0.00012601891861802628,
+        "continuum_flux": 1.9287513036183467e-07,
         "r_isco": 8.717352279606489
       },
       "figures": {
@@ -953,53 +811,39 @@
           "flux": "/agent/repos/simularity/renders/m5/am0.9_edge_on_flux.png",
           "g": "/agent/repos/simularity/renders/m5/am0.9_edge_on_g.png",
           "order": "/agent/repos/simularity/renders/m5/am0.9_edge_on_order.png",
-          "feka": "/agent/repos/simularity/renders/m5/am0.9_edge_on_feka.png",
-          "rgb_physical": "/agent/repos/simularity/renders/m5/am0.9_edge_on_rgb_physical.png"
+          "feka": "/agent/repos/simularity/renders/m5/am0.9_edge_on_feka.png"
         },
-        "fiducial": {
-          "scaling": {
-            "mode": "t_max",
-            "t_max": 6500.0,
-            "M_solar": null,
-            "mdot_eddington": null,
-            "scale": 143871.01652505208,
-            "peak_dimensionless": 0.045179356878097564
-          },
-          "exposure": 232175.155490331,
-          "auto_exposure": true,
-          "t_obs_min": 595.401327824119,
-          "t_obs_max": 8328.009310613717,
-          "n_hit": 974
-        },
-        "physical": {
+        "display": {
           "scaling": {
             "mode": "mass_accretion",
-            "t_max": 2552631.1586302416,
+            "t_max": 2552632.209999034,
             "M_solar": 10.0,
             "mdot_eddington": 0.1,
+            "mdot": 1.0,
             "scale": 56499944.55471605,
-            "peak_dimensionless": 0.045179356878097564
+            "peak_dimensionless": 0.045179375486413036
           },
-          "exposure": 232175.155490331,
+          "exposure": 2.6054325542959346e-11,
           "auto_exposure": true,
-          "t_obs_min": 233821.5355836408,
-          "t_obs_max": 3270513.2393285125,
-          "n_hit": 974
+          "t_obs_min": 42915.494284518245,
+          "t_obs_max": 3273271.3530033105,
+          "n_hit": 62537,
+          "brightness_mode": "visible",
+          "brightness": "visible_cie_y_planck_chromaticity"
         },
-        "chroma_span_fiducial": 0.8567965367965368,
-        "chroma_span_physical": 0.210726558664703,
+        "chroma_span": 0.07154539019210585,
         "band_edges": {
           "rest_energy": 6.4,
           "red_wing": [
-            3.854392923764604,
+            3.7604626583989167,
             6.4
           ],
           "blue_horn": [
             6.4,
-            8.672108791450531
+            8.772695084362104
           ],
-          "g_min": 0.6022488943382194,
-          "g_max": 1.3550169986641454
+          "g_min": 0.5875722903748307,
+          "g_max": 1.3707336069315785
         }
       }
     }
@@ -1010,13 +854,14 @@
       {
         "size": 32,
         "timing": {
-          "wall_seconds": 0.4340433680000615,
-          "core_seconds": 1.71555764,
+          "wall_seconds": 1.1184812880001118,
+          "core_seconds": 2.4762323340000876,
           "backend": "cpp",
           "size": 32,
           "n_hit": 668,
+          "n_unresolved": 0,
           "n_pixels": 1024,
-          "core_hours": 0.0004765437888888889
+          "core_hours": 0.0006878423150000244
         },
         "line_flux": 0.001204122404786338,
         "line_peak_kev": 7.800000000000001,
@@ -1026,13 +871,14 @@
       {
         "size": 48,
         "timing": {
-          "wall_seconds": 0.9894526559999122,
-          "core_seconds": 3.92350844100001,
+          "wall_seconds": 2.6333691780000663,
+          "core_seconds": 5.760627988000124,
           "backend": "cpp",
           "size": 48,
           "n_hit": 1483,
+          "n_unresolved": 0,
           "n_pixels": 2304,
-          "core_hours": 0.001089863455833336
+          "core_hours": 0.0016001744411111454
         },
         "line_flux": 0.001196275225572455,
         "line_peak_kev": 7.92,
@@ -1044,13 +890,14 @@
       {
         "size": 64,
         "timing": {
-          "wall_seconds": 1.8369180979999555,
-          "core_seconds": 7.2806042969999964,
+          "wall_seconds": 5.619941300999926,
+          "core_seconds": 10.239132745999086,
           "backend": "cpp",
           "size": 64,
           "n_hit": 2634,
+          "n_unresolved": 0,
           "n_pixels": 4096,
-          "core_hours": 0.002022390082499999
+          "core_hours": 0.002844203540555302
         },
         "line_flux": 0.0012250602679096923,
         "line_peak_kev": 7.6000000000000005,
@@ -1067,25 +914,27 @@
       "config": "a0_moderate",
       "size": 12,
       "python": {
-        "wall_seconds": 12.682175628000095,
-        "core_seconds": 12.679356609999985,
+        "wall_seconds": 20.21759479299999,
+        "core_seconds": 17.743378357001347,
         "backend": "python",
         "size": 12,
         "n_hit": 86,
+        "n_unresolved": 0,
         "n_pixels": 144,
-        "core_hours": 0.0035220435027777737
+        "core_hours": 0.004928716210278152
       },
       "cpp": {
-        "wall_seconds": 0.05987625399995977,
-        "core_seconds": 0.23014130999999338,
+        "wall_seconds": 0.18248021900035383,
+        "core_seconds": 0.3418260759990517,
         "backend": "cpp",
         "size": 12,
         "n_hit": 86,
+        "n_unresolved": 0,
         "n_pixels": 144,
-        "core_hours": 6.392814166666482e-05
+        "core_hours": 9.495168777751435e-05
       },
-      "wall_speedup": 211.80643044250257,
-      "core_speedup": 55.09378829033497,
+      "wall_speedup": 110.79335011627089,
+      "core_speedup": 51.90762087164635,
       "hit_match": true,
       "g_max_abs": 1.3322676295501878e-15,
       "n_hit_python": 86,
@@ -1095,25 +944,27 @@
       "config": "a0.998_edge_on",
       "size": 12,
       "python": {
-        "wall_seconds": 21.17463508000003,
-        "core_seconds": 21.17121316700002,
+        "wall_seconds": 32.26801930900001,
+        "core_seconds": 28.874463101999936,
         "backend": "python",
         "size": 12,
         "n_hit": 47,
+        "n_unresolved": 0,
         "n_pixels": 144,
-        "core_hours": 0.005880892546388894
+        "core_hours": 0.008020684194999982
       },
       "cpp": {
-        "wall_seconds": 0.11696836099997654,
-        "core_seconds": 0.45837989899999343,
+        "wall_seconds": 0.3007045649992506,
+        "core_seconds": 0.6981102070003544,
         "backend": "cpp",
         "size": 12,
         "n_hit": 47,
+        "n_unresolved": 0,
         "n_pixels": 144,
-        "core_hours": 0.0001273277497222204
+        "core_hours": 0.0001939195019445429
       },
-      "wall_speedup": 181.0287405839967,
-      "core_speedup": 46.187045315877434,
+      "wall_speedup": 107.3080460520459,
+      "core_speedup": 41.3608951888384,
       "hit_match": true,
       "g_max_abs": 1.9984014443252818e-15,
       "n_hit_python": 47,
@@ -1154,7 +1005,7 @@
       "passed": true
     },
     {
-      "name": "fiducial chroma span exceeds physical clip",
+      "name": "default RGB uses physical visible-band scaling",
       "value": 1,
       "limit": 1,
       "passed": true
@@ -1168,9 +1019,9 @@
   ],
   "passed": true,
   "totals": {
-    "matrix_wall_seconds": 29.643465552000066,
-    "matrix_core_hours": 0.03247279642777778,
-    "suite_wall_seconds": 73.87155929399995,
-    "suite_core_hours": 0.047570895396111104
+    "matrix_wall_seconds": 3987.349238166999,
+    "matrix_core_hours": 2.4501135633775,
+    "suite_wall_seconds": 4537.371763973,
+    "suite_core_hours": 2.581026743351111
   }
 }

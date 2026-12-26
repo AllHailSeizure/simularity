@@ -10,22 +10,23 @@ Visible-light colour uses the observer temperature
     T_obs = g T_emit(r),
 
 a CIE 1931 XYZ integral of the Planck spectrum, and the IEC 61966-2-1
-sRGB transform. Fiducial ``T_max`` or ``(M, Ṁ)`` scaling keeps the
-disc in the visible colour range so Doppler shifts remain visible
-instead of clipping to flat blue-white.
+sRGB transform. The default temperature scale is the physical
+``(M_solar, mdot_eddington)`` pair. An explicit ``t_max`` remains
+available as an override when a caller wants a chosen peak
+temperature.
 
 Brightness is an explicit display quantity. The default mode is
-bolometric intensity with Planck chromaticity: CIE XYZ is reduced to
-chromaticity and the pixel luminance is the observed bolometric
-intensity ``g^4 I_emit``. The visible-light mode instead preserves CIE
-``Y`` of the shifted Planck spectrum, scaled by the same angular and
-Liouville factors, before exposure and tone mapping. Automatic and
-manual HDR exposure act on that linear luminance after the colour
-transform.
+visible-light CIE ``Y`` of the shifted Planck spectrum, scaled by the
+same angular and Liouville factors, before exposure and tone mapping.
+The bolometric mode instead paints bolometric intensity with Planck
+chromaticity: CIE XYZ is reduced to chromaticity and the pixel
+luminance is the observed bolometric intensity ``g^4 I_emit``.
+Automatic and manual HDR exposure act on that linear luminance after
+the colour transform.
 
 Physical ``(M_solar, mdot_eddington)`` scaling evaluates the geometric
 Page–Thorne profile at unit accretion. The physical rate is carried
-only by ``mdot_eddington``. Fiducial ``t_max`` scaling still uses the
+only by ``mdot_eddington``. Explicit ``t_max`` scaling still uses the
 geometric ``mdot`` that produced the dimensionless profile.
 """
 
@@ -461,26 +462,34 @@ def temperature_scale_from_mass_accretion(
 def resolve_temperature_scale(
     disc: ThinDisc,
     *,
-    t_max: float | None = FIDUCIAL_T_MAX_K,
+    t_max: float | None = None,
     M_solar: float | None = None,
     mdot_eddington: float | None = None,
     mdot: float = 1.0,
 ) -> dict:
     """Return the kelvin scale and the knobs that produced it.
 
-    ``t_max`` wins when it is given. Otherwise ``(M_solar, mdot_eddington)``
-    set a physical peak temperature. Non-positive ``t_max`` is rejected.
-    Physical mode evaluates the geometric profile at unit accretion, so
-    the reported peak is invariant under a change of geometric ``mdot``.
+    ``t_max`` is an explicit override. When it is omitted,
+    ``(M_solar, mdot_eddington)`` set a physical peak temperature.
+    Passing both a peak temperature and a physical mass/accretion pair
+    is rejected, as is an incomplete physical pair. Non-positive values
+    are rejected. Physical mode evaluates the geometric profile at unit
+    accretion, so the reported peak is invariant under a change of
+    geometric ``mdot``.
     """
     _require_positive("mdot", mdot)
+    physical_requested = M_solar is not None or mdot_eddington is not None
+    if t_max is not None and physical_requested:
+        raise ValueError(
+            "temperature scaling accepts either T_max or (M_solar, mdot_eddington), not both"
+        )
     if t_max is not None:
         scale = temperature_scale_from_tmax(disc, t_max, mdot=mdot)
         return {
             "mode": "t_max",
             "t_max": float(t_max),
-            "M_solar": None if M_solar is None else float(M_solar),
-            "mdot_eddington": None if mdot_eddington is None else float(mdot_eddington),
+            "M_solar": None,
+            "mdot_eddington": None,
             "mdot": float(mdot),
             "scale": scale,
             "peak_dimensionless": peak_dimensionless_temperature(disc, mdot=mdot),
@@ -593,11 +602,22 @@ class DisplayFrame:
     metadata: dict
 
 
+def _default_physical_scale(
+    t_max: float | None,
+    M_solar: float | None,
+    mdot_eddington: float | None,
+) -> tuple[float | None, float | None, float | None]:
+    """Fill the physical display default when no scale was requested."""
+    if t_max is None and M_solar is None and mdot_eddington is None:
+        return None, FIDUCIAL_M_SOLAR, FIDUCIAL_MDOT_EDDINGTON
+    return t_max, M_solar, mdot_eddington
+
+
 def blackbody_rgb(
     hit_map: DiscHitMap,
     disc: ThinDisc,
     *,
-    t_max: float | None = FIDUCIAL_T_MAX_K,
+    t_max: float | None = None,
     M_solar: float | None = None,
     mdot_eddington: float | None = None,
     mdot: float = 1.0,
@@ -605,16 +625,25 @@ def blackbody_rgb(
     exposure: float | None = None,
     auto_exposure: bool = True,
     percentile: float = 99.0,
-    brightness: str = BRIGHTNESS_BOLOMETRIC,
+    brightness: str = BRIGHTNESS_VISIBLE,
 ) -> DisplayFrame:
     """Planck RGB from ``T_obs = g T_emit`` with an explicit brightness mode.
 
-    ``brightness="bolometric"`` paints bolometric intensity with Planck
-    chromaticity. ``brightness="visible"`` paints CIE ``Y`` of the
-    shifted spectrum, including the same angular and Liouville weights.
+    The default scale is physical ``(M_solar, mdot_eddington) =
+    (10, 0.1)`` and the default brightness is visible-light CIE ``Y``.
+    Pass ``t_max`` to override the peak temperature, or
+    ``brightness="bolometric"`` to paint bolometric intensity with
+    Planck chromaticity. ``brightness="visible"`` paints CIE ``Y`` of
+    the shifted spectrum, including the same angular and Liouville
+    weights. Combining ``t_max`` with a physical mass or accretion
+    rate, or supplying only one of ``M_solar`` and ``mdot_eddington``,
+    raises ``ValueError``.
     """
     if brightness not in _BRIGHTNESS_LABELS:
         raise ValueError("brightness must be 'bolometric' or 'visible'")
+    t_max, M_solar, mdot_eddington = _default_physical_scale(
+        t_max, M_solar, mdot_eddington
+    )
     hit_map = _display_hit_map(hit_map)
     scaling = resolve_temperature_scale(
         disc,

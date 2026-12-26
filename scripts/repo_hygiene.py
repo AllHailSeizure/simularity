@@ -6,8 +6,7 @@ Fails on:
 2. Any tracked ``*.npz`` file in git (archives stay local; see ``.gitignore``).
 3. Any tracked ``renders/**/*.png`` below production resolution: square
    renders must be at least ``512 x 512``; non-square composite/plot
-   figures must have at least ``512^2`` pixels of area. The legacy
-   ``renders/m5/`` set is allowlisted explicitly below.
+   figures must have at least ``512^2`` pixels of area.
 
 With ``--diff-base <sha>`` (PR CI), one more governance gate applies to
 the files changed between the merge base and ``HEAD``:
@@ -31,22 +30,6 @@ from pathlib import Path
 
 MIN_SQUARE_PX = 512
 MIN_AREA_PX = 512 * 512
-
-# TODO: re-render the legacy renders/m5/ set at >= 512 x 512 and drop this
-# allowlist. Every pattern combination below exists on master today, so no
-# future file can slip in under these names.
-_LEGACY_M5_SPINS = ("a0", "a0.7", "a0.998", "am0.9")
-_LEGACY_M5_VIEWS = ("edge_on", "face_on", "moderate")
-_LEGACY_M5_PRODUCTS = ("feka", "flux", "g", "order", "rgb", "rgb_physical")
-LEGACY_RENDER_ALLOWLIST = frozenset(
-    {
-        f"renders/m5/{spin}_{view}_{product}.png"
-        for spin in _LEGACY_M5_SPINS
-        for view in _LEGACY_M5_VIEWS
-        for product in _LEGACY_M5_PRODUCTS
-    }
-    | {f"renders/m5/matrix_{product}.png" for product in _LEGACY_M5_PRODUCTS[:5]}
-)
 
 _MILESTONE_DIR = re.compile(r"m[0-9]+")
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -89,8 +72,6 @@ def find_undersized_renders(root: Path, tracked: list[str]) -> list[str]:
         path for path in tracked if path.startswith("renders/") and path.endswith(".png")
     )
     for rel in renders:
-        if rel in LEGACY_RENDER_ALLOWLIST:
-            continue
         width, height = png_size(root / rel)
         if width == height:
             ok = width >= MIN_SQUARE_PX

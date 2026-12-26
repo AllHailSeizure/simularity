@@ -71,8 +71,12 @@ def test_render_configuration_figures_write_valid_pngs(tmp_path):
         assert png_is_valid(path)
         with Image.open(path) as image:
             assert image.size == (8, 8)
-    assert figures["chroma_span_fiducial"] >= 0.0
-    assert figures["fiducial"]["scaling"]["t_max"] == pytest.approx(6500.0)
+    assert figures["chroma_span"] >= 0.0
+    assert figures["display"]["scaling"]["mode"] == "mass_accretion"
+    assert figures["display"]["scaling"]["M_solar"] == pytest.approx(10.0)
+    assert figures["display"]["scaling"]["mdot_eddington"] == pytest.approx(0.1)
+    assert figures["display"]["brightness_mode"] == "visible"
+    assert "rgb_physical" not in figures["paths"]
 
 
 def test_write_markdown_includes_validation_table(tmp_path):
@@ -89,9 +93,10 @@ def test_write_markdown_includes_validation_table(tmp_path):
         "backend": "cpp",
         "rtol": 1e-10,
         "atol": 1e-12,
-        "t_max": 6500.0,
+        "size": 512,
         "M_solar": 10.0,
         "mdot_eddington": 0.1,
+        "brightness": "visible",
         "matrix": [
             {
                 "name": "a0_moderate",
@@ -105,7 +110,7 @@ def test_write_markdown_includes_validation_table(tmp_path):
                     "line_flux": 1.0e-4,
                 },
                 "figures": {
-                    "chroma_span_fiducial": 0.4,
+                    "chroma_span": 0.4,
                     "paths": {
                         "rgb": str(tmp_path / "a0_moderate_rgb.png"),
                         "feka": str(tmp_path / "a0_moderate_feka.png"),
@@ -166,5 +171,6 @@ def test_write_markdown_includes_validation_table(tmp_path):
     assert "X-ray band" in text
     assert "0.53 nm" in text
     assert "far UV" not in text
-    assert "bolometric intensity with Planck chromaticity" in text
+    assert "visible-light CIE `Y`" in text
+    assert "physical" in text
     assert Path(path).stat().st_size > 0
