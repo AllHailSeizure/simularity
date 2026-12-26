@@ -135,7 +135,7 @@ def _check_xmm(archive: LoadedArchive) -> str | None:
 def _check_eht(archive: LoadedArchive) -> str | None:
     return _missing_reason(
         archive,
-        ("volumetric_230ghz",),
+        ("volumetric_synchrotron",),
         ("specific_intensity_cgs", "optical_depth"),
     )
 
@@ -567,14 +567,14 @@ _VIEWS: tuple[InstrumentView, ...] = (
         "brightness_temperature",
         "Brightness temperature",
         "diagnostic",
-        lambda archive: _check_field(archive, "specific_intensity_cgs", capabilities=("volumetric_230ghz",)),
+        lambda archive: _check_field(archive, "specific_intensity_cgs", capabilities=("volumetric_synchrotron",)),
         _render_tb,
     ),
     InstrumentView(
         "optical_depth",
         "Optical depth",
         "diagnostic",
-        lambda archive: _check_field(archive, "optical_depth", capabilities=("volumetric_230ghz",)),
+        lambda archive: _check_field(archive, "optical_depth", capabilities=("volumetric_synchrotron",)),
         _render_tau,
     ),
     InstrumentView(

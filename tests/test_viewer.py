@@ -168,7 +168,7 @@ def test_thin_disc_gating_and_live_eye_scales(thin_disc_archive, tmp_path):
 
     blocked = render_view("eht_230ghz", thin_disc_archive)
     assert blocked.compatible is False
-    assert "volumetric_230ghz" in blocked.reason
+    assert "volumetric_synchrotron" in blocked.reason
 
 
 def test_volumetric_and_physical_sky_gating(tmp_path):
@@ -181,7 +181,7 @@ def test_volumetric_and_physical_sky_gating(tmp_path):
             "optical_depth": np.full((4, 4), 0.2),
         },
         _config(r=1000.0, size=4, fov=0.01),
-        capabilities=["volumetric_230ghz"],
+        capabilities=["volumetric_synchrotron"],
         physical_scale={
             "M_solar": 6.5e9,
             "mdot_eddington": 1.0e-4,
@@ -413,7 +413,7 @@ def _write_m87_volume(path, *, physical_scale=True, intensity=None):
         path,
         payload,
         _config(r=1000.0, size=int(np.asarray(intensity).shape[1]), fov=0.01),
-        capabilities=["volumetric_230ghz"],
+        capabilities=["volumetric_synchrotron"],
         physical_scale=scale,
     )
     return load_archive(path)
