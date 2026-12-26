@@ -82,6 +82,10 @@ def test_spatial_index_cone_box_and_nearest():
     assert set(high_ra.tolist()) == {3}
     full_sky = catalog.box_search(0.0, 360.0, -90.0, 90.0)
     assert set(full_sky.tolist()) == {0, 1, 2, 3}
+    unnormalized_wrap = catalog.box_search(-10.0, 10.0, -1.0, 1.0)
+    assert set(unnormalized_wrap.tolist()) == {0, 1, 3}
+    shifted_wrap = catalog.box_search(350.0, 370.0, -1.0, 1.0)
+    assert set(shifted_wrap.tolist()) == {0, 1, 3}
     index, separation = catalog.nearest(10.0, 20.0)
     assert index == 2
     assert separation == pytest.approx(0.0, abs=1e-12)
@@ -160,6 +164,14 @@ def test_merge_keeps_hipparcos_bright_end_and_deduplicates():
     assert count_duplicate_positions(merged, match_radius_arcsec=2.0) == 0
     bright = merged.subset(merged.mag < 3.0)
     assert set(int(h) for h in bright.stars["hip_id"]) == {32349, 91262, 27989, 11767}
+
+    gaia.provenance["g_max"] = 10.0
+    labeled = merge_hipparcos_gaia(hip, gaia, bright_limit=3.0, match_radius_arcsec=2.0)
+    assert labeled.provenance["optional"]["g_max"] == pytest.approx(10.0)
+    overridden = merge_hipparcos_gaia(
+        hip, gaia, bright_limit=3.0, match_radius_arcsec=2.0, g_max=11.0
+    )
+    assert overridden.provenance["optional"]["g_max"] == pytest.approx(11.0)
 
 
 def test_provenance_and_citation_metadata():

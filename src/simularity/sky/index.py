@@ -64,8 +64,9 @@ class CatalogIndex:
     ) -> np.ndarray:
         """Indices inside an RA/Dec box, with RA wrap through 0/360 handled.
 
-        ``ra_min_deg > ra_max_deg`` selects the complementary wrap-around
-        interval, for example ``ra_min=350``, ``ra_max=10``.
+        After RA endpoints are reduced modulo 360, a normalized minimum
+        greater than the maximum selects the wrap-around interval, for
+        example ``(-10, 10)``, ``(350, 10)``, or ``(350, 370)``.
         """
         if not (dec_min_deg <= dec_max_deg):
             raise ValueError("dec_min_deg must be <= dec_max_deg")
@@ -83,7 +84,9 @@ class CatalogIndex:
                 ra_max = 360.0
             else:
                 ra_max = ra_max_deg % 360.0
-            if ra_min_deg <= ra_max_deg:
+            # Decide wrapping from the normalized endpoints so boxes such
+            # as (-10, 10) and (350, 370) still cross RA zero.
+            if ra_min <= ra_max:
                 in_ra = (ra >= ra_min) & (ra <= ra_max)
             else:
                 in_ra = (ra >= ra_min) | (ra <= ra_max)

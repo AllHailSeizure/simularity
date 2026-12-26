@@ -13,7 +13,11 @@ from __future__ import annotations
 import numpy as np
 
 from simularity.sky.index import CatalogIndex
-from simularity.sky.provenance import GAIA_BRIGHT_G_MIN, merged_metadata
+from simularity.sky.provenance import (
+    GAIA_BRIGHT_G_MIN,
+    GAIA_DEFAULT_G_MAX,
+    merged_metadata,
+)
 from simularity.sky.schema import StarCatalog, concatenate_catalogs
 
 DEFAULT_MATCH_RADIUS_ARCSEC = 2.0
@@ -89,7 +93,10 @@ def merge_hipparcos_gaia(
     )
     hip_faint_kept = hip_faint.subset(hip_faint_keep)
 
-    provenance = merged_metadata(g_max=12.0 if g_max is None else g_max)
+    if g_max is None:
+        recorded = gaia.provenance.get("g_max", GAIA_DEFAULT_G_MAX)
+        g_max = float(recorded)
+    provenance = merged_metadata(g_max=g_max)
     provenance["bright_limit"] = float(bright_limit)
     provenance["match_radius_arcsec"] = float(match_radius_arcsec)
     provenance["n_hipparcos_bright"] = len(hip_bright)
