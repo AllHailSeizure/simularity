@@ -45,6 +45,7 @@ add_library(simularity_core STATIC
     cpp/src/gold2020.cpp
     cpp/src/riaf.cpp
     cpp/src/transfer.cpp
+    cpp/src/sky.cpp
 )
 target_include_directories(simularity_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cpp/include>
@@ -78,6 +79,10 @@ if(SIMULARITY_BUILD_TESTS)
     add_executable(simularity_transfer_tests cpp/tests/test_transfer.cpp)
     target_link_libraries(simularity_transfer_tests PRIVATE simularity_core)
     add_test(NAME simularity_transfer_tests COMMAND simularity_transfer_tests)
+
+    add_executable(simularity_sky_tests cpp/tests/test_sky.cpp)
+    target_link_libraries(simularity_sky_tests PRIVATE simularity_core)
+    add_test(NAME simularity_sky_tests COMMAND simularity_sky_tests)
 endif()
 
 option(SIMULARITY_BUILD_PYTHON "Build the pybind11 module simularity.ks._native" OFF)

@@ -11,6 +11,7 @@
 #include "simularity/gold2020.hpp"
 #include "simularity/hamiltonian.hpp"
 #include "simularity/riaf.hpp"
+#include "simularity/sky.hpp"
 #include "simularity/synchrotron.hpp"
 #include "simularity/tail.hpp"
 #include "simularity/trace.hpp"
@@ -1329,5 +1330,261 @@ PYBIND11_MODULE(_native, m) {
         py::arg("workers") = 1,
         py::arg("r_stop") = 0.0,
         py::arg("r_emit") = py::none()
+    );
+
+    m.def(
+        "sample_sky_xyz",
+        [](const py::array& pixels,
+           const py::array& ra_deg,
+           const py::array& dec_deg,
+           bool ra_increases_left,
+           int workers) {
+            const ContiguousArray map = as_contiguous(pixels);
+            const ContiguousArray ra = as_contiguous(ra_deg);
+            const ContiguousArray dec = as_contiguous(dec_deg);
+            auto map_buf = map.request();
+            auto ra_buf = ra.request();
+            auto dec_buf = dec.request();
+            if (map_buf.ndim != 3 || map_buf.shape[2] != 3) {
+                throw std::invalid_argument("sky map pixels must have shape (H, W, 3)");
+            }
+            if (ra_buf.size != dec_buf.size) {
+                throw std::invalid_argument("ra_deg and dec_deg must have the same size");
+            }
+            py::array_t<double> out(std::vector<py::ssize_t>{ra_buf.size, 3});
+            auto out_buf = out.request();
+            {
+                py::gil_scoped_release release;
+                sample_equirectangular_xyz(
+                    static_cast<const double*>(map_buf.ptr),
+                    static_cast<int>(map_buf.shape[0]),
+                    static_cast<int>(map_buf.shape[1]),
+                    ra_increases_left,
+                    static_cast<const double*>(ra_buf.ptr),
+                    static_cast<const double*>(dec_buf.ptr),
+                    static_cast<int>(ra_buf.size),
+                    static_cast<double*>(out_buf.ptr),
+                    workers
+                );
+            }
+            return out;
+        },
+        py::arg("pixels"),
+        py::arg("ra_deg"),
+        py::arg("dec_deg"),
+        py::arg("ra_increases_left") = true,
+        py::arg("workers") = 1
+    );
+
+    m.def(
+        "sample_sky_vectors",
+        [](const py::array& pixels,
+           const py::array& vectors,
+           bool ra_increases_left,
+           int workers) {
+            const ContiguousArray map = as_contiguous(pixels);
+            const ContiguousArray vec = as_contiguous(vectors);
+            auto map_buf = map.request();
+            auto vec_buf = vec.request();
+            if (map_buf.ndim != 3 || map_buf.shape[2] != 3) {
+                throw std::invalid_argument("sky map pixels must have shape (H, W, 3)");
+            }
+            if (vec_buf.ndim < 1 || vec_buf.shape[vec_buf.ndim - 1] != 3) {
+                throw std::invalid_argument("vectors must end with three components");
+            }
+            const py::ssize_t n = vec_buf.size / 3;
+            py::array_t<double> out(std::vector<py::ssize_t>{n, 3});
+            auto out_buf = out.request();
+            {
+                py::gil_scoped_release release;
+                sample_equirectangular_vectors(
+                    static_cast<const double*>(map_buf.ptr),
+                    static_cast<int>(map_buf.shape[0]),
+                    static_cast<int>(map_buf.shape[1]),
+                    ra_increases_left,
+                    static_cast<const double*>(vec_buf.ptr),
+                    static_cast<int>(n),
+                    static_cast<double*>(out_buf.ptr),
+                    workers
+                );
+            }
+            return out;
+        },
+        py::arg("pixels"),
+        py::arg("vectors"),
+        py::arg("ra_increases_left") = true,
+        py::arg("workers") = 1
+    );
+
+    m.def(
+        "scale_sky_xyz",
+        [](const py::array& xyz, const py::array& g, const py::object& background_teff_k, int workers) {
+            const ContiguousArray xyz_arr = as_contiguous(xyz);
+            const ContiguousArray g_arr = as_contiguous(g);
+            auto xyz_buf = xyz_arr.request();
+            auto g_buf = g_arr.request();
+            if (xyz_buf.ndim < 1 || xyz_buf.shape[xyz_buf.ndim - 1] != 3) {
+                throw std::invalid_argument("xyz must end with three CIE components");
+            }
+            const py::ssize_t n = xyz_buf.size / 3;
+            if (g_buf.size != n && g_buf.size != 1) {
+                throw std::invalid_argument("g_sky must be scalar or match the xyz grid");
+            }
+            std::vector<double> g_full(static_cast<size_t>(n), 0.0);
+            const auto* g_ptr = static_cast<const double*>(g_buf.ptr);
+            if (g_buf.size == 1) {
+                std::fill(g_full.begin(), g_full.end(), g_ptr[0]);
+            } else {
+                std::copy(g_ptr, g_ptr + n, g_full.begin());
+            }
+            std::vector<double> teff_full;
+            const double* teff_ptr = nullptr;
+            if (!background_teff_k.is_none()) {
+                const ContiguousArray teff_arr = as_contiguous(py::cast<py::array>(background_teff_k));
+                auto teff_buf = teff_arr.request();
+                teff_full.resize(static_cast<size_t>(n));
+                const auto* src = static_cast<const double*>(teff_buf.ptr);
+                if (teff_buf.size == 1) {
+                    std::fill(teff_full.begin(), teff_full.end(), src[0]);
+                } else if (teff_buf.size == n) {
+                    std::copy(src, src + n, teff_full.begin());
+                } else {
+                    throw std::invalid_argument("background_teff_k must be scalar or match the xyz grid");
+                }
+                teff_ptr = teff_full.data();
+            }
+            py::array_t<double> out(xyz_buf.shape);
+            auto out_buf = out.request();
+            {
+                py::gil_scoped_release release;
+                scale_sky_xyz_batch(
+                    static_cast<const double*>(xyz_buf.ptr),
+                    g_full.data(),
+                    static_cast<int>(n),
+                    teff_ptr,
+                    static_cast<double*>(out_buf.ptr),
+                    workers
+                );
+            }
+            return out;
+        },
+        py::arg("xyz"),
+        py::arg("g"),
+        py::arg("background_teff_k") = py::none(),
+        py::arg("workers") = 1
+    );
+
+    m.def(
+        "quad_solid_angle_grid",
+        [](const py::array& corner_sky, int workers) {
+            const ContiguousArray corners = as_contiguous(corner_sky);
+            auto corner_buf = corners.request();
+            if (corner_buf.ndim != 3 || corner_buf.shape[2] != 3) {
+                throw std::invalid_argument("corner directions must have shape (H+1, W+1, 3)");
+            }
+            const int height = static_cast<int>(corner_buf.shape[0] - 1);
+            const int width = static_cast<int>(corner_buf.shape[1] - 1);
+            if (height < 1 || width < 1) {
+                throw std::invalid_argument("corner directions must describe at least one pixel");
+            }
+            py::array_t<double> omega({height, width});
+            auto out_buf = omega.request();
+            {
+                py::gil_scoped_release release;
+                quad_solid_angle_grid(
+                    static_cast<const double*>(corner_buf.ptr),
+                    height,
+                    width,
+                    static_cast<double*>(out_buf.ptr),
+                    workers
+                );
+            }
+            return omega;
+        },
+        py::arg("corner_sky"),
+        py::arg("workers") = 1
+    );
+
+    m.def(
+        "project_stars_quads",
+        [](const py::array& star_vectors,
+           const py::array& star_flux,
+           const py::array& corner_sky,
+           int workers) {
+            const ContiguousArray stars = as_contiguous(star_vectors);
+            const ContiguousArray flux = as_contiguous(star_flux);
+            const ContiguousArray corners = as_contiguous(corner_sky);
+            auto star_buf = stars.request();
+            auto flux_buf = flux.request();
+            auto corner_buf = corners.request();
+            if (star_buf.ndim != 2 || star_buf.shape[1] != 3) {
+                throw std::invalid_argument("star_vectors must have shape (N, 3)");
+            }
+            if (flux_buf.ndim != 1 || flux_buf.shape[0] != star_buf.shape[0]) {
+                throw std::invalid_argument("star_flux must have shape (N,)");
+            }
+            if (corner_buf.ndim != 3 || corner_buf.shape[2] != 3) {
+                throw std::invalid_argument("corner_sky must have shape (H+1, W+1, 3)");
+            }
+            const int height = static_cast<int>(corner_buf.shape[0] - 1);
+            const int width = static_cast<int>(corner_buf.shape[1] - 1);
+            if (height < 1 || width < 1) {
+                throw std::invalid_argument("corner_sky must describe at least one pixel");
+            }
+            py::array_t<double> intensity({height, width});
+            auto out_buf = intensity.request();
+            {
+                py::gil_scoped_release release;
+                project_stars_quads(
+                    static_cast<const double*>(star_buf.ptr),
+                    static_cast<const double*>(flux_buf.ptr),
+                    static_cast<int>(star_buf.shape[0]),
+                    static_cast<const double*>(corner_buf.ptr),
+                    height,
+                    width,
+                    static_cast<double*>(out_buf.ptr),
+                    workers
+                );
+            }
+            return intensity;
+        },
+        py::arg("star_vectors"),
+        py::arg("star_flux"),
+        py::arg("corner_sky"),
+        py::arg("workers") = 1
+    );
+
+    m.def(
+        "shifted_blackbody_xyz",
+        [](double temperature_k, double g) {
+            py::array_t<double> out(3);
+            auto buf = out.mutable_unchecked<1>();
+            double xyz[3];
+            shifted_blackbody_xyz(temperature_k, g, xyz);
+            buf(0) = xyz[0];
+            buf(1) = xyz[1];
+            buf(2) = xyz[2];
+            return out;
+        },
+        py::arg("temperature_k"),
+        py::arg("g")
+    );
+
+    m.def(
+        "star_observed_xyz",
+        [](double temperature_k, double g, double flux, double delta_omega_sr) {
+            py::array_t<double> out(3);
+            auto buf = out.mutable_unchecked<1>();
+            double xyz[3];
+            star_observed_xyz(temperature_k, g, flux, delta_omega_sr, xyz);
+            buf(0) = xyz[0];
+            buf(1) = xyz[1];
+            buf(2) = xyz[2];
+            return out;
+        },
+        py::arg("temperature_k"),
+        py::arg("g"),
+        py::arg("flux"),
+        py::arg("delta_omega_sr")
     );
 }

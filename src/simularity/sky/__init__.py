@@ -10,6 +10,12 @@ background, exact finite-observer ``g_sky`` shifts, and flux-conserving
 lensed star projection.
 """
 
+from simularity.sky.backend import (
+    BACKEND_CPP,
+    BACKEND_PYTHON,
+    default_backend,
+    native_available,
+)
 from simularity.sky.frames import (
     GALACTIC_TO_ICRS,
     ICRS_TO_GALACTIC,
@@ -44,6 +50,7 @@ from simularity.sky.milkyway import (
     sky_map_from_array,
     synthetic_marker_map,
 )
+from simularity.sky.render import render_physical_sky
 from simularity.sky.photometry import (
     ballesteros_teff,
     flux_from_magnitude,
@@ -75,6 +82,8 @@ from simularity.sky.shift import (
 )
 
 __all__ = [
+    "BACKEND_CPP",
+    "BACKEND_PYTHON",
     "GALACTIC_TO_ICRS",
     "ICRS_TO_GALACTIC",
     "SOURCE_GAIA",
@@ -85,6 +94,7 @@ __all__ = [
     "bl_sky_to_icrs",
     "bright_subset_adql",
     "concatenate_catalogs",
+    "default_backend",
     "einstein_radius",
     "flux_from_magnitude",
     "g_sky",
@@ -102,6 +112,7 @@ __all__ = [
     "load_hipparcos_catalog",
     "load_milkyway_map",
     "merge_hipparcos_gaia",
+    "native_available",
     "merged_metadata",
     "milkyway_metadata",
     "minkowski_doppler",
@@ -112,6 +123,7 @@ __all__ = [
     "physical_sky_manifest_json",
     "point_source_magnification",
     "project_stars_quads",
+    "render_physical_sky",
     "require_allowed_sky_map_license",
     "sky_map_from_array",
     "synthetic_marker_map",

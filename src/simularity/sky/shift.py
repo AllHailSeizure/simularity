@@ -134,7 +134,7 @@ def liouville_intensity(frequency_hz, g, temperature_k):
     return np.power(g, 3) * planck_nu(np.asarray(frequency_hz, dtype=float) / g, temperature_k)
 
 
-def shifted_blackbody_xyz(temperature_k, g) -> np.ndarray:
+def shifted_blackbody_xyz(temperature_k, g, *, backend: str | None = None) -> np.ndarray:
     """CIE 1931 XYZ of a Liouville-shifted blackbody, with ``Y`` in cd m^-2.
 
     For a Planck spectrum the shifted radiance equals a blackbody at
@@ -145,6 +145,12 @@ def shifted_blackbody_xyz(temperature_k, g) -> np.ndarray:
     g = float(g)
     if temperature_k <= 0.0 or g <= 0.0:
         return np.zeros(3, dtype=float)
+    from simularity.sky.backend import BACKEND_CPP, require_backend
+
+    if require_backend(backend) == BACKEND_CPP:
+        from simularity.ks.backend import native_module
+
+        return np.asarray(native_module().shifted_blackbody_xyz(temperature_k, g), dtype=float)
     # Direct spectral integral of g^3 B_λ_shift, then scale to luminance.
     wavelength = _CIE_WAVELENGTH_NM
     # λ_obs corresponds to emitted λ_obs * g because ν_obs = g ν_emit
@@ -155,7 +161,7 @@ def shifted_blackbody_xyz(temperature_k, g) -> np.ndarray:
     return KM_LM_PER_W * xyz
 
 
-def star_observed_xyz(temperature_k, g, flux, delta_omega_sr) -> np.ndarray:
+def star_observed_xyz(temperature_k, g, flux, delta_omega_sr, *, backend: str | None = None) -> np.ndarray:
     """Observed CIE XYZ radiance of a catalog star in one pixel.
 
     Catalog ``flux`` is the Pogson relative flux with unit at Johnson
@@ -173,6 +179,15 @@ def star_observed_xyz(temperature_k, g, flux, delta_omega_sr) -> np.ndarray:
         temperature_k = 5772.0
     if g <= 0.0:
         return np.zeros(3, dtype=float)
+    from simularity.sky.backend import BACKEND_CPP, require_backend
+
+    if require_backend(backend) == BACKEND_CPP:
+        from simularity.ks.backend import native_module
+
+        return np.asarray(
+            native_module().star_observed_xyz(temperature_k, g, flux, delta_omega_sr),
+            dtype=float,
+        )
     wavelength = _CIE_WAVELENGTH_NM
     emitted = planck_spectral_radiance(wavelength, temperature_k)
     emitted_xyz = KM_LM_PER_W * cie_xyz_from_spectrum(wavelength, emitted)
@@ -222,15 +237,15 @@ def _shift_one_xyz(xyz, g, temperature_k) -> np.ndarray:
     if not np.isfinite(temperature_k) or temperature_k <= 0.0:
         temperature_k = 5772.0
     temperature_k = float(np.clip(temperature_k, _PLANCK_T_MIN_K, _PLANCK_T_MAX_K))
-    emitted = shifted_blackbody_xyz(temperature_k, 1.0)
-    shifted = shifted_blackbody_xyz(temperature_k, g)
+    emitted = shifted_blackbody_xyz(temperature_k, 1.0, backend="python")
+    shifted = shifted_blackbody_xyz(temperature_k, g, backend="python")
     if np.any(emitted <= 0.0):
         return np.zeros(3, dtype=float)
     # Scale the shifted Planck XYZ so g = 1 recovers the input radiance.
     return xyz * (shifted / emitted)
 
 
-def scale_sky_xyz(xyz, g, background_teff_k=None):
+def scale_sky_xyz(xyz, g, background_teff_k=None, *, backend: str | None = None, workers: int | None = None):
     """Spectrally shift linear CIE XYZ radiance with the Liouville invariant.
 
     Each pixel is matched to a Planck ``T_eff`` from its chromaticity
@@ -244,6 +259,29 @@ def scale_sky_xyz(xyz, g, background_teff_k=None):
         raise ValueError("xyz must end with three CIE components")
     if np.any(g <= 0.0) or np.any(~np.isfinite(g)):
         raise ValueError("g_sky must be positive and finite")
+    from simularity.sky.backend import BACKEND_CPP, default_workers, require_backend
+
+    backend = require_backend(backend)
+    if backend == BACKEND_CPP:
+        from simularity.ks.backend import native_module
+
+        teff = None if background_teff_k is None else np.asarray(background_teff_k, dtype=float)
+        leading = xyz.shape[:-1]
+        g_b = np.broadcast_to(np.asarray(g, dtype=float), leading if leading else (1,))
+        teff_b = None if teff is None else np.broadcast_to(teff, leading if leading else (1,))
+        native = native_module()
+        flat = native.scale_sky_xyz(
+            np.ascontiguousarray(np.reshape(xyz, (-1, 3)), dtype=float),
+            np.ascontiguousarray(np.reshape(g_b, -1), dtype=float),
+            None
+            if teff_b is None
+            else np.ascontiguousarray(np.reshape(teff_b, -1), dtype=float),
+            workers=default_workers(workers),
+        )
+        out = np.asarray(flat, dtype=np.float64).reshape(xyz.shape)
+        if xyz.ndim == 1:
+            return out.reshape(3)
+        return out
     teff = None if background_teff_k is None else np.asarray(background_teff_k, dtype=float)
     if xyz.ndim == 1:
         temperature = None if teff is None else float(np.asarray(teff).reshape(-1)[0])
@@ -268,8 +306,16 @@ def scale_sky_xyz(xyz, g, background_teff_k=None):
     return out
 
 
-def combined_sky_radiance_xyz(background_xyz, star_xyz, g, background_teff_k=None):
+def combined_sky_radiance_xyz(
+    background_xyz, star_xyz, g, background_teff_k=None, *, backend: str | None = None, workers: int | None = None
+):
     """Shifted background plus star radiance, both in CIE XYZ cd m^-2."""
-    background = scale_sky_xyz(background_xyz, g, background_teff_k=background_teff_k)
+    background = scale_sky_xyz(
+        background_xyz,
+        g,
+        background_teff_k=background_teff_k,
+        backend=backend,
+        workers=workers,
+    )
     stars = np.asarray(star_xyz, dtype=float)
     return background + stars
