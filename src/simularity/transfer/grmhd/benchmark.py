@@ -200,6 +200,11 @@ def render_grmhd_230ghz(
     Offline CI tests pass an explicit small grid. Production verification
     of the published snapshot is a separate run, not part of this helper's
     unit tests.
+
+    ``backend`` may be ``"auto"``, ``"native"`` or ``"python"``. The default
+    ``auto`` selects the C++20 volumetric path when the native extension is
+    importable. A custom Python electron distribution stays on the Python
+    path.
     """
     if not isinstance(size, int) or isinstance(size, bool) or size < 1:
         raise ValueError("image size must be a positive integer")
@@ -214,6 +219,8 @@ def render_grmhd_230ghz(
         phi=math.radians(spec.phicam_deg),
         model="static",
     )
+    from simularity.transfer.backend import resolve_grmhd_backend
+
     return render_medium_image(
         observer,
         medium,
@@ -226,5 +233,5 @@ def render_grmhd_230ghz(
         rtol=rtol,
         atol=atol,
         workers=workers,
-        backend=backend,
+        backend=resolve_grmhd_backend(backend, medium),
     )
