@@ -203,6 +203,7 @@ def test_volumetric_and_physical_sky_gating(tmp_path):
     assert eht.image.shape == (4, 4)
     assert np.all(np.isfinite(eht.image))
     assert eht.metadata["flux_density_jy"] is not None
+    assert eht.metadata["pixel_uas"] > 0.0
     tb = render_view("brightness_temperature", loaded)
     tau = render_view("optical_depth", loaded)
     np.testing.assert_array_equal(tau.image, loaded.arrays["optical_depth"])
@@ -387,6 +388,100 @@ def test_inspector_reports_mismatch_and_unverified(geodesic_archive, tmp_path):
     write_archive(unverified_path, original, unverified_config, capabilities=["geodesic"])
     unverified = inspect_pixel(unverified_path, (column, row))
     assert unverified.verification == "unverified"
+
+
+def _write_m87_volume(path, *, physical_scale=True, intensity=None):
+    if intensity is None:
+        intensity = np.zeros((8, 8), dtype=float)
+        intensity[3:5, 3:5] = 1.0e-4
+        intensity[0, 0] = 4.0e-4
+    payload = {
+        "specific_intensity_cgs": np.asarray(intensity, dtype=float),
+        "optical_depth": np.full(np.asarray(intensity).shape, 0.2),
+    }
+    scale = None
+    if physical_scale:
+        scale = {
+            "M_solar": 6.5e9,
+            "mdot_eddington": 1.0e-4,
+            "distance_pc": 16.8e6,
+            "freq_hz": 2.3e11,
+        }
+    write_archive(
+        path,
+        payload,
+        _config(r=1000.0, size=int(np.asarray(intensity).shape[0]), fov=0.01),
+        capabilities=["volumetric_230ghz"],
+        physical_scale=scale,
+    )
+    return load_archive(path)
+
+
+def test_eht_beam_smooths_m87_scale_and_tracks_physical_scale(tmp_path):
+    loaded = _write_m87_volume(tmp_path / "m87.npz")
+    raw = render_view("brightness_temperature", loaded)
+    eht = render_view("eht_230ghz", loaded, beam_fwhm_uas=20.0)
+    assert eht.compatible is True
+    assert eht.metadata["pixel_uas"] == pytest.approx(
+        _expected_eht_pixel_uas(loaded, mass_msun=6.5e9, distance_pc=16.8e6)
+    )
+    assert eht.metadata["pixel_uas"] < 1.0
+    peak_drop = float(np.max(raw.image) - np.max(eht.image))
+    assert peak_drop > 0.05 * float(np.max(raw.image))
+    assert float(np.max(np.abs(eht.image - raw.image))) > 0.05 * float(np.max(raw.image))
+
+    heavier = render_view("eht_230ghz", loaded, beam_fwhm_uas=20.0, M_solar=1.3e10)
+    farther = render_view("eht_230ghz", loaded, beam_fwhm_uas=20.0, distance_pc=3.36e7)
+    assert heavier.metadata["pixel_uas"] == pytest.approx(2.0 * eht.metadata["pixel_uas"])
+    assert farther.metadata["pixel_uas"] == pytest.approx(0.5 * eht.metadata["pixel_uas"])
+    assert float(np.max(np.abs(heavier.image - eht.image))) > 0.01 * float(np.max(eht.image))
+    assert float(np.max(np.abs(farther.image - eht.image))) > 0.01 * float(np.max(eht.image))
+
+
+def test_eht_angular_beam_requires_calibrated_physical_scale(tmp_path):
+    loaded = _write_m87_volume(tmp_path / "uncalibrated.npz", physical_scale=False)
+    with pytest.raises(ValueError, match="calibrated M_solar and distance_pc"):
+        render_view("eht_230ghz", loaded, beam_fwhm_uas=20.0)
+    live = render_view(
+        "eht_230ghz",
+        loaded,
+        beam_fwhm_uas=20.0,
+        M_solar=6.5e9,
+        distance_pc=16.8e6,
+    )
+    assert live.compatible is True
+    assert live.metadata["pixel_uas"] > 0.0
+
+
+def _expected_eht_pixel_uas(archive, *, mass_msun, distance_pc):
+    from simularity.transfer.units import PARSEC_CM, gravitational_radius_cm_from_msun
+
+    size = int(archive.arrays["specific_intensity_cgs"].shape[0])
+    fov = math.radians(float(archive.config["fov"]))
+    spacing = 2.0 * math.tan(0.5 * fov) / float(size)
+    pixel_m = float(archive.config["r"]) * spacing
+    pixel_rad = pixel_m * gravitational_radius_cm_from_msun(mass_msun) / (distance_pc * PARSEC_CM)
+    return pixel_rad * 206264806247.09636
+
+
+def test_inspector_disc_history_terminates_at_first_opaque_hit(thin_disc_archive):
+    hit = thin_disc_archive.arrays["hit"]
+    hit_px, miss_px = _pick_pixels(hit, ~hit)
+    inspection = inspect_pixel(thin_disc_archive, hit_px)
+    assert inspection.hit is True
+    history = inspection.history
+    assert history.r.size >= 2
+    assert history.r[-1] == pytest.approx(inspection.hit_r)
+    assert history.phi[-1] == pytest.approx(inspection.hit_phi)
+    assert history.theta[-1] == pytest.approx(0.5 * math.pi, abs=1e-6)
+    assert abs(float(history.cartesian[-1, 3])) <= 1e-8
+    assert inspection.r_min == pytest.approx(float(np.nanmin(history.r)))
+    assert np.all(np.diff(history.lam) >= -1e-15)
+    # Later samples would leave the opaque hit; the stored path ends there.
+    assert history.lam[-1] == pytest.approx(float(np.max(history.lam)))
+    miss = inspect_pixel(thin_disc_archive, miss_px)
+    assert miss.hit is False
+    _assert_history(miss)
 
 
 def test_list_views_covers_every_registered_id(geodesic_archive):

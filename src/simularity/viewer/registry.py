@@ -328,20 +328,55 @@ def _render_xmm(archive: LoadedArchive, **params) -> ProjectionResult:
     return _ok("xmm_epic_pn", image, units, metadata)
 
 
-def _eht_pixel_scale(archive: LoadedArchive) -> tuple[float, float, int]:
-    """Angular pixel scale for a square EHT map.
+_UAS_PER_RADIAN = 206264806247.09636
 
-    Far-field cameras sit at ``r_o >= 100 M``. Their pinhole spacing is an
-    impact-parameter step, so the angular pixel is that step divided by
-    the camera radius. Closer cameras use the pinhole angle directly.
+
+def _eht_physical_scale(archive: LoadedArchive, params: Mapping[str, Any]) -> tuple[float, float]:
+    """Return live or baked-in ``(M_solar, distance_pc)`` for an EHT map."""
+    scale = archive.manifest.get("physical_scale") or {}
+    mass = params.get("M_solar", scale.get("M_solar"))
+    distance_pc = params.get("distance_pc", scale.get("distance_pc"))
+    if mass is None or distance_pc is None:
+        raise ValueError(
+            "EHT angular beam requires calibrated M_solar and distance_pc"
+        )
+    mass = float(mass)
+    distance_pc = float(distance_pc)
+    if not math.isfinite(mass) or mass <= 0.0:
+        raise ValueError("EHT M_solar must be a positive finite number")
+    if not math.isfinite(distance_pc) or distance_pc <= 0.0:
+        raise ValueError("EHT distance_pc must be a positive finite number")
+    return mass, distance_pc
+
+
+def _eht_pixel_scale(
+    archive: LoadedArchive,
+    *,
+    mass_msun: float,
+    distance_pc: float,
+) -> tuple[float, float, float, int]:
+    """Observer-at-Earth angular pixel scale, matching ``sky_coords_from_calibrated``.
+
+    ``config.fov`` is a camera angle, so the pinhole spacing ``Δx`` is
+    dimensionless. The impact-parameter step is ``(r_o / M) Δx``, and the
+    sky angle is that length times ``r_g / D``.
     """
     height, width = image_shape(archive)
     size = min(height, width)
     fov = config_fov_rad(archive.config)
     spacing = 2.0 * math.tan(0.5 * fov) / float(size)
-    camera_radius = float(archive.config.get("r", 1.0) or 1.0)
-    pixel_rad = spacing / camera_radius if camera_radius >= 100.0 else spacing
-    return pixel_rad, fov, size
+    camera_radius = float(archive.config.get("r", 0.0) or 0.0)
+    if camera_radius <= 0.0:
+        raise ValueError("EHT angular scale requires a positive camera radius")
+    geometric_mass = scalar_field(archive, "geometric_mass")
+    if geometric_mass is None or geometric_mass <= 0.0:
+        geometric_mass = 1.0
+    pixel_m = (camera_radius / geometric_mass) * spacing
+    r_g_cm = gravitational_radius_cm_from_msun(mass_msun)
+    distance_cm = float(distance_pc) * PARSEC_CM
+    pixel_rad = pixel_m * (r_g_cm / distance_cm)
+    pixel_uas = pixel_rad * _UAS_PER_RADIAN
+    return pixel_rad, pixel_uas, fov, size
 
 
 def _render_eht(archive: LoadedArchive, **params) -> ProjectionResult:
@@ -351,8 +386,13 @@ def _render_eht(archive: LoadedArchive, **params) -> ProjectionResult:
     freq = float(params.get("freq_hz", scale.get("freq_hz", NU_230GHZ_HZ)))
     temperature = np.asarray(brightness_temperature_rj(intensity, freq), dtype=float)
     temperature_planck = np.asarray(brightness_temperature_planck(intensity, freq), dtype=float)
-    pixel_rad, fov, size = _eht_pixel_scale(archive)
+    mass, distance_pc = _eht_physical_scale(archive, params)
+    pixel_rad, pixel_uas, fov, _size = _eht_pixel_scale(
+        archive, mass_msun=mass, distance_pc=distance_pc
+    )
     beam_fwhm_uas = float(params.get("beam_fwhm_uas", NOMINAL_BEAM_FWHM_UAS))
+    if not math.isfinite(beam_fwhm_uas) or beam_fwhm_uas <= 0.0:
+        raise ValueError("EHT beam FWHM must be a positive finite angle in μas")
     beam_fwhm_rad = uas_to_radians(beam_fwhm_uas)
     square = intensity.shape[0] == intensity.shape[1]
     if square:
@@ -365,30 +405,30 @@ def _render_eht(archive: LoadedArchive, **params) -> ProjectionResult:
     else:
         convolved_intensity = np.array(intensity, copy=True)
         convolved_temperature = np.array(temperature, copy=True)
-    flux_jy = None
-    mass = params.get("M_solar", scale.get("M_solar"))
-    distance_pc = params.get("distance_pc", scale.get("distance_pc"))
     camera_radius = float(archive.config.get("r", 0.0) or 0.0)
-    if mass is not None and distance_pc is not None and camera_radius > 0.0:
-        height, width = intensity.shape
-        _, _, omega = pinhole_grid(width, height, fov)
-        r_g_cm = gravitational_radius_cm_from_msun(float(mass))
-        sky_scale = sky_solid_angle_scale(
-            camera_radius, 1.0, r_g_cm, float(distance_pc) * PARSEC_CM
-        )
-        flux_jy = np.asarray(jansky_per_pixel(intensity, omega, sky_scale), dtype=float)
+    geometric_mass = scalar_field(archive, "geometric_mass") or 1.0
+    height, width = intensity.shape
+    _, _, omega = pinhole_grid(width, height, fov)
+    r_g_cm = gravitational_radius_cm_from_msun(mass)
+    sky_scale = sky_solid_angle_scale(
+        camera_radius, geometric_mass, r_g_cm, float(distance_pc) * PARSEC_CM
+    )
+    flux_jy = np.asarray(jansky_per_pixel(intensity, omega, sky_scale), dtype=float)
     metadata = {
         "instrument": "EHT 230 GHz",
         "freq_hz": freq,
+        "M_solar": mass,
+        "distance_pc": distance_pc,
         "beam_fwhm_uas": beam_fwhm_uas,
         "pixel_rad": pixel_rad,
+        "pixel_uas": pixel_uas,
         "optical_depth": tau,
         "brightness_temperature_rj": temperature,
         "brightness_temperature_planck": temperature_planck,
         "beam_convolved_intensity_cgs": convolved_intensity,
         "beam_convolved_brightness_temperature_k": convolved_temperature,
         "flux_density_jy": flux_jy,
-        "integrated_flux_jy": None if flux_jy is None else float(np.nansum(flux_jy)),
+        "integrated_flux_jy": float(np.nansum(flux_jy)),
     }
     return _ok(
         "eht_230ghz",
@@ -617,7 +657,7 @@ class InstrumentRegistry:
             return _incompatible(view_id, reason)
         try:
             return view.render(loaded, **params)
-        except (ManifestError, ValueError) as exc:
+        except ManifestError as exc:
             return _incompatible(view_id, str(exc))
 
 
