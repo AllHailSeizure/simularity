@@ -7,6 +7,9 @@ import pytest
 
 from simularity.disc.disc import ThinDisc
 from simularity.disc.display import (
+    BRIGHTNESS_VISIBLE,
+    FIDUCIAL_M_SOLAR,
+    FIDUCIAL_MDOT_EDDINGTON,
     FIDUCIAL_T_MAX_K,
     blackbody_chromaticity,
     blackbody_bolometric_exitance,
@@ -98,6 +101,16 @@ def test_nonpositive_tmax_is_rejected():
         resolve_temperature_scale(disc, t_max=0.0)
     with pytest.raises(ValueError, match="T_max or both"):
         resolve_temperature_scale(disc, t_max=None)
+    with pytest.raises(ValueError, match="not both"):
+        resolve_temperature_scale(
+            disc, t_max=FIDUCIAL_T_MAX_K, M_solar=10.0, mdot_eddington=0.1
+        )
+    with pytest.raises(ValueError, match="T_max or both"):
+        resolve_temperature_scale(disc, t_max=None, M_solar=10.0)
+    with pytest.raises(ValueError, match="M_solar"):
+        resolve_temperature_scale(disc, t_max=None, M_solar=0.0, mdot_eddington=0.1)
+    with pytest.raises(ValueError, match="mdot_eddington"):
+        resolve_temperature_scale(disc, t_max=None, M_solar=10.0, mdot_eddington=-0.1)
 
 
 def test_fiducial_tmax_sets_peak_observed_temperature_near_g_times_tmax():
@@ -152,6 +165,65 @@ def test_hdr_auto_and_manual_exposure():
         hdr_exposure_scale(luminance, mask, exposure=-0.1)
     empty = hdr_exposure_scale(luminance, np.zeros_like(mask), auto=True)
     assert empty == pytest.approx(1.0)
+
+
+def test_blackbody_rgb_defaults_to_physical_visible_scale():
+    disc = ThinDisc(1.0, 0.0, 18.0)
+    hit_map = _synthetic_hit_map()
+    frame = blackbody_rgb(hit_map, disc)
+    scaling = frame.metadata["scaling"]
+    assert scaling["mode"] == "mass_accretion"
+    assert scaling["M_solar"] == pytest.approx(FIDUCIAL_M_SOLAR)
+    assert scaling["mdot_eddington"] == pytest.approx(FIDUCIAL_MDOT_EDDINGTON)
+    assert scaling["t_max"] > 1.0e6
+    assert frame.metadata["brightness_mode"] == BRIGHTNESS_VISIBLE
+    assert frame.metadata["brightness"] == "visible_cie_y_planck_chromaticity"
+    explicit = blackbody_rgb(
+        hit_map,
+        disc,
+        M_solar=FIDUCIAL_M_SOLAR,
+        mdot_eddington=FIDUCIAL_MDOT_EDDINGTON,
+        brightness="visible",
+    )
+    assert explicit.rgb == pytest.approx(frame.rgb)
+    assert explicit.metadata["scaling"]["t_max"] == pytest.approx(scaling["t_max"])
+
+
+def test_blackbody_rgb_explicit_tmax_override_and_bolometric_path():
+    disc = ThinDisc(1.0, 0.0, 18.0)
+    hit_map = _synthetic_hit_map()
+    override = blackbody_rgb(hit_map, disc, t_max=FIDUCIAL_T_MAX_K)
+    assert override.metadata["scaling"]["mode"] == "t_max"
+    assert override.metadata["scaling"]["t_max"] == pytest.approx(FIDUCIAL_T_MAX_K)
+    assert override.metadata["brightness_mode"] == BRIGHTNESS_VISIBLE
+    bolometric = blackbody_rgb(
+        hit_map, disc, t_max=FIDUCIAL_T_MAX_K, brightness="bolometric"
+    )
+    assert bolometric.metadata["brightness_mode"] == "bolometric"
+    assert bolometric.metadata["brightness"] == "bolometric_intensity_planck_chromaticity"
+    physical_bolo = blackbody_rgb(hit_map, disc, brightness="bolometric")
+    assert physical_bolo.metadata["scaling"]["mode"] == "mass_accretion"
+    assert physical_bolo.metadata["brightness_mode"] == "bolometric"
+    assert not np.array_equal(override.rgb, blackbody_rgb(hit_map, disc).rgb)
+
+
+def test_blackbody_rgb_rejects_contradictory_and_invalid_scale_arguments():
+    disc = ThinDisc(1.0, 0.0, 18.0)
+    hit_map = _synthetic_hit_map()
+    with pytest.raises(ValueError, match="not both"):
+        blackbody_rgb(
+            hit_map, disc, t_max=FIDUCIAL_T_MAX_K, M_solar=10.0, mdot_eddington=0.1
+        )
+    with pytest.raises(ValueError, match="T_max or both"):
+        blackbody_rgb(hit_map, disc, M_solar=10.0)
+    with pytest.raises(ValueError, match="T_max or both"):
+        blackbody_rgb(hit_map, disc, mdot_eddington=0.1)
+    with pytest.raises(ValueError, match="T_max"):
+        blackbody_rgb(hit_map, disc, t_max=0.0)
+    with pytest.raises(ValueError, match="M_solar"):
+        blackbody_rgb(hit_map, disc, M_solar=-1.0, mdot_eddington=0.1)
+    with pytest.raises(ValueError, match="brightness"):
+        blackbody_rgb(hit_map, disc, brightness="eye")
 
 
 def test_blackbody_rgb_manual_exposure_changes_brightness():

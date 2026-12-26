@@ -26,9 +26,9 @@ from simularity.ks.benchmark import core_hours, hardware_record, speedup_factor
 from simularity.ks.camera import CartesianObserver
 from simularity.disc.disc import ThinDisc
 from simularity.disc.display import (
+    BRIGHTNESS_VISIBLE,
     FIDUCIAL_M_SOLAR,
     FIDUCIAL_MDOT_EDDINGTON,
-    FIDUCIAL_T_MAX_K,
     blackbody_rgb,
     bolometric_flux_map,
     fe_ka_composite_map,
@@ -36,7 +36,6 @@ from simularity.disc.display import (
     order_map,
     png_is_valid,
     redshift_map,
-    resolve_temperature_scale,
     save_png,
 )
 from simularity.disc.observables import (
@@ -52,7 +51,7 @@ SUITE_ATOL = 1.0e-12
 SUITE_FOV = math.radians(50.0)
 SUITE_RADIUS = 40.0
 SUITE_R_OUT = 20.0
-SUITE_SIZE = 64
+SUITE_SIZE = 512
 CONVERGENCE_SIZES = (32, 48, 64)
 BENCHMARK_SIZE = 12
 LINE_Q = 3.0
@@ -186,7 +185,7 @@ def spectrum_metrics(hit_map, disc: ThinDisc) -> dict:
 
 def render_configuration_figures(hit_map, disc: ThinDisc, folder: Path, name: str) -> dict:
     folder.mkdir(parents=True, exist_ok=True)
-    rgb = blackbody_rgb(hit_map, disc, t_max=FIDUCIAL_T_MAX_K)
+    rgb = blackbody_rgb(hit_map, disc)
     flux = bolometric_flux_map(hit_map, disc)
     redshift = redshift_map(hit_map)
     order = order_map(hit_map)
@@ -203,26 +202,11 @@ def render_configuration_figures(hit_map, disc: ThinDisc, folder: Path, name: st
     save_png(paths["g"], redshift.rgb)
     save_png(paths["order"], order.rgb)
     save_png(paths["feka"], bands.rgb)
-    physical = resolve_temperature_scale(
-        disc, t_max=None, M_solar=FIDUCIAL_M_SOLAR, mdot_eddington=FIDUCIAL_MDOT_EDDINGTON
-    )
-    clipped = blackbody_rgb(
-        hit_map,
-        disc,
-        t_max=None,
-        M_solar=FIDUCIAL_M_SOLAR,
-        mdot_eddington=FIDUCIAL_MDOT_EDDINGTON,
-    )
-    paths["rgb_physical"] = folder / f"{name}_rgb_physical.png"
-    save_png(paths["rgb_physical"], clipped.rgb)
     chroma = _chromaticity_span(rgb.rgb, hit_map.hit)
-    chroma_phys = _chromaticity_span(clipped.rgb, hit_map.hit)
     return {
         "paths": {key: str(path) for key, path in paths.items()},
-        "fiducial": rgb.metadata,
-        "physical": {**clipped.metadata, "scaling": physical},
-        "chroma_span_fiducial": chroma,
-        "chroma_span_physical": chroma_phys,
+        "display": rgb.metadata,
+        "chroma_span": chroma,
         "band_edges": bands.metadata,
     }
 
@@ -347,8 +331,7 @@ def write_markdown(payload: dict, path: Path, root: Path) -> None:
         '`backend="cpp"` equatorial-crossing engine. Every figure below is a',
         "downstream display of those physical arrays: bolometric flux, redshift",
         "`g`, crossing `order`, Fe Kα red-wing / blue-horn maps, and a",
-        "fiducial-temperature Planck RGB image whose brightness is bolometric",
-        "intensity with Planck chromaticity.",
+        "physical Planck RGB image whose brightness is visible-light CIE `Y`.",
         "",
         "## Hardware and software",
         "",
@@ -361,23 +344,24 @@ def write_markdown(payload: dict, path: Path, root: Path) -> None:
         f"- Git revision: `{hardware.get('git_revision')}`",
         f"- Backend: `{payload['backend']}`",
         f"- Tolerance: `rtol={payload['rtol']}`, `atol={payload['atol']}`",
-        f"- Fiducial `T_max`: {payload['t_max']} K",
-        f"- Physical comparison: `{payload['M_solar']} M_sun`, `{payload['mdot_eddington']} Ṁ_Edd`",
+        f"- Frame size: {payload['size']}²",
+        f"- Physical scale: `{payload['M_solar']} M_sun`, `{payload['mdot_eddington']} Ṁ_Edd`",
+        f"- Brightness: `{payload['brightness']}`",
         "",
         "## Display scaling",
         "",
-        "Dimensionless Page–Thorne temperatures are scaled so the disc peak",
-        f"equals the fiducial `T_max = {payload['t_max']}` K. Observed colour uses",
-        "`T_obs = g T_emit(r)`, CIE 1931 XYZ and sRGB. Fiducial RGB brightness",
-        "is bolometric intensity with Planck chromaticity, not visible-light",
-        "CIE `Y`. The same maps with a",
-        f"physical `({payload['M_solar']} M_sun, {payload['mdot_eddington']} Ṁ_Edd)`",
-        "temperature peak near 5.5 million K. A blackbody at that temperature",
-        "peaks near 0.53 nm in wavelength units, in the X-ray band, and the",
-        "physical RGB frames clip toward blue-white; those frames are stored",
-        "beside the fiducial RGB images. Physical scaling evaluates the",
-        "geometric profile at unit accretion, so the reported peak depends",
-        "only on mass and the Eddington fraction.",
+        "Dimensionless Page–Thorne temperatures are scaled with the physical",
+        f"`({payload['M_solar']} M_sun, {payload['mdot_eddington']} Ṁ_Edd)` pair.",
+        "Observed colour uses `T_obs = g T_emit(r)`, CIE 1931 XYZ and sRGB.",
+        "RGB brightness is visible-light CIE `Y` of the shifted Planck",
+        "spectrum. The physical temperature peak is near 5.5 million K. A",
+        "blackbody at that temperature peaks near 0.53 nm in wavelength",
+        "units, in the X-ray band, so the visible RGB frames sit on the",
+        "Rayleigh–Jeans tail and read as blue-white. An explicit `T_max`",
+        "override remains available for callers that want a chosen peak",
+        "temperature. Physical scaling evaluates the geometric profile at",
+        "unit accretion, so the reported peak depends only on mass and the",
+        "Eddington fraction.",
         "",
         "## Spin / inclination matrix",
         "",
@@ -396,7 +380,7 @@ def write_markdown(payload: dict, path: Path, root: Path) -> None:
                 gmax="—" if metrics["g_max"] is None else f"{metrics['g_max']:.4f}",
                 peak=metrics["line_peak_kev"],
                 flux=metrics["line_flux"],
-                chroma=row["figures"]["chroma_span_fiducial"],
+                chroma=row["figures"]["chroma_span"],
                 wall=row["timing"]["wall_seconds"],
             )
         )
@@ -486,7 +470,7 @@ def write_markdown(payload: dict, path: Path, root: Path) -> None:
         lines.append(f"### {row['name']}")
         lines.append("")
         lines.append(
-            f"![{row['name']} fiducial RGB, bolometric intensity with Planck chromaticity]({rgb_rel.as_posix()})"
+            f"![{row['name']} physical RGB, visible CIE Y with Planck chromaticity]({rgb_rel.as_posix()})"
         )
         lines.append("")
         lines.append(f"![{row['name']} Fe Kα bands]({feka_rel.as_posix()})")
@@ -544,6 +528,8 @@ def run_suite(
         benchmark_size = 8
         benchmark_configs = configs[:1]
     else:
+        if size < SUITE_SIZE:
+            raise ValueError(f"production thin-disc frames must be at least {SUITE_SIZE}x{SUITE_SIZE}")
         configs = configuration_matrix()
         convergence_sizes = CONVERGENCE_SIZES
         benchmark_size = BENCHMARK_SIZE
@@ -623,7 +609,12 @@ def run_suite(
 
     png_paths = list(figure_dir.glob("*.png"))
     png_ok = all(png_is_valid(path) and path.stat().st_size > 0 for path in png_paths)
-    chroma_ok = all(row["figures"]["chroma_span_fiducial"] > row["figures"]["chroma_span_physical"] for row in matrix_rows)
+    display_ok = all(
+        row["figures"]["display"]["scaling"]["mode"] == "mass_accretion"
+        and row["figures"]["display"]["brightness_mode"] == BRIGHTNESS_VISIBLE
+        and row["figures"]["chroma_span"] >= 0.0
+        for row in matrix_rows
+    )
     hits_ok = all(row["timing"]["n_hit"] > 0 for row in matrix_rows)
     bench_ok = all(row["hit_match"] and (row["g_max_abs"] or 0.0) < 5.0e-6 for row in benchmarks)
     kerr_row = next((row for row in matrix_rows if row["name"].startswith("a0.998") and row["inclination"] != "face_on"), None)
@@ -637,7 +628,7 @@ def run_suite(
         {"name": "every configuration hits the disc", "value": int(hits_ok), "limit": 1, "passed": hits_ok},
         {"name": "Fe Kα resolution convergence", "value": int(convergence["passed"]), "limit": 1, "passed": convergence["passed"]},
         {"name": "C++ / Python hit-mask and g parity", "value": int(bench_ok), "limit": 1, "passed": bench_ok},
-        {"name": "fiducial chroma span exceeds physical clip", "value": int(chroma_ok), "limit": 1, "passed": chroma_ok},
+        {"name": "default RGB uses physical visible-band scaling", "value": int(display_ok), "limit": 1, "passed": display_ok},
         {"name": "high-spin red wing extends below Schwarzschild", "value": int(red_wing_ok), "limit": 1, "passed": red_wing_ok},
     ]
     passed = all(item["passed"] for item in validation)
@@ -648,9 +639,9 @@ def run_suite(
         "atol": SUITE_ATOL,
         "size": size,
         "fast": bool(fast),
-        "t_max": FIDUCIAL_T_MAX_K,
         "M_solar": FIDUCIAL_M_SOLAR,
         "mdot_eddington": FIDUCIAL_MDOT_EDDINGTON,
+        "brightness": BRIGHTNESS_VISIBLE,
         "hardware": hardware_record(workers, "cold process start; frames rendered in memory"),
         "matrix": matrix_rows,
         "convergence": convergence,

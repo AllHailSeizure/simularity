@@ -7,9 +7,9 @@ in issues, usage docs in `README.md`.
 ## Layout and naming
 
 - Python package: `src/simularity/<domain>/` (`bl`, `ks`, `disc`,
-  `reference`, `xmm`), shipped via `wheel.packages = ["src/simularity"]`
-  in `pyproject.toml`. C++20 core in `cpp/`, Python tests in `tests/`,
-  utilities in `scripts/`.
+  `reference`, `xmm`, `transfer`, `instruments`), shipped via
+  `wheel.packages = ["src/simularity"]` in `pyproject.toml`. C++20 core
+  in `cpp/`, Python tests in `tests/`, utilities in `scripts/`.
 - Never create top-level milestone folders (`m[0-9]+/`). Enforced by the
   `Hygiene` CI job (`scripts/repo_hygiene.py`).
 - Never expose milestone labels (`M1`–`M7`, `m1`–`m7`) in public module
@@ -65,9 +65,33 @@ python3 scripts/repo_hygiene.py
 - Never commit `.npz` archives (`.gitignore` rule plus the `Hygiene` CI
   job). Raw downloads and hit-map caches live under git-ignored `data/`.
 - Committed renders under `renders/` are at least 512 x 512; non-square
-  composite/plot figures pass at >= 512^2 area. The legacy 64 x 64
-  `renders/m5/` set is allowlisted in `scripts/repo_hygiene.py` with a
-  TODO to re-render. Enforced by the `Hygiene` CI job.
+  composite/plot figures pass at >= 512^2 area. Enforced by the
+  `Hygiene` CI job.
+
+## Execution, branching, and renders
+
+- **Develop independent milestones on parallel branches immediately.**
+  Do not wait for unrelated releases, `README.md` updates, or slow
+  renders to finish before branching off `master` and opening PRs; only
+  coordinate merge order when cutting a tagged release.
+- **Never run heavy simulations or multi-frame renders inside a code PR.**
+  Code PRs only run fast, offline verification (analytic invariants,
+  Python/C++ parity, small grids) and merge as soon as tests and review
+  pass.
+- **Separate verification runs from git.** Long physics verification
+  simulations run outside code PRs: post quantitative metrics and
+  findings on the tracking issue and close verification-only issues
+  directly—not every issue needs a PR, and simulation outputs/matrices
+  do not belong in git.
+- **Verification grids vs. showcase images:** Use fast
+  physics-appropriate grids (`64×64`–`256×256`) for verification runs
+  nobody is framing; reserve committed `renders/` (`>= 512×512`)
+  strictly for human-facing showcase figures (such as `README.md` hero
+  images).
+- **Delete unneeded legacy render matrices instead of re-rendering them:**
+  Never treat the `>= 512×512` `Hygiene` PNG check as a mandate to bulk
+  re-render legacy `renders/` folders—remove unneeded legacy matrices
+  instead.
 
 ## CI checks (`.github/workflows/`)
 
