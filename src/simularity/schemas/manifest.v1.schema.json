@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AllHailSeizure/simularity/src/simularity/schemas/manifest.v1.schema.json",
+  "title": "fields.npz capability manifest",
+  "description": "Versioned capability manifest stored as the UTF-8 JSON string manifest_json inside fields.npz. Independent of config_json.schema_version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "capabilities", "fields"],
+  "properties": {
+    "schema_version": {
+      "description": "Version of manifest_json itself.",
+      "const": 1
+    },
+    "capabilities": {
+      "description": "Composable capabilities present in the archive.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": ["geodesic", "thin_disc", "volumetric_230ghz", "physical_sky"]
+      }
+    },
+    "fields": {
+      "description": "Saved physical arrays mapped to units and color space.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/field"
+      }
+    },
+    "physical_scale": {
+      "description": "Baked-in physical scales and dataset provenance not already stored in config_json.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "M_solar": { "type": "number" },
+        "mdot_eddington": { "type": "number" },
+        "distance_pc": { "type": "number" },
+        "freq_hz": { "type": "number" },
+        "grmhd_source": { "$ref": "#/$defs/grmhd_source" },
+        "sky_catalog": { "$ref": "#/$defs/provenance_record" },
+        "sky_map": { "$ref": "#/$defs/provenance_record" }
+      }
+    }
+  },
+  "$defs": {
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["units", "color_space"],
+      "properties": {
+        "units": { "type": "string", "minLength": 1 },
+        "color_space": { "type": ["string", "null"] }
+      }
+    },
+    "grmhd_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "filename": { "type": "string" },
+        "doi": { "type": "string" },
+        "R_high": { "type": "number" },
+        "R_low": { "type": "number" },
+        "sigma_cut": { "type": "number" }
+      }
+    },
+    "provenance_record": {
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        { "type": "object" }
+      ]
+    }
+  },
+  "x-simularity-field-catalog": {
+    "geodesic": {
+      "ray_class": { "units": "label", "color_space": null },
+      "theta": { "units": "rad", "color_space": null },
+      "phi": { "units": "rad", "color_space": null },
+      "g": { "units": "dimensionless", "color_space": null },
+      "g4": { "units": "dimensionless", "color_space": null },
+      "temperature_ratio": { "units": "dimensionless", "color_space": null },
+      "rgb": { "units": "sRGB_u8", "color_space": null }
+    },
+    "thin_disc": {
+      "hit": { "units": "boolean", "color_space": null },
+      "r": { "units": "M", "color_space": null },
+      "phi": { "units": "rad", "color_space": null },
+      "g": { "units": "dimensionless", "color_space": null },
+      "mu_em": { "units": "dimensionless", "color_space": null },
+      "order": { "units": "dimensionless", "color_space": null },
+      "x": { "units": "dimensionless", "color_space": null },
+      "y": { "units": "dimensionless", "color_space": null },
+      "delta_omega": { "units": "sr", "color_space": null },
+      "fov": { "units": "rad", "color_space": null },
+      "g_inf": { "units": "dimensionless", "color_space": null },
+      "camera_radius": { "units": "M", "color_space": null },
+      "status": { "units": "label", "color_space": null, "optional": true },
+      "geometric_mass": { "units": "M", "color_space": null, "optional": true }
+    },
+    "volumetric_230ghz": {
+      "specific_intensity_cgs": {
+        "units": "erg s^-1 cm^-2 Hz^-1 sr^-1",
+        "color_space": null
+      },
+      "optical_depth": { "units": "dimensionless", "color_space": null }
+    },
+    "physical_sky": {
+      "g_sky": { "units": "dimensionless", "color_space": null },
+      "sky_radiance_xyz": { "units": "cd m^-2", "color_space": "CIE_1931_XYZ" }
+    }
+  },
+  "x-simularity-config-keys": [
+    "spin",
+    "charge",
+    "r",
+    "theta",
+    "phi",
+    "observer",
+    "beta",
+    "size",
+    "fov",
+    "yaw",
+    "disc",
+    "disc_r_out",
+    "backend",
+    "rtol",
+    "atol",
+    "workers",
+    "provenance"
+  ]
+}
