@@ -15,7 +15,6 @@ import math
 import numpy as np
 
 from simularity.disc.display import (
-    blackbody_xyz_unnormalised,
     cie_xyz_from_spectrum,
     planck_spectral_radiance,
 )
@@ -102,11 +101,11 @@ def aberrate_direction(beta, source_direction):
         return direction / norm
     gamma = 1.0 / math.sqrt(1.0 - speed2)
     unit = direction / np.linalg.norm(direction, axis=-1, keepdims=True)
-    parallel = np.sum(unit * beta, axis=-1, keepdims=True)
     beta_hat = beta / math.sqrt(speed2)
-    n_par = parallel * beta_hat
+    cosine = np.sum(unit * beta_hat, axis=-1, keepdims=True)
+    n_par = cosine * beta_hat
     n_perp = unit - n_par
-    denom = 1.0 + parallel
+    denom = 1.0 + np.sum(unit * beta, axis=-1, keepdims=True)
     observed = (n_par + beta) / denom + n_perp / (gamma * denom)
     observed = observed / np.linalg.norm(observed, axis=-1, keepdims=True)
     return observed
@@ -155,10 +154,9 @@ def star_observed_xyz(temperature_k, g, flux, delta_omega_sr) -> np.ndarray:
     """Observed CIE XYZ radiance of a catalog star in one pixel.
 
     Catalog ``flux`` is the Pogson relative flux with unit at Johnson
-    V = 0. The unlensed V = 0 illuminance is converted to luminance by
-    the pixel solid angle. Liouville scaling multiplies the bolometric
-    flux by ``g^4`` and paints the chromaticity of the shifted
-    blackbody at ``g T_eff``.
+    V = 0. The emitted Planck spectrum is scaled so the unshifted
+    photopic luminance matches that catalog illuminance, then the
+    Liouville-shifted spectrum is integrated to CIE XYZ.
     """
     temperature_k = float(temperature_k)
     g = float(g)
@@ -168,12 +166,17 @@ def star_observed_xyz(temperature_k, g, flux, delta_omega_sr) -> np.ndarray:
         raise ValueError("pixel solid angle must be positive")
     if not np.isfinite(temperature_k) or temperature_k <= 0.0:
         temperature_k = 5772.0
-    chroma = blackbody_xyz_unnormalised(g * temperature_k)
-    if chroma[1] <= 0.0:
+    if g <= 0.0:
         return np.zeros(3, dtype=float)
-    chroma = chroma / chroma[1]
-    luminance = JOHNSON_V0_LUX * flux * (g ** 4) / delta_omega_sr
-    return chroma * luminance
+    wavelength = _CIE_WAVELENGTH_NM
+    emitted = planck_spectral_radiance(wavelength, temperature_k)
+    emitted_xyz = KM_LM_PER_W * cie_xyz_from_spectrum(wavelength, emitted)
+    if emitted_xyz[1] <= 0.0:
+        return np.zeros(3, dtype=float)
+    target_y = JOHNSON_V0_LUX * flux / delta_omega_sr
+    scale = target_y / emitted_xyz[1]
+    observed = np.power(g, 5) * planck_spectral_radiance(wavelength * g, temperature_k)
+    return KM_LM_PER_W * cie_xyz_from_spectrum(wavelength, observed) * scale
 
 
 def scale_sky_xyz(xyz, g):

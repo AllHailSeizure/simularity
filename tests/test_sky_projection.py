@@ -8,7 +8,7 @@ import math
 import numpy as np
 import pytest
 
-from simularity.sky.exr import read_exr_rgb, write_uncompressed_exr_rgb
+from simularity.sky.exr import read_exr_rgb, write_uncompressed_exr_rgb, write_zip_exr_rgb
 from simularity.sky.frames import (
     ICRS_TO_GALACTIC,
     bl_sky_to_icrs,
@@ -42,6 +42,7 @@ from simularity.sky.project import (
     integrate_intensity,
     observed_omega_grid,
     pinhole_corner_directions,
+    point_in_spherical_quad,
     point_source_magnification,
     project_stars_quads,
     quad_solid_angle_grid,
@@ -50,6 +51,7 @@ from simularity.sky.project import (
 )
 from simularity.sky.schema import StarCatalog, empty_stars
 from simularity.sky.shift import (
+    JOHNSON_V0_LUX,
     aberrate_direction,
     combined_sky_radiance_xyz,
     g_sky,
@@ -58,6 +60,7 @@ from simularity.sky.shift import (
     liouville_intensity,
     minkowski_doppler,
     scale_sky_xyz,
+    shifted_blackbody_xyz,
     star_observed_xyz,
 )
 
@@ -105,6 +108,9 @@ def test_synthetic_map_and_tiny_exr_round_trip(tmp_path):
     np.testing.assert_allclose(loaded, rgb, atol=1e-3)
     mapped = load_milkyway_map(path=path)
     assert mapped.pixels.shape == (4, 6, 3)
+    zip_rgb = np.linspace(0.0, 1.0, 20 * 8 * 3, dtype=np.float32).reshape(20, 8, 3)
+    zip_path = write_zip_exr_rgb(tmp_path / "tiny_zip.exr", zip_rgb)
+    np.testing.assert_allclose(read_exr_rgb(zip_path), zip_rgb, atol=1e-3)
     with pytest.raises(FileNotFoundError):
         load_milkyway_map(tmp_path, fetch=False)
 
@@ -153,6 +159,14 @@ def test_star_between_ray_centres_is_not_dropped():
     intensity = project_stars_quads(corner[None, :], np.array([1.0]), corners, omega)
     assert integrate_intensity(intensity, omega) == pytest.approx(1.0, rel=1e-6)
     assert np.count_nonzero(intensity) >= 1
+
+    quad = np.stack((corners[3, 3], corners[3, 4], corners[4, 4], corners[4, 3]))
+    interior = quad.mean(axis=0)
+    interior /= np.linalg.norm(interior)
+    assert point_in_spherical_quad(interior, quad)
+    assert not point_in_spherical_quad(-interior, quad)
+    antipode = project_stars_quads((-interior)[None, :], np.array([1.0]), corners, omega)
+    assert integrate_intensity(antipode, omega) == pytest.approx(0.0, abs=1e-12)
 
 
 def test_schwarzschild_einstein_ring_and_point_source_magnification():
@@ -203,6 +217,16 @@ def test_static_and_boosted_g_sky_and_aberration():
     # Aberration drags the apparent source toward the velocity.
     assert aberrated[0] > 0.0
     assert np.linalg.norm(aberrated) == pytest.approx(1.0)
+    direction = np.array([0.6, 0.8, 0.0])
+    unit = direction / np.linalg.norm(direction)
+    beta_hat = beta / np.linalg.norm(beta)
+    cosine = float(unit @ beta_hat)
+    n_par = cosine * beta_hat
+    n_perp = unit - n_par
+    denom = 1.0 + float(unit @ beta)
+    expected = (n_par + beta) / denom + n_perp / (gamma * denom)
+    expected /= np.linalg.norm(expected)
+    np.testing.assert_allclose(aberrate_direction(beta, direction), expected, atol=1e-12)
 
 
 def test_liouville_scaling_and_combined_xyz_radiance():
@@ -214,6 +238,13 @@ def test_liouville_scaling_and_combined_xyz_radiance():
     assert shifted != pytest.approx(unshifted)
     xyz = star_observed_xyz(temperature, g, flux=1.0, delta_omega_sr=1e-4)
     assert xyz[1] > 0.0
+    unshifted = star_observed_xyz(3000.0, 1.0, flux=1.0, delta_omega_sr=1e-4)
+    shifted_star = star_observed_xyz(3000.0, 2.0, flux=1.0, delta_omega_sr=1e-4)
+    assert unshifted[1] == pytest.approx(JOHNSON_V0_LUX / 1e-4)
+    spectral_ratio = shifted_blackbody_xyz(3000.0, 2.0)[1] / shifted_blackbody_xyz(3000.0, 1.0)[1]
+    assert shifted_star[1] / unshifted[1] == pytest.approx(spectral_ratio, rel=1e-9)
+    assert shifted_star[1] / unshifted[1] == pytest.approx(72.5, rel=0.02)
+    assert shifted_star[1] / unshifted[1] != pytest.approx(16.0, rel=0.05)
     background = np.array([0.2, 0.3, 0.1])
     scaled = scale_sky_xyz(background, g)
     np.testing.assert_allclose(scaled, background * g**4)

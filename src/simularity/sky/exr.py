@@ -89,22 +89,28 @@ def _reconstruct_zip(payload: bytes) -> bytes:
 def _decode_channels(
     payload: bytes, channels: list[tuple[str, int]], width: int, nlines: int
 ) -> dict[str, np.ndarray]:
-    arrays: dict[str, np.ndarray] = {}
+    """Decode scanline-major channel data from one EXR chunk.
+
+    OpenEXR stores each scanline as successive channel rows. A ZIP chunk
+    therefore contains ``B, G, R`` for line 0, then ``B, G, R`` for line 1,
+    and so on.
+    """
+    arrays = {
+        name: np.empty((nlines, width), dtype=np.float32) for name, _ in channels
+    }
     offset = 0
-    for name, pixel_type in channels:
-        if pixel_type == _HALF:
-            count = width * nlines
-            nbytes = count * 2
-            values = np.frombuffer(payload, dtype="<f2", count=count, offset=offset)
+    for line in range(nlines):
+        for name, pixel_type in channels:
+            if pixel_type == _HALF:
+                nbytes = width * 2
+                values = np.frombuffer(payload, dtype="<f2", count=width, offset=offset)
+            elif pixel_type == _FLOAT:
+                nbytes = width * 4
+                values = np.frombuffer(payload, dtype="<f4", count=width, offset=offset)
+            else:
+                raise ValueError(f"unsupported OpenEXR pixel type {pixel_type}")
+            arrays[name][line] = np.asarray(values, dtype=np.float32)
             offset += nbytes
-        elif pixel_type == _FLOAT:
-            count = width * nlines
-            nbytes = count * 4
-            values = np.frombuffer(payload, dtype="<f4", count=count, offset=offset)
-            offset += nbytes
-        else:
-            raise ValueError(f"unsupported OpenEXR pixel type {pixel_type}")
-        arrays[name] = np.asarray(values, dtype=np.float32).reshape(nlines, width)
     return arrays
 
 
@@ -184,4 +190,67 @@ def write_uncompressed_exr_rgb(path, rgb) -> Path:
         chunks.append(chunk)
         cursor += len(chunk)
     path.write_bytes(header + struct.pack("<" + "Q" * height, *offsets) + b"".join(chunks))
+    return path
+
+
+def _prepare_zip(payload: bytes) -> bytes:
+    """Apply the OpenEXR ZIP predictor and byte interleave."""
+    raw = np.frombuffer(payload, dtype=np.uint8)
+    if raw.size == 0:
+        return payload
+    interleaved = np.empty(raw.size, dtype=np.uint8)
+    half = (raw.size + 1) // 2
+    interleaved[:half] = raw[0::2]
+    interleaved[half:] = raw[1::2]
+    predicted = np.empty(raw.size, dtype=np.uint8)
+    predicted[0] = interleaved[0]
+    predicted[1:] = (interleaved[1:].astype(np.int16) - interleaved[:-1].astype(np.int16) + 128) & 255
+    return zlib.compress(predicted.tobytes())
+
+
+def write_zip_exr_rgb(path, rgb) -> Path:
+    """Write a tiny ZIP-compressed half-float RGB scanline EXR for tests."""
+    rgb = np.asarray(rgb, dtype=np.float32)
+    if rgb.ndim != 3 or rgb.shape[2] != 3:
+        raise ValueError("rgb must have shape (H, W, 3)")
+    height, width, _ = rgb.shape
+    path = Path(path)
+
+    def attr(name: str, typ: str, payload: bytes) -> bytes:
+        return name.encode("ascii") + b"\x00" + typ.encode("ascii") + b"\x00" + struct.pack("<I", len(payload)) + payload
+
+    channel = b""
+    for name in ("B", "G", "R"):
+        channel += name.encode("ascii") + b"\x00" + struct.pack("<iB3xii", _HALF, 0, 1, 1)
+    channel += b"\x00"
+    header = struct.pack("<II", _MAGIC, 2)
+    header += attr("channels", "chlist", channel)
+    header += attr("compression", "compression", bytes([_ZIP_COMPRESSION]))
+    window = struct.pack("<iiii", 0, 0, width - 1, height - 1)
+    header += attr("dataWindow", "box2i", window)
+    header += attr("displayWindow", "box2i", window)
+    header += attr("lineOrder", "lineOrder", b"\x00")
+    header += attr("pixelAspectRatio", "float", struct.pack("<f", 1.0))
+    header += attr("screenWindowCenter", "v2f", struct.pack("<ff", 0.0, 0.0))
+    header += attr("screenWindowWidth", "float", struct.pack("<f", 1.0))
+    header += b"\x00"
+
+    n_chunks = (height + _ZIP_LINES - 1) // _ZIP_LINES
+    offset_table_size = n_chunks * 8
+    cursor = len(header) + offset_table_size
+    offsets = []
+    chunks = []
+    half = rgb.astype("<f2")
+    for chunk_index in range(n_chunks):
+        y = chunk_index * _ZIP_LINES
+        nlines = min(_ZIP_LINES, height - y)
+        payload = b"".join(
+            half[y + line, :, ch].tobytes() for line in range(nlines) for ch in (2, 1, 0)
+        )
+        packed = _prepare_zip(payload)
+        chunk = struct.pack("<ii", y, len(packed)) + packed
+        offsets.append(cursor)
+        chunks.append(chunk)
+        cursor += len(chunk)
+    path.write_bytes(header + struct.pack("<" + "Q" * n_chunks, *offsets) + b"".join(chunks))
     return path

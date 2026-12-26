@@ -56,23 +56,28 @@ def spherical_quad_area(corners) -> float:
     )
 
 
-def _same_hemisphere(a, b, c, point) -> bool:
-    n1 = np.cross(a, b)
-    n2 = np.cross(b, c)
-    n3 = np.cross(c, a)
-    s1 = float(np.dot(n1, point))
-    s2 = float(np.dot(n2, point))
-    s3 = float(np.dot(n3, point))
-    return (s1 >= -1e-15 and s2 >= -1e-15 and s3 >= -1e-15) or (
-        s1 <= 1e-15 and s2 <= 1e-15 and s3 <= 1e-15
-    )
+def _triangle_contains(a, b, c, point) -> bool:
+    """True when ``point`` lies in the spherical triangle with the same winding."""
+    n_ab = np.cross(a, b)
+    n_bc = np.cross(b, c)
+    n_ca = np.cross(c, a)
+    s_ab = float(np.dot(n_ab, point))
+    s_bc = float(np.dot(n_bc, point))
+    s_ca = float(np.dot(n_ca, point))
+    if float(np.dot(n_ab, c)) < 0.0:
+        s_ab = -s_ab
+    if float(np.dot(n_bc, a)) < 0.0:
+        s_bc = -s_bc
+    if float(np.dot(n_ca, b)) < 0.0:
+        s_ca = -s_ca
+    return s_ab >= -1e-15 and s_bc >= -1e-15 and s_ca >= -1e-15
 
 
 def point_in_spherical_quad(point, corners) -> bool:
     """True when a unit vector lies inside a spherical quad."""
     corners = np.asarray(corners, dtype=float)
     point = np.asarray(point, dtype=float)
-    return _same_hemisphere(corners[0], corners[1], corners[2], point) or _same_hemisphere(
+    return _triangle_contains(corners[0], corners[1], corners[2], point) or _triangle_contains(
         corners[0], corners[2], corners[3], point
     )
 
