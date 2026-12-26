@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from simularity.sky.schema import StarCatalog, unit_vectors
 
@@ -146,7 +147,10 @@ def project_stars_quads(
         raise ValueError("observed_omega must match the pixel grid")
     intensity = np.zeros((height, width), dtype=float)
     omega_src = np.zeros((height, width), dtype=float)
-    contains = np.zeros((len(star_flux), height, width), dtype=bool)
+    quads = np.empty((height, width, 4, 3), dtype=float)
+    centres = []
+    radii = []
+    pixel_index = []
     for j in range(height):
         for i in range(width):
             corners = np.stack(
@@ -157,15 +161,38 @@ def project_stars_quads(
                     corner_sky[j + 1, i],
                 )
             )
+            quads[j, i] = corners
             omega_src[j, i] = spherical_quad_area(corners)
             if omega_src[j, i] <= 0.0:
                 continue
-            for star_index, vector in enumerate(star_vectors):
-                contains[star_index, j, i] = point_in_spherical_quad(vector, corners)
+            centre = corners.mean(axis=0)
+            norm = float(np.linalg.norm(centre))
+            if norm <= 0.0:
+                continue
+            centre = centre / norm
+            dots = np.clip(corners @ centre, -1.0, 1.0)
+            radius = float(np.max(np.arccos(dots)))
+            centres.append(centre)
+            radii.append(radius)
+            pixel_index.append((j, i))
+
+    hits_by_star: list[list[tuple[int, int]]] = [[] for _ in range(len(star_flux))]
+    if centres and len(star_flux):
+        tree = cKDTree(np.asarray(centres, dtype=float))
+        max_radius = max(radii)
+        # Chord length for the largest pixel bounding radius, plus a small margin.
+        search_chord = 2.0 * math.sin(0.5 * min(max_radius + 1e-6, math.pi))
+        for star_index, vector in enumerate(star_vectors):
+            unit = np.asarray(vector, dtype=float)
+            unit = unit / np.linalg.norm(unit)
+            for candidate in tree.query_ball_point(unit, search_chord):
+                j, i = pixel_index[int(candidate)]
+                if point_in_spherical_quad(unit, quads[j, i]):
+                    hits_by_star[star_index].append((j, i))
 
     for star_index, flux in enumerate(star_flux):
-        hits = np.argwhere(contains[star_index])
-        if hits.size == 0:
+        hits = hits_by_star[star_index]
+        if not hits:
             continue
         for component in _connected_components(hits):
             share = float(flux) / float(len(component))
@@ -174,7 +201,7 @@ def project_stars_quads(
     return intensity
 
 
-def _connected_components(hits: np.ndarray) -> list[list[tuple[int, int]]]:
+def _connected_components(hits) -> list[list[tuple[int, int]]]:
     """Group pixel hits so a star on a shared edge is one image, not two."""
     remaining = {(int(j), int(i)) for j, i in hits}
     components: list[list[tuple[int, int]]] = []

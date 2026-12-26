@@ -86,6 +86,18 @@ def _reconstruct_zip(payload: bytes) -> bytes:
     return out.tobytes()
 
 
+def _unpacked_chunk_size(channels: list[tuple[str, int]], width: int, nlines: int) -> int:
+    nbytes = 0
+    for _, pixel_type in channels:
+        if pixel_type == _HALF:
+            nbytes += width * nlines * 2
+        elif pixel_type == _FLOAT:
+            nbytes += width * nlines * 4
+        else:
+            raise ValueError(f"unsupported OpenEXR pixel type {pixel_type}")
+    return nbytes
+
+
 def _decode_channels(
     payload: bytes, channels: list[tuple[str, int]], width: int, nlines: int
 ) -> dict[str, np.ndarray]:
@@ -139,10 +151,15 @@ def read_exr_rgb(path) -> np.ndarray:
     for chunk_offset in offsets:
         y, size = struct.unpack_from("<ii", data, chunk_offset)
         payload = data[chunk_offset + 8 : chunk_offset + 8 + size]
-        if compression == _ZIP_COMPRESSION:
-            payload = _reconstruct_zip(payload)
         row = y - y_min
         nlines = min(lines_per_chunk, height - row)
+        unpacked = _unpacked_chunk_size(channels, width, nlines)
+        if compression == _ZIP_COMPRESSION:
+            # OpenEXR stores the uncompressed chunk when ZIP would not shrink it.
+            if size < unpacked:
+                payload = _reconstruct_zip(payload)
+            elif size != unpacked:
+                raise ValueError("OpenEXR ZIP chunk size is inconsistent with the data window")
         decoded = _decode_channels(payload, channels, width, nlines)
         rgb[row : row + nlines, :, 0] = decoded["R"]
         rgb[row : row + nlines, :, 1] = decoded["G"]
@@ -248,6 +265,8 @@ def write_zip_exr_rgb(path, rgb) -> Path:
             half[y + line, :, ch].tobytes() for line in range(nlines) for ch in (2, 1, 0)
         )
         packed = _prepare_zip(payload)
+        if len(packed) >= len(payload):
+            packed = payload
         chunk = struct.pack("<ii", y, len(packed)) + packed
         offsets.append(cursor)
         chunks.append(chunk)

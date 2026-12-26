@@ -111,6 +111,9 @@ def test_synthetic_map_and_tiny_exr_round_trip(tmp_path):
     zip_rgb = np.linspace(0.0, 1.0, 20 * 8 * 3, dtype=np.float32).reshape(20, 8, 3)
     zip_path = write_zip_exr_rgb(tmp_path / "tiny_zip.exr", zip_rgb)
     np.testing.assert_allclose(read_exr_rgb(zip_path), zip_rgb, atol=1e-3)
+    raw_rgb = np.random.default_rng(0).random((20, 8, 3), dtype=np.float32)
+    raw_path = write_zip_exr_rgb(tmp_path / "tiny_zip_raw.exr", raw_rgb)
+    np.testing.assert_allclose(read_exr_rgb(raw_path), raw_rgb, atol=1e-3)
     with pytest.raises(FileNotFoundError):
         load_milkyway_map(tmp_path, fetch=False)
 
@@ -167,6 +170,18 @@ def test_star_between_ray_centres_is_not_dropped():
     assert not point_in_spherical_quad(-interior, quad)
     antipode = project_stars_quads((-interior)[None, :], np.array([1.0]), corners, omega)
     assert integrate_intensity(antipode, omega) == pytest.approx(0.0, abs=1e-12)
+
+    rng = np.random.default_rng(1)
+    many = rng.normal(size=(256, 3))
+    many /= np.linalg.norm(many, axis=1, keepdims=True)
+    fluxes = np.ones(len(many))
+    projected = project_stars_quads(many, fluxes, corners, omega)
+    visible = np.array(
+        [any(point_in_spherical_quad(star, np.stack((
+            corners[j, i], corners[j, i + 1], corners[j + 1, i + 1], corners[j + 1, i]
+        ))) for j in range(size) for i in range(size)) for star in many]
+    )
+    assert integrate_intensity(projected, omega) == pytest.approx(float(np.count_nonzero(visible)), rel=1e-6)
 
 
 def test_schwarzschild_einstein_ring_and_point_source_magnification():
