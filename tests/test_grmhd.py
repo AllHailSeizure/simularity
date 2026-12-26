@@ -36,6 +36,7 @@ from simularity.transfer.grmhd.plasma import (
 )
 from simularity.transfer.grmhd import provenance
 from simularity.transfer.integrator import integrate_ray, launch_state
+from simularity.transfer.synchrotron import magnetic_field_gauss
 from simularity.transfer.units import M_PROTON_G, NU_230GHZ_HZ
 
 SPIN = 0.94
@@ -298,6 +299,42 @@ def test_four_velocity_and_magnetic_orthogonality_at_interpolated_points(mks_dum
         ub = float(fluid.u_up @ gcov @ fluid.b_up)
         assert u_norm == pytest.approx(-1.0, abs=1.0e-12)
         assert ub == pytest.approx(0.0, abs=1.0e-12)
+
+
+def test_fluid_state_matches_across_geometric_mass(mks_dump):
+    plasma_unit = GrmhdPlasma(
+        mks_dump, Geometry(1.0, SPIN), mass_msun=6.5e9, m_unit_g=1.0e24, sigma_cut=10.0
+    )
+    mass = 10.0
+    plasma_scaled = GrmhdPlasma(
+        mks_dump,
+        Geometry(mass, mass * SPIN),
+        mass_msun=6.5e9,
+        m_unit_g=1.0e24,
+        sigma_cut=10.0,
+    )
+    samples = [
+        (4.0, 0.3, 0.2),
+        (6.5, -1.1, 1.4),
+        (5.0, 0.0, 0.0),
+    ]
+    for x, y, z in samples:
+        unit = plasma_unit.fluid_state(x, y, z)
+        scaled = plasma_scaled.fluid_state(mass * x, mass * y, mass * z)
+        assert unit.n_e > 0.0
+        assert scaled.n_e == pytest.approx(unit.n_e)
+        assert scaled.theta_e == pytest.approx(unit.theta_e)
+        np.testing.assert_allclose(scaled.u_up, unit.u_up, atol=1.0e-12)
+        g_unit = metric(plasma_unit.geometry, x, y, z)
+        g_scaled = metric(plasma_scaled.geometry, mass * x, mass * y, mass * z)
+        assert float(scaled.u_up @ g_scaled @ scaled.u_up) == pytest.approx(-1.0, abs=1.0e-12)
+        assert float(scaled.u_up @ g_scaled @ scaled.b_up) == pytest.approx(0.0, abs=1.0e-12)
+        b_unit = magnetic_field_gauss(plasma_unit.geometry, x, y, z, unit.b_up)
+        b_scaled = magnetic_field_gauss(
+            plasma_scaled.geometry, mass * x, mass * y, mass * z, scaled.b_up
+        )
+        assert b_scaled == pytest.approx(b_unit, rel=1.0e-12, abs=1.0e-12)
+        assert float(unit.u_up @ g_unit @ unit.u_up) == pytest.approx(-1.0, abs=1.0e-12)
 
 
 def test_sigma_cut_masks_funnel_and_temperature_ratios(tmp_path):

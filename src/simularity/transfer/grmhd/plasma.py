@@ -135,13 +135,19 @@ def cartesian_four_vectors(
     """Native reconstruction pushed into Cartesian Kerr–Schild."""
     u_native, b_native, b2 = native_four_vectors(coords, x1, x2, x3, primitives)
     jac = jacobian_native_to_cartesian(coords, x1, x2, x3)
-    # Dump charts are stored in units of M. Spatial Cartesian components
-    # therefore scale with geometry.M; native dump coordinates do not.
-    scale = geometry.M
-    jac_scaled = jac.copy()
-    jac_scaled[1:, :] *= scale
-    u_cart = transform_vector(jac_scaled, u_native)
-    b_cart = transform_vector(jac_scaled, b_native)
+    # Dump charts use M = 1. Transfer Cartesian lengths are those dump
+    # lengths times ``geometry.M``, and Kerr–Schild time scales with the
+    # same factor so the dimensionless metric is unchanged at corresponding
+    # points. Four-velocity is ``dx^μ / dτ``, so the length factors cancel
+    # and ``u^μ`` keeps the dump Cartesian components. The magnetic
+    # four-vector is stored so that ``√(b_μ b^μ)`` is the field strength;
+    # that invariant is likewise unchanged, so ``b^μ`` keeps the dump
+    # Cartesian components. Scaling only the spatial Jacobian rows would
+    # make a static sample spacelike whenever ``geometry.M != 1``.
+    if geometry.M <= 0.0:
+        raise ValueError("GRMHD four-vectors require a Kerr geometry")
+    u_cart = transform_vector(jac, u_native)
+    b_cart = transform_vector(jac, b_native)
     return u_cart, b_cart, b2
 
 
