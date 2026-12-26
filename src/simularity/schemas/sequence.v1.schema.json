@@ -22,6 +22,16 @@
     "finite_number": {
       "type": "number"
     },
+    "nonnegative_number": {
+      "description": "Finite mass M >= 0. Flat space is M = 0.",
+      "type": "number",
+      "minimum": 0
+    },
+    "positive_number": {
+      "description": "Strictly positive length, such as a thin-disc outer radius.",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
     "ks_vector": {
       "description": "Contravariant 4-vector in ingoing Cartesian Kerr-Schild coordinates (T, x, y, z).",
       "type": "array",
@@ -34,7 +44,7 @@
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },
-        "r_out": { "$ref": "#/$defs/finite_number" }
+        "r_out": { "$ref": "#/$defs/positive_number" }
       }
     },
     "sky": {
@@ -60,7 +70,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "M": { "$ref": "#/$defs/finite_number" },
+        "M": { "$ref": "#/$defs/nonnegative_number" },
         "spin": { "$ref": "#/$defs/finite_number" },
         "charge": { "$ref": "#/$defs/finite_number" },
         "disc": { "$ref": "#/$defs/disc" },

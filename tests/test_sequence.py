@@ -86,6 +86,9 @@ def test_runtime_validator_stays_in_sync_with_schema():
         (lambda seq: seq["frames"][0]["scene"].update({"observer": "zamo"}), "unknown scene"),
         (lambda seq: seq["frames"][0].update({"scene": {"grmhd": {"time": 1.0}}}), "path"),
         (lambda seq: seq.update({"frames": []}), "non-empty"),
+        (lambda seq: seq["frames"][0]["scene"].update({"M": -1.0}), "non-negative"),
+        (lambda seq: seq["frames"][0]["scene"].update({"disc": {"r_out": 0.0}}), "positive"),
+        (lambda seq: seq["frames"][0]["scene"].update({"disc": {"r_out": -2.0}}), "positive"),
     ],
 )
 def test_strict_rejection_of_invalid_sequence_documents(mutator, match):
@@ -210,6 +213,66 @@ def test_fast_light_sequence_rejects_unordered_dump_times():
             spin=0.5,
             r=12.0,
         )
+
+
+def test_sweep_generators_accept_numpy_numeric_scalars():
+    spins = list(np.linspace(0.0, 0.9, 4))
+    assert all(type(spin) is not float for spin in spins)
+    sequence = spin_sweep(
+        spins,
+        M=np.float64(1.0),
+        charge=np.float64(0.0),
+        r=np.float64(15.0),
+        theta=np.float64(math.radians(70.0)),
+    )
+    assert [frame["scene"]["spin"] for frame in sequence["frames"]] == pytest.approx(
+        [float(spin) for spin in spins]
+    )
+    check_sequence_tetrads(sequence)
+
+    inclinations = inclination_sweep(list(np.linspace(0.4, 1.2, 3)), spin=np.float64(0.5), r=16.0)
+    azimuths = azimuth_sweep(list(np.linspace(0.0, 0.8, 3)), spin=0.2, r=np.int64(14))
+    pan = orbit_pan(np.int64(3), spin=0.4, r=11.0, phi_stop=np.float64(math.pi / 2))
+    movie = grmhd_fast_light_sequence(
+        ["a.h5", "b.h5"],
+        times=list(np.linspace(0.0, 5.0, 2)),
+        spin=np.float64(0.3),
+        r=12.0,
+    )
+    for generated in (inclinations, azimuths, pan, movie):
+        check_sequence_tetrads(generated)
+
+    with pytest.raises(SequenceError, match="finite"):
+        spin_sweep([True], r=12.0)
+    with pytest.raises(SequenceError, match="finite"):
+        spin_sweep([np.bool_(False)], r=12.0)
+    with pytest.raises(SequenceError, match="positive integer"):
+        orbit_pan(True, spin=0.4, r=11.0)
+
+
+def test_schema_numeric_bounds_match_runtime_validation():
+    schema = load_sequence_schema()
+    assert schema["$defs"]["nonnegative_number"]["minimum"] == 0
+    assert schema["$defs"]["positive_number"]["exclusiveMinimum"] == 0
+    assert schema["$defs"]["scene"]["properties"]["M"]["$ref"] == "#/$defs/nonnegative_number"
+    assert schema["$defs"]["disc"]["properties"]["r_out"]["$ref"] == "#/$defs/positive_number"
+
+    valid = _valid_sequence()
+    valid["frames"][0]["scene"]["M"] = 0.0
+    valid["frames"][0]["scene"]["disc"] = {"enabled": True, "r_out": 20.0}
+    assert_schema_valid(validate_sequence(valid), schema)
+
+    negative_mass = _valid_sequence()
+    negative_mass["frames"][0]["scene"]["M"] = -1.0
+    assert_schema_invalid(negative_mass, schema)
+    with pytest.raises(SequenceError, match="non-negative"):
+        validate_sequence(negative_mass)
+
+    zero_radius = _valid_sequence()
+    zero_radius["frames"][0]["scene"]["disc"] = {"r_out": 0.0}
+    assert_schema_invalid(zero_radius, schema)
+    with pytest.raises(SequenceError, match="positive"):
+        validate_sequence(zero_radius)
 
 
 def test_schema_accepts_interior_ks_coordinates_without_bl_keys():

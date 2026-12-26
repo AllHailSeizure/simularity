@@ -20,15 +20,23 @@ from simularity.sequence.state import check_tetrad_orthonormal
 
 
 def _finite(value: float, label: str) -> float:
-    if type(value) is bool or type(value) not in (int, float) or not math.isfinite(value):
+    if isinstance(value, (bool, np.bool_)):
         raise SequenceError(f"{label} must be a finite number")
-    return float(value)
+    if not isinstance(value, (int, float, np.integer, np.floating)):
+        raise SequenceError(f"{label} must be a finite number")
+    number = float(value)
+    if not math.isfinite(number):
+        raise SequenceError(f"{label} must be a finite number")
+    return number
 
 
 def _positive_count(count: int, label: str = "count") -> int:
-    if type(count) is not int or count < 1:
+    if isinstance(count, (bool, np.bool_)) or not isinstance(count, (int, np.integer)):
         raise SequenceError(f"{label} must be a positive integer")
-    return count
+    resolved = int(count)
+    if resolved < 1:
+        raise SequenceError(f"{label} must be a positive integer")
+    return resolved
 
 
 def _linspace(start: float, stop: float, count: int) -> list[float]:
