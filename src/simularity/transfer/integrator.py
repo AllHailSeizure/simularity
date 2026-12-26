@@ -27,10 +27,12 @@ from simularity.transfer.backend import (
     BACKEND_CPP,
     BACKEND_PYTHON,
     default_backend,
+    grmhd_custom_emission,
     native_available,
     native_camera,
     native_medium,
     require_backend,
+    resolve_grmhd_backend,
 )
 from simularity.transfer.fluid import TransferMedium
 from simularity.transfer.units import affine_step_cgs
@@ -291,7 +293,14 @@ def integrate_ray(
     observer=None,
 ) -> RayTransferResult:
     """Trace one camera ray backward and accumulate ``(τ, ℐ)`` in one pass."""
-    if backend is None:
+    from simularity.transfer.grmhd.medium import GrmhdMedium
+
+    if type(medium) is GrmhdMedium:
+        if grmhd_custom_emission(medium) or observer is None:
+            backend = BACKEND_PYTHON
+        else:
+            backend = resolve_grmhd_backend(backend, medium)
+    elif backend is None:
         # The native ray entry point needs the camera that launched ``state0``.
         # Callers that omit the observer keep the Python reference path.
         backend = BACKEND_CPP if observer is not None and native_available() else BACKEND_PYTHON

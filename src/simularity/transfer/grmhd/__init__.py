@@ -52,6 +52,7 @@ from simularity.transfer.grmhd.plasma import (
     DEFAULT_SIGMA_CUT,
     CodeUnits,
 )
+from simularity.transfer.backend import resolve_grmhd_backend
 from simularity.transfer.grmhd import provenance
 
 __all__ = [
@@ -88,6 +89,7 @@ __all__ = [
     "provenance",
     "read_dump",
     "render_grmhd_230ghz",
+    "resolve_grmhd_backend",
     "sample_dump_mks_benchmark",
     "thermal_synchrotron_distribution",
     "volumetric_synchrotron_manifest",
