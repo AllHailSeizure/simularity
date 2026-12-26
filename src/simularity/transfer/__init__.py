@@ -12,6 +12,15 @@ from simularity.transfer.camera import (
     render_riaf_230ghz,
 )
 from simularity.transfer.fluid import FluidState, TransferCoefficients, TransferMedium
+from simularity.transfer.grmhd.benchmark import (
+    IpoleSampleDumpBenchmark,
+    render_grmhd_230ghz,
+    sample_dump_mks_benchmark,
+)
+from simularity.transfer.grmhd.manifest import (
+    manifest_json,
+    volumetric_230ghz_manifest,
+)
 from simularity.transfer.gold2020 import (
     GOLD_EXACT_FLUX_JY,
     GOLD_TESTS,
@@ -61,6 +70,7 @@ __all__ = [
     "FluidState",
     "GoldAnalyticMedium",
     "GoldTestSpec",
+    "IpoleSampleDumpBenchmark",
     "RayTransferResult",
     "RiafMedium",
     "RiafPlasma",
@@ -84,13 +94,17 @@ __all__ = [
     "jansky_per_pixel",
     "length_unit_cm",
     "magnetic_four_vector_ks",
+    "manifest_json",
     "pitch_angle_sine",
     "planck_nu",
     "render_gold_test",
+    "render_grmhd_230ghz",
     "render_medium_image",
     "render_riaf_230ghz",
     "riaf_four_velocity_ks",
     "riaf_medium",
+    "sample_dump_mks_benchmark",
+    "volumetric_230ghz_manifest",
     "synchrotron_emission",
     "thermal_synchrotron_absorptivity",
     "thermal_synchrotron_emissivity",
