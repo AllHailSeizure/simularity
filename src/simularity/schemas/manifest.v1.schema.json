@@ -17,7 +17,7 @@
       "uniqueItems": true,
       "items": {
         "type": "string",
-        "enum": ["geodesic", "thin_disc", "volumetric_230ghz", "physical_sky"]
+        "enum": ["geodesic", "thin_disc", "volumetric_synchrotron", "physical_sky"]
       }
     },
     "fields": {
@@ -96,7 +96,7 @@
       "status": { "units": "label", "color_space": null, "optional": true },
       "geometric_mass": { "units": "M", "color_space": null, "optional": true }
     },
-    "volumetric_230ghz": {
+    "volumetric_synchrotron": {
       "specific_intensity_cgs": {
         "units": "erg s^-1 cm^-2 Hz^-1 sr^-1",
         "color_space": null

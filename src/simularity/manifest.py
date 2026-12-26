@@ -60,7 +60,7 @@ EXTRA_FIELD_SPECS = {
 CAPABILITY_MARKERS = {
     "geodesic": ("ray_class",),
     "thin_disc": ("hit",),
-    "volumetric_230ghz": ("specific_intensity_cgs",),
+    "volumetric_synchrotron": ("specific_intensity_cgs",),
     "physical_sky": ("g_sky", "sky_radiance_xyz"),
 }
 PHYSICAL_SCALE_KEYS = frozenset(_SCHEMA["properties"]["physical_scale"]["properties"])
@@ -81,7 +81,7 @@ INSTRUMENT_REQUIREMENTS = {
         "fields": ("hit", "r", "phi", "g", "mu_em", "order", "delta_omega", "g_inf"),
     },
     "eht": {
-        "capabilities": ("volumetric_230ghz",),
+        "capabilities": ("volumetric_synchrotron",),
         "fields": ("specific_intensity_cgs", "optical_depth"),
     },
     "human_eye": {
@@ -241,7 +241,7 @@ def _validate_physical_scale(scale: Any, capabilities: Iterable[str]) -> dict[st
     if unknown:
         raise ManifestError(f"unknown physical_scale fields: {', '.join(sorted(unknown))}")
     capabilities = set(capabilities)
-    if "thin_disc" in capabilities and "volumetric_230ghz" not in capabilities:
+    if "thin_disc" in capabilities and "volumetric_synchrotron" not in capabilities:
         baked = THIN_DISC_LIVE_SCALE_KEYS & scale.keys()
         if baked:
             raise ManifestError(

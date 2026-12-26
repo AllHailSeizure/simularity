@@ -35,7 +35,7 @@ from simularity.transfer.grmhd.interp import interpolate_primitives
 from simularity.transfer.grmhd.manifest import (
     grmhd_source_record,
     manifest_json,
-    volumetric_230ghz_manifest,
+    volumetric_synchrotron_manifest,
     volumetric_field_arrays,
 )
 from simularity.transfer.grmhd.medium import GrmhdMedium, GrmhdPlasma, grmhd_medium
@@ -92,6 +92,6 @@ __all__ = [
     "resolve_grmhd_backend",
     "sample_dump_mks_benchmark",
     "thermal_synchrotron_distribution",
-    "volumetric_230ghz_manifest",
+    "volumetric_synchrotron_manifest",
     "volumetric_field_arrays",
 ]

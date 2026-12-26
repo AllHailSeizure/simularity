@@ -1,4 +1,4 @@
-"""Volumetric 230 GHz ``manifest_json`` contract for ``fields.npz``.
+"""Volumetric synchrotron ``manifest_json`` contract for ``fields.npz``.
 
 ``config_json`` remains the source of truth for spacetime, observer and
 solver settings. This helper writes only the locked capability manifest:
@@ -12,7 +12,7 @@ import json
 from typing import Any
 
 SCHEMA_VERSION = 1
-CAPABILITIES = ("geodesic", "volumetric_230ghz")
+CAPABILITIES = ("geodesic", "volumetric_synchrotron")
 SPECIFIC_INTENSITY_UNITS = "erg s^-1 cm^-2 Hz^-1 sr^-1"
 OPTICAL_DEPTH_UNITS = "dimensionless"
 
@@ -74,14 +74,14 @@ def grmhd_source_record(
     return record
 
 
-def volumetric_230ghz_manifest(
+def volumetric_synchrotron_manifest(
     *,
     mass_msun: float,
     distance_pc: float,
     freq_hz: float,
     grmhd_source: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build the locked volumetric 230 GHz ``manifest_json`` object."""
+    """Build the locked volumetric synchrotron ``manifest_json`` object."""
     physical_scale: dict[str, Any] = {
         "M_solar": float(mass_msun),
         "distance_pc": float(distance_pc),
@@ -104,7 +104,7 @@ def volumetric_230ghz_manifest(
 
 def manifest_json(manifest: dict[str, Any] | None = None, **kwargs) -> str:
     """Serialize a volumetric manifest as the UTF-8 JSON stored in ``fields.npz``."""
-    payload = volumetric_230ghz_manifest(**kwargs) if manifest is None else dict(manifest)
+    payload = volumetric_synchrotron_manifest(**kwargs) if manifest is None else dict(manifest)
     _reject_config_keys(payload)
     return json.dumps(payload, indent=2, allow_nan=False) + "\n"
 
