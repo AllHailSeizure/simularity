@@ -22,7 +22,10 @@ from simularity.transfer.gold2020 import (
 )
 from simularity.transfer.riaf import RiafMedium, RiafPlasma
 from simularity.transfer.synchrotron import (
+    KappaSynchrotronEmission,
     ThermalSynchrotronEmission,
+    kappa_synchrotron_absorptivity,
+    kappa_synchrotron_emissivity,
     thermal_synchrotron_absorptivity,
     thermal_synchrotron_emissivity,
 )
@@ -115,6 +118,49 @@ def test_native_synchrotron_matches_python_reference():
     assert cpp_alpha(NU_230GHZ_HZ, 1.0e5, 20.0, 30.0, 0.7) == pytest.approx(a_py, rel=1.0e-10)
     cold = thermal_synchrotron_emissivity(1.0e11, 1.0e4, 0.05, 20.0, 0.8)
     assert cpp_j(1.0e11, 1.0e4, 0.05, 20.0, 0.8) == pytest.approx(cold, rel=1.0e-8)
+
+
+@pytest.mark.parametrize("kappa", [3.5, 4.0, 5.0, 7.0, float("inf")])
+@pytest.mark.parametrize("nu_hz", [4.3e10, 8.6e10, NU_230GHZ_HZ])
+@pytest.mark.parametrize("sine", [0.2, 0.5, 0.9])
+def test_native_kappa_synchrotron_matches_python_reference(kappa, nu_hz, sine):
+    from simularity.ks._native import (
+        kappa_synchrotron_absorptivity as cpp_alpha,
+        kappa_synchrotron_emissivity as cpp_j,
+    )
+
+    j_py = kappa_synchrotron_emissivity(nu_hz, 1.0e5, 20.0, 30.0, sine, kappa)
+    a_py = kappa_synchrotron_absorptivity(nu_hz, 1.0e5, 20.0, 30.0, sine, kappa)
+    assert cpp_j(nu_hz, 1.0e5, 20.0, 30.0, sine, kappa) == pytest.approx(j_py, rel=1.0e-10)
+    assert cpp_alpha(nu_hz, 1.0e5, 20.0, 30.0, sine, kappa) == pytest.approx(a_py, rel=1.0e-10)
+
+
+def test_native_kappa_rejects_invalid_values():
+    from simularity.ks._native import kappa_synchrotron_emissivity as cpp_j
+
+    with pytest.raises(ValueError, match="kappa must be greater than 3"):
+        cpp_j(NU_230GHZ_HZ, 1.0e5, 20.0, 30.0, 0.7, 3.0)
+
+
+def test_kappa_riaf_backend_parity():
+    geometry = Geometry(1.0, 0.94, 0.0)
+    plasma = RiafPlasma(geometry, n_e0=3.0e5, theta_e0=20.0, b0=40.0, scale_height=0.45)
+    medium = RiafMedium(plasma, emission=KappaSynchrotronEmission(geometry, 3.5))
+    observer = far_field_observer(geometry, 1000.0, 60.0, model="static")
+    kwargs = dict(
+        size=3,
+        fov_m=18.0,
+        r_g_cm=gravitational_radius_cm_from_msun(M87_MASS_MSUN),
+        distance_cm=M87_DISTANCE_CM,
+        nu_obs_hz=NU_230GHZ_HZ,
+        workers=1,
+    )
+    python_image = render_medium_image(observer, medium, backend="python", **kwargs)
+    cpp_image = render_medium_image(observer, medium, backend="cpp", **kwargs)
+    _assert_image_parity(python_image, cpp_image)
+    thermal = render_medium_image(observer, RiafMedium(plasma), backend="python", **kwargs)
+    assert python_image.intensity_nu.max() > 0.0
+    assert not np.allclose(python_image.intensity_nu, thermal.intensity_nu)
 
 
 def test_cpp_backend_is_default_when_native_is_available():

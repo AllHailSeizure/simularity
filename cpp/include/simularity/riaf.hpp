@@ -4,6 +4,7 @@
 #include "simularity/geometry.hpp"
 #include "simularity/synchrotron.hpp"
 
+#include <optional>
 #include <string>
 
 namespace simularity {
@@ -70,6 +71,7 @@ struct RiafPlasma {
 class RiafMedium : public TransferMedium {
 public:
     explicit RiafMedium(RiafPlasma plasma);
+    RiafMedium(RiafPlasma plasma, KappaSynchrotronEmission kappa_emission);
 
     FluidState fluid_state(double x, double y, double z) const override;
     TransferCoefficients coefficients(
@@ -79,6 +81,7 @@ public:
 
     RiafPlasma plasma;
     ThermalSynchrotronEmission emission;
+    std::optional<KappaSynchrotronEmission> kappa_emission;
 };
 
 }  // namespace simularity

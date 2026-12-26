@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
+#include <stdexcept>
 #include <string>
 
 namespace {
@@ -167,6 +169,64 @@ int main() {
             thermal_synchrotron_emissivity(nu, n_e, theta_e, b_gauss, 0.0) == 0.0,
             "vanishing pitch sine zeros the emissivity"
         );
+    }
+
+    {
+        const double inf = std::numeric_limits<double>::infinity();
+        const double n_e = 1.0e5;
+        const double theta_e = 20.0;
+        const double b_gauss = 30.0;
+        const double sine = 0.7;
+        const double frequencies[] = {4.3e10, 8.6e10, 2.3e11};
+        const double sines[] = {0.2, 0.5, 0.9};
+        const double kappas[] = {3.5, 4.0, 5.0, 7.0};
+        for (double nu : frequencies) {
+            check_rel(
+                kappa_synchrotron_emissivity(nu, n_e, theta_e, b_gauss, sine, inf),
+                thermal_synchrotron_emissivity(nu, n_e, theta_e, b_gauss, sine),
+                0.0,
+                "infinite kappa emissivity matches the thermal Maxwell-Juettner fit"
+            );
+            check_rel(
+                kappa_synchrotron_absorptivity(nu, n_e, theta_e, b_gauss, sine, inf),
+                thermal_synchrotron_absorptivity(nu, n_e, theta_e, b_gauss, sine),
+                0.0,
+                "infinite kappa absorptivity matches the thermal Kirchhoff value"
+            );
+        }
+        for (double kappa : kappas) {
+            for (double nu : frequencies) {
+                for (double pitch : sines) {
+                    const double j_nu = kappa_synchrotron_emissivity(
+                        nu, n_e, theta_e, b_gauss, pitch, kappa
+                    );
+                    const double alpha = kappa_synchrotron_absorptivity(
+                        nu, n_e, theta_e, b_gauss, pitch, kappa
+                    );
+                    check(j_nu > 0.0, "kappa emissivity is positive");
+                    check(alpha > 0.0, "kappa absorptivity is positive");
+                    const double kirchhoff = j_nu / planck_nu(nu, electron_temperature_k(theta_e));
+                    check(
+                        std::fabs(alpha - kirchhoff) > 1.0e-6 * std::max(alpha, kirchhoff),
+                        "kappa absorptivity is independent of j_nu / B_nu"
+                    );
+                }
+            }
+        }
+        bool rejected = false;
+        try {
+            kappa_synchrotron_emissivity(2.3e11, n_e, theta_e, b_gauss, sine, 3.0);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        check(rejected, "kappa = 3 is rejected");
+        rejected = false;
+        try {
+            kappa_synchrotron_absorptivity(2.3e11, n_e, theta_e, b_gauss, sine, 2.5);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        check(rejected, "kappa <= 3 is rejected");
     }
 
     if (g_failures != 0) {

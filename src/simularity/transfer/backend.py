@@ -56,16 +56,20 @@ def native_gold_medium(medium):
 
 
 def _native_riaf_emission(medium) -> bool:
-    from simularity.transfer.synchrotron import ThermalSynchrotronEmission
+    from simularity.transfer.synchrotron import (
+        KappaSynchrotronEmission,
+        ThermalSynchrotronEmission,
+    )
 
     emission = medium.emission
-    return (
-        type(emission) is ThermalSynchrotronEmission
-        and emission.geometry == medium.plasma.geometry
-    )
+    if emission.geometry != medium.plasma.geometry:
+        return False
+    return type(emission) is ThermalSynchrotronEmission or type(emission) is KappaSynchrotronEmission
 
 
 def native_riaf_medium(medium):
+    from simularity.transfer.synchrotron import KappaSynchrotronEmission
+
     native = native_module()
     plasma = medium.plasma
     geometry = native.Geometry(plasma.geometry.M, plasma.geometry.a, plasma.geometry.charge)
@@ -91,6 +95,9 @@ def native_riaf_medium(medium):
     ):
         setattr(native_plasma, name, getattr(plasma, name))
     native_plasma.validate()
+    emission = medium.emission
+    if type(emission) is KappaSynchrotronEmission:
+        return native.RiafMedium(native_plasma, emission.kappa, emission.kappa_width)
     return native.RiafMedium(native_plasma)
 
 
