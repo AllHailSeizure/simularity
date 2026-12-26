@@ -68,6 +68,36 @@ def _parser():
     physics.add_argument(
         "--disc", action=argparse.BooleanOptionalAction, help="enable thin-disc tracing (default: off)"
     )
+    sequence = commands.add_parser(
+        "sequence", help="trace a Kerr-Schild sequence and save per-frame archives"
+    )
+    sequence.add_argument(
+        "--config", type=Path, required=True, help="pure Kerr-Schild sequence JSON document"
+    )
+    sequence.add_argument(
+        "--output-dir", type=Path, help="sequence output directory (default: working directory)"
+    )
+    sequence_settings = sequence.add_argument_group("render settings")
+    sequence_settings.argument_default = argparse.SUPPRESS
+    sequence_defaults = {
+        "size": 32, "fov": 60.0, "yaw": 0.0, "backend": "cpp",
+        "rtol": VALIDATION_RTOL, "atol": VALIDATION_ATOL, "workers": 1,
+    }
+    for key, value_type, help_text, options in (
+        ("size", int, "square frame width in pixels", {}),
+        ("fov", float, "horizontal field of view in degrees", {}),
+        ("yaw", float, "turn from inward toward +e_phi in degrees", {}),
+        ("backend", str, "integration backend", {"choices": BACKENDS}),
+        ("rtol", float, "relative solver tolerance", {}),
+        ("atol", float, "absolute solver tolerance", {}),
+        ("workers", int, "native worker count", {}),
+    ):
+        sequence_settings.add_argument(
+            "--" + key.replace("_", "-"),
+            type=value_type,
+            **options,
+            help=f"{help_text} (default: {sequence_defaults[key]})",
+        )
     return parser
 
 
@@ -179,17 +209,32 @@ def _run(config, directory):
     finalize_tracked_run(directory)
 
 
+def _sequence(config_path, directory, overrides):
+    from simularity.sequence.runner import run_sequence
+    from simularity.sequence.schema import SequenceError
+
+    if config_path is None:
+        raise SequenceError("sequence --config is required")
+    run_sequence(config_path, directory, render_settings=overrides)
+
+
 def main(argv=None):
     parser = _parser()
-    args = vars(parser.parse_args(argv))
+    parsed = parser.parse_args(argv)
+    command = parsed.command
+    args = vars(parsed)
     args.pop("command")
     config_path = args.pop("config")
     directory = args.pop("output_dir")
     output = directory if directory is not None else Path.cwd()
     try:
-        _run(_resolve(config_path, args), output)
+        if command == "sequence":
+            _sequence(config_path, output, args)
+        else:
+            _run(_resolve(config_path, args), output)
     except (ValueError, OSError, ImportError, RuntimeError, OverflowError) as exc:
-        mark_run_failed(output, str(exc))
+        if command == "run":
+            mark_run_failed(output, str(exc))
         parser.error(str(exc))
     return 0
 

@@ -726,6 +726,23 @@ PYBIND11_MODULE(_native, m) {
             py::arg("t") = 0.0,
             py::arg("roll") = 0.0
         )
+        .def_static(
+            "from_ks",
+            [](const Geometry& geometry,
+               double T,
+               double x,
+               double y,
+               double z,
+               const py::array& frame) {
+                return CartesianObserver::from_ks(geometry, T, x, y, z, numpy_to_mat4(frame));
+            },
+            py::arg("geometry"),
+            py::arg("T"),
+            py::arg("x"),
+            py::arg("y"),
+            py::arg("z"),
+            py::arg("frame")
+        )
         .def_readonly("geometry", &CartesianObserver::geometry)
         .def_readonly("model", &CartesianObserver::model)
         .def_readonly("roll", &CartesianObserver::roll)
