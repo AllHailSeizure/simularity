@@ -26,7 +26,7 @@ from simularity.transfer.grmhd.manifest import (
     CONFIG_JSON_KEYS,
     grmhd_source_record,
     manifest_json,
-    volumetric_230ghz_manifest,
+    volumetric_synchrotron_manifest,
     volumetric_field_arrays,
 )
 from simularity.transfer.grmhd.medium import GrmhdMedium, GrmhdPlasma
@@ -387,14 +387,14 @@ def test_benchmark_helper_and_manifest_contract():
         filename=spec.dump_filename,
         doi="10.7910/DVN/XZECPF",
     )
-    manifest = volumetric_230ghz_manifest(
+    manifest = volumetric_synchrotron_manifest(
         mass_msun=spec.mass_msun,
         distance_pc=spec.distance_pc,
         freq_hz=spec.freq_hz,
         grmhd_source=source,
     )
     assert manifest["schema_version"] == 1
-    assert manifest["capabilities"] == ["geodesic", "volumetric_230ghz"]
+    assert manifest["capabilities"] == ["geodesic", "volumetric_synchrotron"]
     assert manifest["fields"]["specific_intensity_cgs"] == {
         "units": "erg s^-1 cm^-2 Hz^-1 sr^-1",
         "color_space": None,
