@@ -1,0 +1,171 @@
+"""Magnetized FluidState adapter for GRMHD dumps.
+
+The plasma returns a :class:`~simularity.transfer.fluid.FluidState` and
+nothing else. Emission stays in
+:mod:`simularity.transfer.synchrotron`, and the unpolarized integrator
+never inspects the dump layout.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+
+from simularity.ks.geometry import Geometry, metric
+from simularity.transfer.fluid import FluidState, TransferCoefficients
+from simularity.transfer.grmhd.coords import cartesian_to_native
+from simularity.transfer.grmhd.hdf5 import GrmhdDump, read_dump
+from simularity.transfer.grmhd.interp import interpolate_primitives
+from simularity.transfer.grmhd.plasma import (
+    DEFAULT_R_HIGH,
+    DEFAULT_R_LOW,
+    DEFAULT_SIGMA_CUT,
+    CodeUnits,
+    cartesian_four_vectors,
+    electron_theta,
+    magnetization,
+    plasma_beta,
+    temperature_ratio,
+)
+from simularity.transfer.synchrotron import ThermalSynchrotronEmission
+from simularity.transfer.units import M87_MASS_MSUN
+
+_VACUUM_U = np.array([1.0, 0.0, 0.0, 0.0], dtype=float)
+
+
+def _finite(*values: float) -> None:
+    if not all(math.isfinite(v) for v in values):
+        raise ValueError("GRMHD adapter parameters must be finite")
+
+
+def _normalize_timelike(
+    geometry: Geometry, x: float, y: float, z: float, u_up: np.ndarray
+) -> np.ndarray:
+    gcov = metric(geometry, x, y, z)
+    norm = float(u_up @ gcov @ u_up)
+    if not math.isfinite(norm) or norm >= 0.0:
+        raise ValueError("four-velocity is not timelike")
+    return u_up / math.sqrt(-norm)
+
+
+def _project_orthogonal(
+    geometry: Geometry, x: float, y: float, z: float, b_up: np.ndarray, u_up: np.ndarray
+) -> np.ndarray:
+    gcov = metric(geometry, x, y, z)
+    return b_up + float(b_up @ gcov @ u_up) * u_up
+
+
+@dataclass
+class GrmhdPlasma:
+    """Interpolated GRMHD plasma on Cartesian Kerr–Schild coordinates."""
+
+    dump: GrmhdDump
+    geometry: Geometry
+    mass_msun: float = M87_MASS_MSUN
+    m_unit_g: float = 1.0e26
+    r_high: float = DEFAULT_R_HIGH
+    r_low: float = DEFAULT_R_LOW
+    sigma_cut: float = DEFAULT_SIGMA_CUT
+    gamma_electron: float = 4.0 / 3.0
+
+    def __post_init__(self) -> None:
+        _finite(
+            self.mass_msun,
+            self.m_unit_g,
+            self.r_high,
+            self.r_low,
+            self.sigma_cut,
+            self.gamma_electron,
+        )
+        if self.sigma_cut <= 0.0:
+            raise ValueError("sigma_cut must be positive")
+        if self.geometry.flat:
+            raise ValueError("GRMHD dumps require a Kerr geometry")
+        spin = self.geometry.a / self.geometry.M
+        if abs(spin - self.dump.coords.a) > 1.0e-10:
+            raise ValueError("geometry spin does not match the dump")
+        self.units = CodeUnits(self.mass_msun, self.m_unit_g)
+
+    @classmethod
+    def from_file(cls, path, **kwargs) -> "GrmhdPlasma":
+        dump = read_dump(path)
+        geometry = kwargs.pop("geometry", None)
+        if geometry is None:
+            geometry = Geometry(1.0, dump.coords.a)
+        return cls(dump, geometry, **kwargs)
+
+    def _vacuum(self, x: float, y: float, z: float) -> FluidState:
+        return FluidState(x, y, z, _VACUUM_U.copy(), n_e=0.0, theta_e=0.0)
+
+    def native_coordinates(self, x: float, y: float, z: float) -> tuple[float, float, float]:
+        return cartesian_to_native(self.dump.coords, self.geometry, x, y, z)
+
+    def interpolated_primitives(self, x: float, y: float, z: float) -> np.ndarray | None:
+        try:
+            x1, x2, x3 = self.native_coordinates(x, y, z)
+        except (ValueError, RuntimeError):
+            return None
+        if not self.dump.contains_native(x1, x2, x3):
+            return None
+        return interpolate_primitives(
+            self.dump.primitives, self.dump.startx, self.dump.dx, x1, x2, x3
+        )
+
+    def fluid_state(self, x: float, y: float, z: float) -> FluidState:
+        primitives = self.interpolated_primitives(x, y, z)
+        if primitives is None:
+            return self._vacuum(x, y, z)
+        rho = float(primitives[0])
+        uu = float(primitives[1])
+        if rho <= 0.0 or not np.all(np.isfinite(primitives)):
+            return self._vacuum(x, y, z)
+        x1, x2, x3 = self.native_coordinates(x, y, z)
+        try:
+            u_up, b_up, b2 = cartesian_four_vectors(
+                self.dump.coords, self.geometry, x1, x2, x3, primitives
+            )
+            u_up = _normalize_timelike(self.geometry, x, y, z, u_up)
+            b_up = _project_orthogonal(self.geometry, x, y, z, b_up, u_up)
+        except (ValueError, np.linalg.LinAlgError):
+            return self._vacuum(x, y, z)
+        sigma = magnetization(rho, b2)
+        if sigma > self.sigma_cut:
+            return FluidState(x, y, z, u_up, n_e=0.0, theta_e=0.0, b_up=np.zeros(4))
+        n_e = self.units.electron_density(rho)
+        beta = plasma_beta(uu, b2, self.dump.gamma)
+        ratio = temperature_ratio(beta, self.r_high, self.r_low)
+        theta_e = electron_theta(
+            uu, rho, ratio, self.dump.gamma, gamma_electron=self.gamma_electron
+        )
+        b_up = b_up * self.units.b_unit
+        return FluidState(x, y, z, u_up, n_e=n_e, theta_e=theta_e, b_up=b_up)
+
+
+@dataclass(frozen=True)
+class GrmhdMedium:
+    """Transfer adapter: GRMHD fluid plus a decoupled emission evaluator."""
+
+    plasma: GrmhdPlasma
+    emission: ThermalSynchrotronEmission | None = None
+
+    def __post_init__(self) -> None:
+        if self.emission is None:
+            object.__setattr__(
+                self, "emission", ThermalSynchrotronEmission(self.plasma.geometry)
+            )
+
+    def fluid_state(self, x: float, y: float, z: float) -> FluidState:
+        return self.plasma.fluid_state(x, y, z)
+
+    def coefficients(
+        self, fluid: FluidState, k_cov: np.ndarray, nu_hz: float
+    ) -> TransferCoefficients:
+        return self.emission.coefficients(fluid, k_cov, nu_hz)
+
+
+def grmhd_medium(path, **kwargs) -> GrmhdMedium:
+    """Build a GRMHD transfer medium from a dump path and plasma keywords."""
+    plasma = GrmhdPlasma.from_file(path, **kwargs)
+    return GrmhdMedium(plasma)
