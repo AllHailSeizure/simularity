@@ -27,6 +27,10 @@ def test_config_round_trip_and_default_output(tmp_path, monkeypatch):
     ) as replay:
         assert first.files == replay.files
         assert first["ray_class"].item() == "escaped"
+        assert "manifest_json" in first.files
+        manifest = json.loads(str(first["manifest_json"]))
+        assert manifest["schema_version"] == 1
+        assert manifest["capabilities"] == ["geodesic"]
         for key in first.files:
             np.testing.assert_array_equal(first[key], replay[key])
 
@@ -87,3 +91,6 @@ def test_disc_archive(tmp_path):
         assert archive["hit"].shape == (1, 1)
         assert archive["g"].shape == (1, 1)
         assert archive["delta_omega"].item() > 0
+        manifest = json.loads(str(archive["manifest_json"]))
+        assert manifest["capabilities"] == ["thin_disc"]
+        assert "M_solar" not in manifest.get("physical_scale", {})
