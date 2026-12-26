@@ -1,9 +1,9 @@
 """Magnetized FluidState adapter for GRMHD dumps.
 
 The plasma returns a :class:`~simularity.transfer.fluid.FluidState` and
-nothing else. Emission stays in
-:mod:`simularity.transfer.synchrotron`, and the unpolarized integrator
-never inspects the dump layout.
+nothing else. Emission is a pluggable electron-distribution evaluator
+(thermal synchrotron by default), and the unpolarized integrator never
+inspects the dump layout.
 """
 
 from __future__ import annotations
@@ -16,8 +16,10 @@ import numpy as np
 from simularity.ks.geometry import Geometry, metric
 from simularity.transfer.fluid import FluidState, TransferCoefficients
 from simularity.transfer.grmhd.coords import cartesian_to_native
+from simularity.transfer.grmhd.emission import bind_electron_distribution
 from simularity.transfer.grmhd.hdf5 import GrmhdDump, read_dump
 from simularity.transfer.grmhd.interp import interpolate_primitives
+from simularity.transfer.grmhd.pitch import fluid_pitch_angle_sine
 from simularity.transfer.grmhd.plasma import (
     DEFAULT_R_HIGH,
     DEFAULT_R_LOW,
@@ -29,7 +31,6 @@ from simularity.transfer.grmhd.plasma import (
     plasma_beta,
     temperature_ratio,
 )
-from simularity.transfer.synchrotron import ThermalSynchrotronEmission
 from simularity.transfer.units import M87_MASS_MSUN
 
 _VACUUM_U = np.array([1.0, 0.0, 0.0, 0.0], dtype=float)
@@ -145,19 +146,35 @@ class GrmhdPlasma:
 
 @dataclass(frozen=True)
 class GrmhdMedium:
-    """Transfer adapter: GRMHD fluid plus a decoupled emission evaluator."""
+    """Transfer adapter: GRMHD fluid plus a pluggable emission evaluator.
+
+    ``emission`` defaults to thermal synchrotron. Any object with
+    ``coefficients(fluid, k_cov, nu_hz)``, or a callable with that
+    signature, can be supplied so a later non-thermal distribution does
+    not touch the core integrator.
+    """
 
     plasma: GrmhdPlasma
-    emission: ThermalSynchrotronEmission | None = None
+    emission: object | None = None
 
     def __post_init__(self) -> None:
-        if self.emission is None:
-            object.__setattr__(
-                self, "emission", ThermalSynchrotronEmission(self.plasma.geometry)
-            )
+        object.__setattr__(
+            self,
+            "emission",
+            bind_electron_distribution(self.emission, self.plasma.geometry),
+        )
+
+    @property
+    def r_max(self) -> float:
+        """Dump outer radius in gravitational units."""
+        return float(self.plasma.dump.r_out)
 
     def fluid_state(self, x: float, y: float, z: float) -> FluidState:
         return self.plasma.fluid_state(x, y, z)
+
+    def pitch_angle_sine(self, fluid: FluidState, k_cov: np.ndarray) -> float:
+        """Fluid-frame ``sin θ_B`` from ``k_μ`` and ``b^μ``."""
+        return fluid_pitch_angle_sine(self.plasma.geometry, fluid, k_cov)
 
     def coefficients(
         self, fluid: FluidState, k_cov: np.ndarray, nu_hz: float
@@ -167,5 +184,6 @@ class GrmhdMedium:
 
 def grmhd_medium(path, **kwargs) -> GrmhdMedium:
     """Build a GRMHD transfer medium from a dump path and plasma keywords."""
+    emission = kwargs.pop("emission", None)
     plasma = GrmhdPlasma.from_file(path, **kwargs)
-    return GrmhdMedium(plasma)
+    return GrmhdMedium(plasma, emission=emission)
