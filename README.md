@@ -1,8 +1,8 @@
 # Simularity
 
-Simularity traces light around black holes with mass, spin, and electric charge. It paints the lensed sky as a labelled checkerboard, records frequency shifts for moving observers, and includes an independent 40-digit reference solver.
+Simularity traces light around black holes with mass, spin, and electric charge. It renders thin accretion discs, integrates volumetric radiative transfer, and compares those images with public X-ray and millimetre-VLBI data.
 
-![Kerr black hole with spin a = 0.9, seen from r = 10M with a 120° field of view](https://raw.githubusercontent.com/AllHailSeizure/simularity/master/renders/1024/C4_cheap.png)
+![Nearly edge-on thin disc around a high-spin Kerr black hole](https://raw.githubusercontent.com/AllHailSeizure/simularity/master/renders/m5/a0.998_edge_on_rgb.png)
 
 ## Install
 
@@ -10,31 +10,11 @@ Simularity traces light around black holes with mass, spin, and electric charge.
 pip install simularity
 ```
 
-Requires Python 3.11 or later. Prebuilt wheels cover Linux, macOS, and Windows on Python 3.11–3.13. From a checkout, run `pip install -e '.[dev]'`; that build needs a C++20 compiler.
+Requires Python 3.11 or later. Prebuilt wheels cover CPython 3.11–3.13 on Linux x86_64, macOS, and Windows AMD64. From a checkout, run `pip install -e '.[dev]'`; that build needs a C++20 compiler. XMM-Newton OGIP spectra need `pip install 'simularity[xmm]'`.
 
-## Render a checkerboard
+## Trace a camera
 
-The Boyer–Lindquist solver renders Schwarzschild and Kerr cameras. Presets C0–C9 live in `simularity.bl.geodesic.configs`. Captured pixels are black.
-
-```python
-from PIL import Image
-from simularity.bl.geodesic.configs import CONFIGS
-from simularity.bl.geodesic.render import render_configuration
-
-schwarzschild = render_configuration(CONFIGS["C1"], 32, 32, rtol=1e-8, atol=1e-10)
-Image.fromarray(schwarzschild["rgb"]).save("schwarzschild.png")
-
-kerr = render_configuration(CONFIGS["C3"], 32, 32, rtol=1e-8, atol=1e-10)
-Image.fromarray(kerr["rgb"]).save("kerr.png")
-```
-
-Full-resolution frames are in [`renders/`](https://github.com/AllHailSeizure/simularity/tree/master/renders).
-
-Run a checkerboard render from the command line with `simularity run --size 32`. The command writes the resolved configuration to `config.json`.
-
-## Cartesian Kerr–Schild tracing
-
-The Cartesian solver traces the same cameras in ingoing Cartesian Kerr–Schild coordinates, including Kerr–Newman charge. `backend="python"` is the NumPy/SciPy integrator. `backend="cpp"` runs the native C++20 engine.
+The Cartesian Kerr–Schild solver traces static, ZAMO, circular, infalling, and boosted observers. `backend="python"` is NumPy/SciPy; `backend="cpp"` is the native C++20 engine.
 
 ```python
 from simularity.bl.observer.observer import Event
@@ -43,57 +23,77 @@ from simularity.ks.render import trace
 
 camera = CartesianObserver.from_bl(Event(1, 0.9, 10, charge=0.4), "static")
 direction = camera.pointing(outward=True)
-
 python_ray, python_g = trace(camera, direction, backend="python")
 cpp_ray, cpp_g = trace(camera, direction, backend="cpp")
 print(python_ray.ray_class, cpp_ray.ray_class, python_g, cpp_g)
 ```
 
-On a 4-core Linux host, `backend="cpp"` finished a matched 128² C0–C9 batch 33.77× faster in wall-clock time than `backend="python"`.
+`simularity run --size 32` writes `config.json` and `fields.npz` in the current directory. Add `--disc` for a thin equatorial disc, and `--output-dir` for another writable folder.
 
-Moving observers use `zamo`, `static`, `prograde`, `retrograde`, `infall`, or `boost`. An observer on the spin axis uses `simularity.ks.axial.axial_observer`.
+```bash
+simularity run --size 32 --spin 0.998 --theta 80 --r 40 --fov 50 --disc
+```
+
+## Thin-disc images
 
 ```python
-from simularity.bl.observer.observer import Event, Observer
-from simularity.bl.observer.render import trace as boyer_lindquist_trace
-from simularity.ks.axial import axial_observer
-from simularity.ks.configs import C7_AXIAL
-from simularity.ks.render import render
+import math
+from PIL import Image
+from simularity.bl.observer.observer import Event
+from simularity.disc import ThinDisc, blackbody_rgb, trace_disc_image
+from simularity.ks.camera import CartesianObserver
 
-moving = Observer(Event(1, 0.9, 8), "boost", beta=(0.2, 0.1, -0.3))
-ray, g = boyer_lindquist_trace(moving, (1, 0, 0))
+disc = ThinDisc(1.0, 0.998, 20.0)
+camera = CartesianObserver.from_bl(Event(1.0, 0.998, 40.0, math.radians(80.0)), "static")
+hit_map = trace_disc_image(camera, disc, 32, 32, math.radians(50.0), backend="cpp")
+Image.fromarray(blackbody_rgb(hit_map, disc).rgb).save("disc.png")
+```
 
-axial = axial_observer(C7_AXIAL)
-frame = render(axial, 16, C7_AXIAL.fov, backend="cpp")
-print(ray.ray_class, g, frame["rgb"].shape)
+## Volumetric transfer
+
+`simularity.transfer` integrates unpolarized Stokes *I* through analytic Gold media and a 230 GHz RIAF. `render_riaf_230ghz` requires an explicit image size.
+
+```python
+from simularity.transfer import render_gold_test, render_riaf_230ghz
+
+gold = render_gold_test(1, size=8, workers=1, backend="cpp")
+riaf = render_riaf_230ghz(size=8, workers=1, backend="cpp")
+print(gold.flux_jy, riaf.image.flux_jy, riaf.jy_per_pixel.shape)
+```
+
+## X-ray and VLBI comparisons
+
+`simularity.xmm` converts disc hit maps to physical flux and forward-folds XMM-Newton EPIC-pn spectra. `simularity.instruments.eht` samples Fourier visibilities, closure phases, and a nominal restoring beam.
+
+```python
+import numpy as np
+from simularity.instruments.eht import sample_visibility_glambda, sky_coords_from_calibrated
+from simularity.transfer import render_riaf_230ghz
+from simularity.xmm.units import PhysicalBridge
+
+bridge = PhysicalBridge(mass_msun=3.0e6, distance_l_mpc=33.39, redshift=0.00775)
+riaf = render_riaf_230ghz(size=8, workers=1, backend="cpp")
+vis = sample_visibility_glambda(sky_coords_from_calibrated(riaf), np.array([0.0, 2.0]), np.array([0.0, 0.0]))
+print(bridge.r_g_cm, vis)
 ```
 
 ## Reference solver
 
-`simularity.reference` computes sky directions with mpmath at 40 decimal digits.
-
 ```python
-from simularity.reference.kerr import sky_axial_pinhole, sky_pinhole
+from simularity.reference.kerr import sky_pinhole
 
 sky = sky_pinhole("1", "0.9", "50", "1.5707963267948966", "0", "0.1", "0.1")
 print(sky["class"], sky["theta"], sky["phi"])
-
-axial = sky_axial_pinhole("1", "0.9", "50", "0.1", "0.1")
-print(axial["class"], axial["theta"], axial["phi"])
-```
-
-## Moving-observer production frames
-
-The 17 moving-observer cameras live in `simularity.bl.observer.configs`. Full-precision float64 fields are regenerated locally after `pip install simularity`. An installed wheel writes `renders/`, `reports/` and `logs/` in the current directory; `--output-dir` selects another writable directory. A checkout of this repository still defaults to the repository root:
-
-```bash
-python3 -m simularity.bl.observer.production --fields-only --size 1024 --pass cheap
-python3 -m simularity.bl.observer.production --fields-only --size 1024 --pass cheap --output-dir .
 ```
 
 ## Validation
 
-From a checkout: `python -m pytest`, `python -m simularity.bl.geodesic`, `python -m simularity.bl.observer.validate`, `python -m simularity.ks.validate`, `python -m simularity.ks.validate --backend cpp`, and `python -m simularity.ks.native_validate`. `python -m simularity.bl.geodesic` also writes the 512² calibration images and can take hours. Reports are in [`reports/`](https://github.com/AllHailSeizure/simularity/tree/master/reports).
+From a checkout, run `python -m pytest`. Frames are in [`renders/`](https://github.com/AllHailSeizure/simularity/tree/master/renders); reports are in [`reports/`](https://github.com/AllHailSeizure/simularity/tree/master/reports).
+
+## Acknowledgments
+
+Event Horizon Telescope Collaboration 2017 M87* public data release (`2019-D01-01`, DOI `10.25739/g85n-f134`, Open Data Commons PDDL Public Domain).
+ESA / XMM-Newton archival data (HEASARC) for MCG–6-30-15.
 
 ## License
 
