@@ -101,6 +101,11 @@ def validate_physical_sky_manifest(manifest: dict) -> dict:
     if overlap:
         raise ValueError(f"manifest_json duplicated config_json keys: {sorted(overlap)}")
     scale = manifest.get("physical_scale", {})
-    if scale and ("sky_catalog" not in scale or "sky_map" not in scale):
-        raise ValueError("physical_scale must record sky_catalog and sky_map provenance")
+    if scale is None:
+        scale = {}
+    if not isinstance(scale, dict):
+        raise ValueError("physical_scale must be an object")
+    unknown = set(scale) - {"sky_catalog", "sky_map"}
+    if unknown:
+        raise ValueError(f"physical_scale has unsupported keys: {sorted(unknown)}")
     return manifest

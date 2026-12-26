@@ -15,6 +15,7 @@ import math
 import numpy as np
 
 from simularity.disc.display import (
+    blackbody_xyz_unnormalised,
     cie_xyz_from_spectrum,
     planck_spectral_radiance,
 )
@@ -24,6 +25,10 @@ KM_LM_PER_W = 683.0
 # Extra-atmospheric Johnson V = 0 illuminance.
 JOHNSON_V0_LUX = 2.54e-6
 _CIE_WAVELENGTH_NM = np.arange(380.0, 781.0, 5.0)
+_PLANCK_T_MIN_K = 800.0
+_PLANCK_T_MAX_K = 60000.0
+_PLANCK_T_GRID = np.geomspace(_PLANCK_T_MIN_K, _PLANCK_T_MAX_K, 4096)
+_PLANCK_CHROMA = None
 
 
 def g_sky(e_obs, e_inf):
@@ -179,15 +184,90 @@ def star_observed_xyz(temperature_k, g, flux, delta_omega_sr) -> np.ndarray:
     return KM_LM_PER_W * cie_xyz_from_spectrum(wavelength, observed) * scale
 
 
-def scale_sky_xyz(xyz, g):
-    """Apply the integrated Liouville factor ``g^4`` to linear XYZ radiance."""
+def _planck_chroma_table() -> np.ndarray:
+    global _PLANCK_CHROMA
+    if _PLANCK_CHROMA is None:
+        chroma = np.empty((len(_PLANCK_T_GRID), 2), dtype=float)
+        for index, temperature in enumerate(_PLANCK_T_GRID):
+            xyz = blackbody_xyz_unnormalised(float(temperature))
+            chroma[index] = xyz[:2] / float(np.sum(xyz))
+        _PLANCK_CHROMA = chroma
+    return _PLANCK_CHROMA
+
+
+def planck_temperature_from_xyz(xyz) -> float:
+    """Infer a Planck ``T_eff`` from CIE chromaticity, clamped to the locus."""
+    xyz = np.asarray(xyz, dtype=float)
+    if xyz.shape != (3,) or np.any(~np.isfinite(xyz)):
+        return 5772.0
+    total = float(np.sum(xyz))
+    if total <= 0.0 or xyz[1] <= 0.0:
+        return 5772.0
+    chroma = xyz[:2] / total
+    distance = np.sum((_planck_chroma_table() - chroma) ** 2, axis=1)
+    temperature = float(_PLANCK_T_GRID[int(np.argmin(distance))])
+    return float(np.clip(temperature, _PLANCK_T_MIN_K, _PLANCK_T_MAX_K))
+
+
+def _shift_one_xyz(xyz, g, temperature_k) -> np.ndarray:
+    xyz = np.asarray(xyz, dtype=float)
+    g = float(g)
+    if g == 1.0:
+        return xyz.copy()
+    if g <= 0.0 or not np.isfinite(g) or np.any(~np.isfinite(xyz)) or float(np.sum(xyz)) <= 0.0:
+        return np.zeros(3, dtype=float)
+    if temperature_k is None:
+        temperature_k = planck_temperature_from_xyz(xyz)
+    temperature_k = float(temperature_k)
+    if not np.isfinite(temperature_k) or temperature_k <= 0.0:
+        temperature_k = 5772.0
+    temperature_k = float(np.clip(temperature_k, _PLANCK_T_MIN_K, _PLANCK_T_MAX_K))
+    emitted = shifted_blackbody_xyz(temperature_k, 1.0)
+    shifted = shifted_blackbody_xyz(temperature_k, g)
+    if np.any(emitted <= 0.0):
+        return np.zeros(3, dtype=float)
+    # Scale the shifted Planck XYZ so g = 1 recovers the input radiance.
+    return xyz * (shifted / emitted)
+
+
+def scale_sky_xyz(xyz, g, background_teff_k=None):
+    """Spectrally shift linear CIE XYZ radiance with the Liouville invariant.
+
+    Each pixel is matched to a Planck ``T_eff`` from its chromaticity
+    unless ``background_teff_k`` is given. The emitted spectrum is scaled
+    so ``g = 1`` recovers the input XYZ, then the Liouville-shifted
+    spectrum is integrated to CIE XYZ.
+    """
     xyz = np.asarray(xyz, dtype=float)
     g = np.asarray(g, dtype=float)
-    return xyz * np.power(g, 4)[..., None]
+    if xyz.shape[-1] != 3:
+        raise ValueError("xyz must end with three CIE components")
+    if np.any(g <= 0.0) or np.any(~np.isfinite(g)):
+        raise ValueError("g_sky must be positive and finite")
+    teff = None if background_teff_k is None else np.asarray(background_teff_k, dtype=float)
+    if xyz.ndim == 1:
+        temperature = None if teff is None else float(np.asarray(teff).reshape(-1)[0])
+        return _shift_one_xyz(xyz, float(np.asarray(g).reshape(-1)[0]), temperature)
+
+    leading = xyz.shape[:-1]
+    g_b = np.broadcast_to(g, leading)
+    if teff is None:
+        teff_b = None
+    else:
+        teff_b = np.broadcast_to(teff, leading)
+    out = np.empty_like(xyz, dtype=float)
+    flat_xyz = xyz.reshape(-1, 3)
+    flat_g = np.reshape(g_b, -1)
+    flat_t = None if teff_b is None else np.reshape(teff_b, -1)
+    flat_out = out.reshape(-1, 3)
+    for index, pixel in enumerate(flat_xyz):
+        temperature = None if flat_t is None else float(flat_t[index])
+        flat_out[index] = _shift_one_xyz(pixel, float(flat_g[index]), temperature)
+    return out
 
 
-def combined_sky_radiance_xyz(background_xyz, star_xyz, g):
+def combined_sky_radiance_xyz(background_xyz, star_xyz, g, background_teff_k=None):
     """Shifted background plus star radiance, both in CIE XYZ cd m^-2."""
-    background = scale_sky_xyz(background_xyz, g)
+    background = scale_sky_xyz(background_xyz, g, background_teff_k=background_teff_k)
     stars = np.asarray(star_xyz, dtype=float)
     return background + stars

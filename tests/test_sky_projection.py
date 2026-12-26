@@ -283,11 +283,18 @@ def test_liouville_scaling_and_combined_xyz_radiance():
     assert shifted_star[1] / unshifted[1] == pytest.approx(spectral_ratio, rel=1e-9)
     assert shifted_star[1] / unshifted[1] == pytest.approx(72.5, rel=0.02)
     assert shifted_star[1] / unshifted[1] != pytest.approx(16.0, rel=0.05)
-    background = np.array([0.2, 0.3, 0.1])
-    scaled = scale_sky_xyz(background, g)
-    np.testing.assert_allclose(scaled, background * g**4)
+    background = shifted_blackbody_xyz(3000.0, 1.0)
+    identity = scale_sky_xyz(background, 1.0)
+    np.testing.assert_allclose(identity, background, rtol=0.0, atol=0.0)
+    scaled = scale_sky_xyz(background, 2.0)
+    assert scaled[1] / background[1] == pytest.approx(spectral_ratio, rel=0.02)
+    assert scaled[1] / background[1] == pytest.approx(72.5, rel=0.02)
+    assert scaled[1] / background[1] != pytest.approx(16.0, rel=0.05)
+    np.testing.assert_allclose(scaled / scaled.sum(), shifted_star / shifted_star.sum(), rtol=0.02)
+    explicit = scale_sky_xyz(background, 2.0, background_teff_k=3000.0)
+    np.testing.assert_allclose(explicit, shifted_star * (background[1] / unshifted[1]), rtol=1e-6)
     combined = combined_sky_radiance_xyz(background, xyz, g)
-    np.testing.assert_allclose(combined, scaled + xyz)
+    np.testing.assert_allclose(combined, scale_sky_xyz(background, g) + xyz)
 
 
 def test_physical_sky_manifest_contract():
@@ -308,3 +315,15 @@ def test_physical_sky_manifest_contract():
     assert CONFIG_JSON_KEYS.isdisjoint(encoded)
     with pytest.raises(ValueError, match="config_json"):
         physical_sky_manifest(extra_fields={"spin": {"units": "M", "color_space": None}})
+
+    catalog_only = physical_sky_manifest(sky_catalog=catalog)
+    map_only = physical_sky_manifest(sky_map=sky_map)
+    neither = physical_sky_manifest()
+    both = physical_sky_manifest(sky_catalog=catalog, sky_map=sky_map)
+    for item in (catalog_only, map_only, neither, both):
+        validate_physical_sky_manifest(item)
+    assert catalog_only["physical_scale"] == {"sky_catalog": catalog}
+    assert map_only["physical_scale"] == {"sky_map": sky_map}
+    assert "physical_scale" not in neither
+    assert both["physical_scale"]["sky_catalog"] == catalog
+    assert both["physical_scale"]["sky_map"] == sky_map
