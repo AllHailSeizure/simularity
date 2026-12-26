@@ -1,0 +1,286 @@
+"""Timelike Kerr–Schild worldlines, Fermi–Walker transport and tidal readout."""
+
+import numpy as np
+import pytest
+
+from simularity.bl.observer.observer import Event
+from simularity.ks.camera import CartesianObserver
+from simularity.ks.geometry import Geometry, metric
+from simularity.worldline import (
+    carter_constant,
+    christoffel,
+    enforce_acceleration_orthogonality,
+    integrate_worldline,
+    interior_stop_radius,
+    marck_vector,
+    tidal_eigenvalues,
+)
+from simularity.worldline.connection import riemann_up
+
+
+RTOL = 1.0e-13
+ATOL = 1.0e-14
+NORM_TOL = 1.0e-12
+
+
+def _observer(geometry: Geometry, r: float, theta: float = 0.5 * np.pi, phi: float = 0.0, model="infall"):
+    event = Event(geometry.M, geometry.a, r, theta, phi, geometry.charge)
+    return CartesianObserver.from_bl(event, model)
+
+
+def _launch(observer: CartesianObserver):
+    position = np.array(
+        [observer.event.T, observer.event.x, observer.event.y, observer.event.z],
+        dtype=float,
+    )
+    return position, np.array(observer.u, dtype=float), np.array(observer.frame[1:], dtype=float)
+
+
+def test_christoffel_matches_hamiltonian_geodesic_field():
+    geometry = Geometry(1.0, 0.7, 0.3)
+    observer = _observer(geometry, 6.0, 1.1, 0.4)
+    position, velocity, _ = _launch(observer)
+    gamma = christoffel(geometry, position[1], position[2], position[3])
+    np.testing.assert_allclose(gamma, np.swapaxes(gamma, 1, 2), atol=1e-15)
+    du = -np.einsum("mab,a,b->m", gamma, velocity, velocity)
+    from simularity.ks.geometry import inverse_metric_and_derivatives
+    from simularity.ks.integrator import hamiltonian_rhs_metric
+
+    momentum = observer.metric @ velocity
+    _, dp = hamiltonian_rhs_metric(
+        geometry, position[1], position[2], position[3], momentum
+    )
+    ginv, dginv = inverse_metric_and_derivatives(
+        geometry, position[1], position[2], position[3]
+    )
+    du_ham = np.einsum("a,amn->mn", velocity, dginv) @ momentum + ginv @ dp
+    np.testing.assert_allclose(du, du_ham, atol=1e-14)
+
+
+def test_schwarzschild_vacuum_riemann_and_infall_tides():
+    geometry = Geometry(1.0, 0.0, 0.0)
+    observer = _observer(geometry, 6.0)
+    position, velocity, tetrad = _launch(observer)
+    ricci = np.einsum(
+        "rmrn->mn", riemann_up(geometry, position[1], position[2], position[3])
+    )
+    assert np.max(np.abs(ricci)) < 1e-10
+    eigenvalues = tidal_eigenvalues(geometry, position, velocity, tetrad)
+    expected = np.sort([-2.0 / 6.0**3, 1.0 / 6.0**3, 1.0 / 6.0**3])
+    np.testing.assert_allclose(np.sort(eigenvalues), expected, atol=1e-10)
+
+
+def test_horizon_crossing_normalization_and_tetrad():
+    geometry = Geometry(1.0, 0.9, 0.0)
+    observer = _observer(geometry, 6.0, 1.1, 0.4)
+    position, velocity, tetrad = _launch(observer)
+    result = integrate_worldline(
+        geometry,
+        position,
+        velocity,
+        tetrad=tetrad,
+        tau_max=40.0,
+        n_samples=81,
+        rtol=RTOL,
+        atol=ATOL,
+        interior_margin=0.05,
+    )
+    assert result.success
+    radii = np.array([sample.radius for sample in result.samples])
+    assert np.min(radii) < geometry.outer_horizon()
+    assert np.max(radii) > geometry.outer_horizon()
+    for sample in result.samples:
+        assert abs(sample.four_velocity_norm + 1.0) < NORM_TOL
+        assert sample.tetrad_error < NORM_TOL
+        g = metric(geometry, sample.position[1], sample.position[2], sample.position[3])
+        gram = np.vstack([sample.four_velocity, sample.spatial_tetrad])
+        gram = gram @ g @ gram.T
+        np.testing.assert_allclose(gram, np.diag([-1.0, 1.0, 1.0, 1.0]), atol=NORM_TOL)
+
+
+def test_marck_invariant_on_kerr_geodesic():
+    geometry = Geometry(1.0, 0.9, 0.0)
+    observer = _observer(geometry, 6.0, 1.1, 0.4, model="zamo")
+    position, _, tetrad = _launch(observer)
+    velocity = observer.u + 0.15 * observer.frame[1] + 0.05 * observer.frame[2] - 0.08 * observer.frame[3]
+    result = integrate_worldline(
+        geometry,
+        position,
+        velocity,
+        tetrad=tetrad,
+        tau_max=30.0,
+        n_samples=61,
+        rtol=RTOL,
+        atol=ATOL,
+        interior_margin=0.08,
+    )
+    assert result.success
+    projections = []
+    carter = []
+    for sample in result.samples:
+        marck = marck_vector(geometry, sample.position, sample.four_velocity)
+        g = metric(geometry, sample.position[1], sample.position[2], sample.position[3])
+        projections.append(sample.spatial_tetrad @ g @ marck)
+        carter.append(carter_constant(geometry, sample.position, sample.four_velocity))
+        assert abs(sample.four_velocity_norm + 1.0) < NORM_TOL
+        assert sample.tetrad_error < NORM_TOL
+    projections = np.vstack(projections)
+    carter = np.array(carter)
+    assert np.max(np.abs(projections - projections[0])) < 1e-11
+    assert np.max(np.abs(carter - carter[0])) < 1e-11
+    assert np.min([sample.radius for sample in result.samples]) < geometry.outer_horizon()
+
+
+def test_fermi_walker_zero_acceleration_matches_parallel_transport():
+    geometry = Geometry(1.0, 0.5, 0.0)
+    observer = _observer(geometry, 7.0, 1.0, 0.2)
+    position, velocity, tetrad = _launch(observer)
+    geodesic = integrate_worldline(
+        geometry,
+        position,
+        velocity,
+        tetrad=tetrad,
+        tau_max=4.0,
+        n_samples=21,
+        rtol=RTOL,
+        atol=ATOL,
+        compute_tides=False,
+    )
+    powered = integrate_worldline(
+        geometry,
+        position,
+        velocity,
+        tetrad=tetrad,
+        acceleration=lambda tau, pos, u: np.zeros(4),
+        tau_max=4.0,
+        n_samples=21,
+        rtol=RTOL,
+        atol=ATOL,
+        compute_tides=False,
+        interior_margin=0.05,
+    )
+    assert geodesic.success and powered.success
+    np.testing.assert_allclose(powered.tau, geodesic.tau, atol=1e-14)
+    np.testing.assert_allclose(powered.position, geodesic.position, atol=1e-12)
+    np.testing.assert_allclose(powered.four_velocity, geodesic.four_velocity, atol=1e-12)
+    np.testing.assert_allclose(powered.spatial_tetrad, geodesic.spatial_tetrad, atol=1e-12)
+
+
+def test_schwarzschild_infall_tidal_eigenvalues_along_worldline():
+    geometry = Geometry(1.0, 0.0, 0.0)
+    observer = _observer(geometry, 8.0)
+    position, velocity, tetrad = _launch(observer)
+    result = integrate_worldline(
+        geometry,
+        position,
+        velocity,
+        tetrad=tetrad,
+        tau_max=20.0,
+        n_samples=25,
+        rtol=RTOL,
+        atol=ATOL,
+        interior_margin=0.4,
+    )
+    assert result.success
+    for sample in result.samples:
+        expected = np.sort(
+            [-2.0 / sample.radius**3, 1.0 / sample.radius**3, 1.0 / sample.radius**3]
+        )
+        np.testing.assert_allclose(np.sort(sample.tidal_eigenvalues), expected, atol=5e-9)
+
+
+def test_acceleration_orthogonality_is_enforced():
+    geometry = Geometry(1.0, 0.0, 0.0)
+    observer = _observer(geometry, 6.0, model="static")
+    position, velocity, _ = _launch(observer)
+    raw = np.array([0.3, 0.1, -0.2, 0.4])
+    projected = enforce_acceleration_orthogonality(geometry, position, velocity, raw)
+    g = observer.metric
+    assert abs(velocity @ g @ projected) < 1e-14
+
+
+def test_static_hovering_stays_put():
+    geometry = Geometry(1.0, 0.0, 0.0)
+    observer = _observer(geometry, 6.0, model="static")
+    position, velocity, tetrad = _launch(observer)
+
+    def hover(_tau, pos, u):
+        gamma = christoffel(geometry, pos[1], pos[2], pos[3])
+        return np.einsum("mab,a,b->m", gamma, u, u)
+
+    result = integrate_worldline(
+        geometry,
+        position,
+        velocity,
+        tetrad=tetrad,
+        acceleration=hover,
+        tau_max=2.0,
+        n_samples=11,
+        rtol=RTOL,
+        atol=ATOL,
+        compute_tides=False,
+    )
+    assert result.success and result.stop == "tau_max"
+    radii = np.array([sample.radius for sample in result.samples])
+    np.testing.assert_allclose(radii, 6.0, atol=1e-11)
+    for sample in result.samples:
+        assert abs(sample.four_velocity_norm + 1.0) < NORM_TOL
+        assert sample.tetrad_error < NORM_TOL
+
+
+def test_interior_stop_margins():
+    kerr = Geometry(1.0, 0.9, 0.0)
+    schwarzschild = Geometry(1.0, 0.0, 0.0)
+    assert interior_stop_radius(schwarzschild, accelerated=False, margin=0.05) == 0.05
+    assert interior_stop_radius(schwarzschild, accelerated=True, margin=0.05) == 0.05
+    r_minus = kerr.horizons()[1]
+    assert interior_stop_radius(kerr, accelerated=False, margin=0.05) == 0.05
+    assert interior_stop_radius(kerr, accelerated=True, margin=0.05) == pytest.approx(
+        r_minus + 0.05
+    )
+
+    observer = _observer(kerr, 4.0)
+    position, velocity, tetrad = _launch(observer)
+    geodesic = integrate_worldline(
+        kerr,
+        position,
+        velocity,
+        tetrad=tetrad,
+        tau_max=40.0,
+        n_samples=9,
+        rtol=RTOL,
+        atol=ATOL,
+        interior_margin=0.05,
+        compute_tides=False,
+    )
+    assert geodesic.success and geodesic.stop == "interior"
+    assert geodesic.samples[-1].radius == pytest.approx(0.05, abs=1e-8)
+    assert geodesic.samples[-1].radius > 0.05 - 1e-8
+
+    def brake(_tau, pos, u):
+        # Outward radial acceleration in the observer rest space.
+        seed = np.array([0.0, pos[1], pos[2], pos[3]])
+        return 0.02 * seed
+
+    powered = integrate_worldline(
+        kerr,
+        position,
+        velocity,
+        tetrad=tetrad,
+        acceleration=brake,
+        tau_max=40.0,
+        n_samples=9,
+        rtol=RTOL,
+        atol=ATOL,
+        interior_margin=0.05,
+        compute_tides=False,
+    )
+    assert powered.success and powered.stop == "interior"
+    assert powered.samples[-1].radius == pytest.approx(r_minus + 0.05, abs=1e-7)
+    assert powered.samples[-1].radius > r_minus
+
+
+def test_rejects_spacelike_launch():
+    geometry = Geometry(1.0, 0.0, 0.0)
+    with pytest.raises(ValueError, match="timelike"):
+        integrate_worldline(geometry, [0.0, 6.0, 0.0, 0.0], [0.1, 1.0, 0.0, 0.0], tau_max=1.0)
