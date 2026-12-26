@@ -361,10 +361,9 @@ def _eht_pixel_scale(
     dimensionless. The impact-parameter step is ``(r_o / M) Δx``, and the
     sky angle is that length times ``r_g / D``.
     """
-    height, width = image_shape(archive)
-    size = min(height, width)
+    _height, width = image_shape(archive)
     fov = config_fov_rad(archive.config)
-    spacing = 2.0 * math.tan(0.5 * fov) / float(size)
+    spacing = 2.0 * math.tan(0.5 * fov) / float(width)
     camera_radius = float(archive.config.get("r", 0.0) or 0.0)
     if camera_radius <= 0.0:
         raise ValueError("EHT angular scale requires a positive camera radius")
@@ -376,7 +375,7 @@ def _eht_pixel_scale(
     distance_cm = float(distance_pc) * PARSEC_CM
     pixel_rad = pixel_m * (r_g_cm / distance_cm)
     pixel_uas = pixel_rad * _UAS_PER_RADIAN
-    return pixel_rad, pixel_uas, fov, size
+    return pixel_rad, pixel_uas, fov, width
 
 
 def _render_eht(archive: LoadedArchive, **params) -> ProjectionResult:
@@ -394,17 +393,12 @@ def _render_eht(archive: LoadedArchive, **params) -> ProjectionResult:
     if not math.isfinite(beam_fwhm_uas) or beam_fwhm_uas <= 0.0:
         raise ValueError("EHT beam FWHM must be a positive finite angle in μas")
     beam_fwhm_rad = uas_to_radians(beam_fwhm_uas)
-    square = intensity.shape[0] == intensity.shape[1]
-    if square:
-        convolved_intensity = convolve_circular_gaussian(
-            intensity, fwhm_rad=beam_fwhm_rad, pixel_rad=pixel_rad
-        )
-        convolved_temperature = convolve_circular_gaussian(
-            temperature, fwhm_rad=beam_fwhm_rad, pixel_rad=pixel_rad
-        )
-    else:
-        convolved_intensity = np.array(intensity, copy=True)
-        convolved_temperature = np.array(temperature, copy=True)
+    convolved_intensity = convolve_circular_gaussian(
+        intensity, fwhm_rad=beam_fwhm_rad, pixel_rad=pixel_rad
+    )
+    convolved_temperature = convolve_circular_gaussian(
+        temperature, fwhm_rad=beam_fwhm_rad, pixel_rad=pixel_rad
+    )
     camera_radius = float(archive.config.get("r", 0.0) or 0.0)
     geometric_mass = scalar_field(archive, "geometric_mass") or 1.0
     height, width = intensity.shape

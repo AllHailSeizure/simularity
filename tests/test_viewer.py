@@ -410,7 +410,7 @@ def _write_m87_volume(path, *, physical_scale=True, intensity=None):
     write_archive(
         path,
         payload,
-        _config(r=1000.0, size=int(np.asarray(intensity).shape[0]), fov=0.01),
+        _config(r=1000.0, size=int(np.asarray(intensity).shape[1]), fov=0.01),
         capabilities=["volumetric_230ghz"],
         physical_scale=scale,
     )
@@ -438,6 +438,28 @@ def test_eht_beam_smooths_m87_scale_and_tracks_physical_scale(tmp_path):
     assert float(np.max(np.abs(farther.image - eht.image))) > 0.01 * float(np.max(eht.image))
 
 
+def test_eht_beam_smooths_rectangular_volumetric_archive(tmp_path):
+    intensity = np.zeros((6, 8), dtype=float)
+    intensity[2:4, 3:5] = 1.0e-4
+    intensity[0, 0] = 4.0e-4
+    loaded = _write_m87_volume(tmp_path / "m87_rect.npz", intensity=intensity)
+    raw = render_view("brightness_temperature", loaded)
+    eht = render_view("eht_230ghz", loaded, beam_fwhm_uas=20.0)
+    assert eht.compatible is True
+    assert eht.image.shape == (6, 8)
+    assert raw.image.shape == (6, 8)
+    assert eht.metadata["pixel_uas"] == pytest.approx(
+        _expected_eht_pixel_uas(loaded, mass_msun=6.5e9, distance_pc=16.8e6)
+    )
+    peak_drop = float(np.max(raw.image) - np.max(eht.image))
+    assert peak_drop > 0.05 * float(np.max(raw.image))
+    assert float(np.max(np.abs(eht.image - raw.image))) > 0.05 * float(np.max(raw.image))
+    np.testing.assert_allclose(
+        eht.metadata["beam_convolved_brightness_temperature_k"],
+        eht.image,
+    )
+
+
 def test_eht_angular_beam_requires_calibrated_physical_scale(tmp_path):
     loaded = _write_m87_volume(tmp_path / "uncalibrated.npz", physical_scale=False)
     with pytest.raises(ValueError, match="calibrated M_solar and distance_pc"):
@@ -456,9 +478,9 @@ def test_eht_angular_beam_requires_calibrated_physical_scale(tmp_path):
 def _expected_eht_pixel_uas(archive, *, mass_msun, distance_pc):
     from simularity.transfer.units import PARSEC_CM, gravitational_radius_cm_from_msun
 
-    size = int(archive.arrays["specific_intensity_cgs"].shape[0])
+    width = int(archive.arrays["specific_intensity_cgs"].shape[1])
     fov = math.radians(float(archive.config["fov"]))
-    spacing = 2.0 * math.tan(0.5 * fov) / float(size)
+    spacing = 2.0 * math.tan(0.5 * fov) / float(width)
     pixel_m = float(archive.config["r"]) * spacing
     pixel_rad = pixel_m * gravitational_radius_cm_from_msun(mass_msun) / (distance_pc * PARSEC_CM)
     return pixel_rad * 206264806247.09636
