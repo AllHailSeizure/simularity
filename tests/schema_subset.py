@@ -86,6 +86,8 @@ def schema_errors(instance, schema, root=None, path="$") -> list[str]:
             errors.append(f"{path}: items must be unique")
         if "minItems" in schema and len(instance) < schema["minItems"]:
             errors.append(f"{path}: expected at least {schema['minItems']} items")
+        if "maxItems" in schema and len(instance) > schema["maxItems"]:
+            errors.append(f"{path}: expected at most {schema['maxItems']} items")
         item_schema = schema.get("items")
         if isinstance(item_schema, dict):
             for index, item in enumerate(instance):
@@ -93,6 +95,16 @@ def schema_errors(instance, schema, root=None, path="$") -> list[str]:
 
     if isinstance(instance, str) and "minLength" in schema and len(instance) < schema["minLength"]:
         errors.append(f"{path}: shorter than minLength {schema['minLength']}")
+
+    if type(instance) in (int, float) and not isinstance(instance, bool):
+        if "minimum" in schema and instance < schema["minimum"]:
+            errors.append(f"{path}: below minimum {schema['minimum']}")
+        if "maximum" in schema and instance > schema["maximum"]:
+            errors.append(f"{path}: above maximum {schema['maximum']}")
+        if "exclusiveMinimum" in schema and instance <= schema["exclusiveMinimum"]:
+            errors.append(f"{path}: not above exclusiveMinimum {schema['exclusiveMinimum']}")
+        if "exclusiveMaximum" in schema and instance >= schema["exclusiveMaximum"]:
+            errors.append(f"{path}: not below exclusiveMaximum {schema['exclusiveMaximum']}")
 
     return errors
 
