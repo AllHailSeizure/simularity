@@ -76,6 +76,27 @@ def test_schema_file_loads_via_importlib_resources():
     } == {"status", "geometric_mass"}
 
 
+def test_v1_schema_accepts_volumetric_synchrotron_and_rejects_volumetric_230ghz():
+    schema = load_manifest_schema()
+    accepted = build_manifest(
+        FIELD_CATALOG["volumetric_synchrotron"],
+        capabilities=["volumetric_synchrotron"],
+        physical_scale={
+            "M_solar": 6.5e9,
+            "distance_pc": 16.8e6,
+            "freq_hz": 2.3e11,
+        },
+    )
+    assert_schema_valid(accepted, schema)
+    assert validate_manifest(accepted)["capabilities"] == ["volumetric_synchrotron"]
+
+    rejected = dict(accepted)
+    rejected["capabilities"] = ["volumetric_230ghz"]
+    assert_schema_invalid(rejected, schema)
+    with pytest.raises(ManifestError, match="unknown capabilities"):
+        validate_manifest(rejected)
+
+
 def test_runtime_validator_stays_in_sync_with_schema():
     schema = load_manifest_schema()
     manifest = build_manifest(
@@ -104,8 +125,8 @@ def test_runtime_validator_stays_in_sync_with_schema():
         ("geodesic", {name: np.zeros(1) for name in FIELD_CATALOG["geodesic"]}, None),
         ("thin_disc", {name: np.zeros(1) for name in FIELD_CATALOG["thin_disc"]}, None),
         (
-            "volumetric_230ghz",
-            {name: np.zeros(1) for name in FIELD_CATALOG["volumetric_230ghz"]},
+            "volumetric_synchrotron",
+            {name: np.zeros(1) for name in FIELD_CATALOG["volumetric_synchrotron"]},
             {
                 "M_solar": 6.5e9,
                 "mdot_eddington": 1.0e-4,
@@ -156,7 +177,7 @@ def test_manifest_round_trip_for_each_capability(
     if capabilities == "physical_sky":
         assert loaded.fields["sky_radiance_xyz"]["color_space"] == "CIE_1931_XYZ"
         assert loaded.fields["sky_radiance_xyz"]["units"] == "cd m^-2"
-    if capabilities == "volumetric_230ghz":
+    if capabilities == "volumetric_synchrotron":
         assert loaded.manifest["physical_scale"]["freq_hz"] == 2.3e11
 
 
