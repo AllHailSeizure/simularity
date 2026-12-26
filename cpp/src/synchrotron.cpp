@@ -385,4 +385,279 @@ TransferCoefficients ThermalSynchrotronEmission::coefficients(
     return TransferCoefficients{j_nu, alpha_nu};
 }
 
+namespace {
+
+void require_kappa(double kappa) {
+    if (std::isinf(kappa) && kappa > 0.0) {
+        return;
+    }
+    if (!std::isfinite(kappa) || kappa <= 3.0) {
+        throw std::invalid_argument("kappa must be greater than 3");
+    }
+}
+
+double resolved_kappa_width(double theta_e, double kappa_width) {
+    const double width = std::isnan(kappa_width) ? theta_e : kappa_width;
+    if (!std::isnan(kappa_width) && !std::isfinite(kappa_width)) {
+        throw std::invalid_argument("kappa width must be finite");
+    }
+    if (width < 0.0) {
+        throw std::invalid_argument("kappa width must be non-negative");
+    }
+    return width;
+}
+
+double positive_hypergeometric_series(double a, double b, double c, double z) {
+    double term = 1.0;
+    double sum = 1.0;
+    for (int n = 0; n < 100000; ++n) {
+        term *= (a + static_cast<double>(n)) * (b + static_cast<double>(n))
+            / ((c + static_cast<double>(n)) * static_cast<double>(n + 1)) * z;
+        sum += term;
+        if (term <= 1.0e-18 * sum) {
+            break;
+        }
+    }
+    return sum;
+}
+
+double pfaff_hypergeometric_near_one(double kappa, double w) {
+    const double c = kappa + 2.0 / 3.0;
+    const double one_minus_w = 1.0 - w;
+    const double series = positive_hypergeometric_series(1.0, kappa + 1.0, 7.0 / 3.0, one_minus_w);
+    // Gamma(-4/3) > 0 and Gamma(-1/3) < 0, so the first connection term is negative.
+    const double log_abs_term1 = std::lgamma(c) + std::lgamma(-4.0 / 3.0)
+        - std::lgamma(kappa - 1.0 / 3.0) - std::lgamma(-1.0 / 3.0) + std::log(series);
+    const double log_term2 = std::lgamma(c) + std::lgamma(4.0 / 3.0) - std::lgamma(kappa + 1.0)
+        - (4.0 / 3.0) * std::log(one_minus_w) - (kappa - 1.0 / 3.0) * std::log(w);
+    return std::exp(log_term2) - std::exp(log_abs_term1);
+}
+
+double kappa_log_hypergeometric(double kappa, double width) {
+    // log 2F1(kappa - 1/3, kappa + 1; kappa + 2/3; -kappa * width).
+    // z = -kappa * width is never positive. The Pfaff map sends z to
+    // w = z/(z-1) in [0, 1), where the transformed series has non-negative
+    // terms and does not cancel. The logarithm is kept so the compensating
+    // absorption power can restore a representable coefficient.
+    const double z = -kappa * width;
+    if (z == 0.0) {
+        return 0.0;
+    }
+    if (z > 0.0 || !std::isfinite(z)) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    const double w = z / (z - 1.0);
+    const double transformed = (w <= 0.9)
+        ? positive_hypergeometric_series(1.0, kappa + 1.0, kappa + 2.0 / 3.0, w)
+        : pfaff_hypergeometric_near_one(kappa, w);
+    if (!std::isfinite(transformed) || transformed <= 0.0) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    const double log_value = -(kappa + 1.0) * std::log1p(-z) + std::log(transformed);
+    if (!std::isfinite(log_value)) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    return log_value;
+}
+
+double bridge_coefficients(double low, double high, double exponent) {
+    if (exponent <= 0.0 || !std::isfinite(exponent)) {
+        return 0.0;
+    }
+    if (low <= 0.0 || high <= 0.0 || !std::isfinite(low) || !std::isfinite(high)) {
+        return 0.0;
+    }
+    const double scaled_low = -exponent * std::log(low);
+    const double scaled_high = -exponent * std::log(high);
+    const double peak = std::max(scaled_low, scaled_high);
+    const double total = std::exp(scaled_low - peak) + std::exp(scaled_high - peak);
+    const double log_bridged = -(peak + std::log(total)) / exponent;
+    if (log_bridged < -kExpCutoff) {
+        return 0.0;
+    }
+    if (!std::isfinite(log_bridged)) {
+        return 0.0;
+    }
+    const double value = std::exp(log_bridged);
+    if (!std::isfinite(value)) {
+        throw std::overflow_error("kappa synchrotron bridge overflowed float64");
+    }
+    if (value < 0.0) {
+        return 0.0;
+    }
+    return value;
+}
+
+double kappa_dimensionless_emissivity(double x_kappa, double sine, double kappa) {
+    const double n_low = 4.0 * kPi * std::tgamma(kappa - 4.0 / 3.0)
+        / (std::pow(3.0, 7.0 / 3.0) * std::tgamma(kappa - 2.0));
+    const double n_high = std::pow(3.0, (kappa - 1.0) / 2.0) * (kappa - 2.0) * (kappa - 1.0) / 4.0
+        * std::tgamma(kappa / 4.0 - 1.0 / 3.0) * std::tgamma(kappa / 4.0 + 4.0 / 3.0);
+    const double j_low = std::pow(x_kappa, 1.0 / 3.0) * sine * n_low;
+    const double j_high = std::pow(x_kappa, -(kappa - 2.0) / 2.0) * sine * n_high;
+    return bridge_coefficients(j_low, j_high, 3.0 * std::pow(kappa, -1.5));
+}
+
+double kappa_dimensionless_absorptivity(double x_kappa, double kappa, double width) {
+    const double log_hyp = kappa_log_hypergeometric(kappa, width);
+    if (!std::isfinite(log_hyp)) {
+        return 0.0;
+    }
+    // Keep the hypergeometric factor in log space through the compensating
+    // power (w kappa)^{kappa - 10/3}. Exponentiating first underflows for large kappa * width.
+    const double log_a_low = (-2.0 / 3.0) * std::log(x_kappa) + (1.0 / 6.0) * std::log(3.0)
+        + std::log(10.0 / 41.0) + std::log(2.0 * kPi)
+        + (kappa - 10.0 / 3.0) * (std::log(width) + std::log(kappa))
+        + std::log(kappa - 2.0) + std::log(kappa - 1.0) + std::log(kappa)
+        - std::log(3.0 * kappa - 1.0) + std::lgamma(5.0 / 3.0) + log_hyp;
+    if (!std::isfinite(log_a_low) || log_a_low < -kExpCutoff) {
+        return 0.0;
+    }
+    const double a_low = std::exp(log_a_low);
+    if (!std::isfinite(a_low)) {
+        throw std::overflow_error("kappa synchrotron absorptivity overflowed float64");
+    }
+    const double a_high = std::pow(x_kappa, -(1.0 + kappa) / 2.0) * std::pow(kPi, 1.5) / 3.0
+        * (kappa - 2.0) * (kappa - 1.0) * kappa / std::pow(width * kappa, 3.0)
+        * (2.0 * std::tgamma(2.0 + kappa / 2.0) / (2.0 + kappa) - 1.0)
+        * (std::pow(3.0 / kappa, 19.0 / 4.0) + 3.0 / 5.0);
+    const double exponent = std::pow(-7.0 / 4.0 + 8.0 / 5.0 * kappa, -43.0 / 50.0);
+    return bridge_coefficients(a_low, a_high, exponent);
+}
+
+bool kappa_frequency_ratio(
+    double nu_hz,
+    double b_gauss,
+    double sine,
+    double kappa,
+    double width,
+    double& nu_c,
+    double& x_kappa
+) {
+    nu_c = cyclotron_frequency_hz(b_gauss);
+    const double nu_kappa = nu_c * (width * kappa) * (width * kappa) * sine;
+    if (nu_c <= 0.0 || nu_kappa <= 0.0 || !std::isfinite(nu_kappa)) {
+        return false;
+    }
+    x_kappa = nu_hz / nu_kappa;
+    return x_kappa > 0.0 && std::isfinite(x_kappa);
+}
+
+}  // namespace
+
+double kappa_synchrotron_emissivity(
+    double nu_hz,
+    double n_e,
+    double theta_e,
+    double b_gauss,
+    double sin_theta_b,
+    double kappa,
+    double kappa_width
+) {
+    require_kappa(kappa);
+    if (std::isinf(kappa)) {
+        return thermal_synchrotron_emissivity(nu_hz, n_e, theta_e, b_gauss, sin_theta_b);
+    }
+    require_finite_values({nu_hz, n_e, theta_e, b_gauss, sin_theta_b}, "synchrotron parameters must be finite");
+    const double width = resolved_kappa_width(theta_e, kappa_width);
+    if (nu_hz <= 0.0 || n_e <= 0.0 || width <= 0.0 || b_gauss <= 0.0) {
+        return 0.0;
+    }
+    const double sine = std::max(0.0, std::min(1.0, sin_theta_b));
+    if (sine <= 0.0) {
+        return 0.0;
+    }
+    double nu_c = 0.0;
+    double x_kappa = 0.0;
+    if (!kappa_frequency_ratio(nu_hz, b_gauss, sine, kappa, width, nu_c, x_kappa)) {
+        return 0.0;
+    }
+    const double j_s = kappa_dimensionless_emissivity(x_kappa, sine, kappa);
+    if (j_s <= 0.0) {
+        return 0.0;
+    }
+    const double j_nu = n_e * kEEsu * kEEsu * nu_c / kCCmS * j_s;
+    if (!std::isfinite(j_nu) || j_nu < 0.0) {
+        return 0.0;
+    }
+    return j_nu;
+}
+
+double kappa_synchrotron_absorptivity(
+    double nu_hz,
+    double n_e,
+    double theta_e,
+    double b_gauss,
+    double sin_theta_b,
+    double kappa,
+    double kappa_width
+) {
+    require_kappa(kappa);
+    if (std::isinf(kappa)) {
+        return thermal_synchrotron_absorptivity(nu_hz, n_e, theta_e, b_gauss, sin_theta_b);
+    }
+    require_finite_values({nu_hz, n_e, theta_e, b_gauss, sin_theta_b}, "synchrotron parameters must be finite");
+    const double width = resolved_kappa_width(theta_e, kappa_width);
+    if (nu_hz <= 0.0 || n_e <= 0.0 || width <= 0.0 || b_gauss <= 0.0) {
+        return 0.0;
+    }
+    const double sine = std::max(0.0, std::min(1.0, sin_theta_b));
+    if (sine <= 0.0) {
+        return 0.0;
+    }
+    double nu_c = 0.0;
+    double x_kappa = 0.0;
+    if (!kappa_frequency_ratio(nu_hz, b_gauss, sine, kappa, width, nu_c, x_kappa)) {
+        return 0.0;
+    }
+    const double a_s = kappa_dimensionless_absorptivity(x_kappa, kappa, width);
+    if (a_s <= 0.0) {
+        return 0.0;
+    }
+    const double alpha = n_e * kEEsu * kEEsu / (nu_hz * kMElectronG * kCCmS) * a_s;
+    if (!std::isfinite(alpha) || alpha < 0.0) {
+        return 0.0;
+    }
+    return alpha;
+}
+
+KappaSynchrotronEmission::KappaSynchrotronEmission(
+    Geometry geometry_, double kappa_, double kappa_width_
+)
+    : geometry(std::move(geometry_)), kappa(kappa_), kappa_width(kappa_width_) {
+    require_kappa(kappa);
+    if (!std::isnan(kappa_width) && (!std::isfinite(kappa_width) || kappa_width < 0.0)) {
+        throw std::invalid_argument("kappa width must be finite and non-negative");
+    }
+}
+
+TransferCoefficients KappaSynchrotronEmission::coefficients(
+    const FluidState& fluid, const Vec4& k_cov, double nu_hz
+) const {
+    if (fluid.n_e <= 0.0 || nu_hz <= 0.0) {
+        return TransferCoefficients{0.0, 0.0};
+    }
+    const double width = std::isnan(kappa_width) ? fluid.theta_e : kappa_width;
+    if (!std::isinf(kappa) && width <= 0.0) {
+        return TransferCoefficients{0.0, 0.0};
+    }
+    if (std::isinf(kappa) && fluid.theta_e <= 0.0) {
+        return TransferCoefficients{0.0, 0.0};
+    }
+    const double b_gauss = magnetic_field_gauss(geometry, fluid.x, fluid.y, fluid.z, fluid.b_up);
+    const double sine = pitch_angle_sine(
+        geometry, fluid.x, fluid.y, fluid.z, k_cov, fluid.u_up, fluid.b_up
+    );
+    const double j_nu = kappa_synchrotron_emissivity(
+        nu_hz, fluid.n_e, fluid.theta_e, b_gauss, sine, kappa, kappa_width
+    );
+    const double alpha_nu = kappa_synchrotron_absorptivity(
+        nu_hz, fluid.n_e, fluid.theta_e, b_gauss, sine, kappa, kappa_width
+    );
+    if (j_nu <= 0.0 && alpha_nu <= 0.0) {
+        return TransferCoefficients{0.0, 0.0};
+    }
+    return TransferCoefficients{std::max(j_nu, 0.0), std::max(alpha_nu, 0.0)};
+}
+
 }  // namespace simularity

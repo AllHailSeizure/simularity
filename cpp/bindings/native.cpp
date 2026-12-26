@@ -1171,6 +1171,54 @@ PYBIND11_MODULE(_native, m) {
         py::arg("sin_theta_b")
     );
     m.def(
+        "kappa_synchrotron_emissivity",
+        [](double nu_hz,
+           double n_e,
+           double theta_e,
+           double b_gauss,
+           double sin_theta_b,
+           double kappa,
+           const py::object& kappa_width) {
+            const double width = kappa_width.is_none()
+                ? std::numeric_limits<double>::quiet_NaN()
+                : py::cast<double>(kappa_width);
+            return kappa_synchrotron_emissivity(
+                nu_hz, n_e, theta_e, b_gauss, sin_theta_b, kappa, width
+            );
+        },
+        py::arg("nu_hz"),
+        py::arg("n_e"),
+        py::arg("theta_e"),
+        py::arg("b_gauss"),
+        py::arg("sin_theta_b"),
+        py::arg("kappa"),
+        py::arg("kappa_width") = py::none()
+    );
+    m.def(
+        "kappa_synchrotron_absorptivity",
+        [](double nu_hz,
+           double n_e,
+           double theta_e,
+           double b_gauss,
+           double sin_theta_b,
+           double kappa,
+           const py::object& kappa_width) {
+            const double width = kappa_width.is_none()
+                ? std::numeric_limits<double>::quiet_NaN()
+                : py::cast<double>(kappa_width);
+            return kappa_synchrotron_absorptivity(
+                nu_hz, n_e, theta_e, b_gauss, sin_theta_b, kappa, width
+            );
+        },
+        py::arg("nu_hz"),
+        py::arg("n_e"),
+        py::arg("theta_e"),
+        py::arg("b_gauss"),
+        py::arg("sin_theta_b"),
+        py::arg("kappa"),
+        py::arg("kappa_width") = py::none()
+    );
+    m.def(
         "pitch_angle_sine",
         [](const Geometry& geometry,
            double x,
@@ -1286,6 +1334,21 @@ PYBIND11_MODULE(_native, m) {
                 return std::make_shared<RiafMedium>(copy);
             }),
             py::arg("plasma")
+        )
+        .def(
+            py::init([](const RiafPlasma& plasma, double kappa, const py::object& kappa_width) {
+                RiafPlasma copy = plasma;
+                copy.validate();
+                const double width = kappa_width.is_none()
+                    ? std::numeric_limits<double>::quiet_NaN()
+                    : py::cast<double>(kappa_width);
+                return std::make_shared<RiafMedium>(
+                    copy, KappaSynchrotronEmission(copy.geometry, kappa, width)
+                );
+            }),
+            py::arg("plasma"),
+            py::arg("kappa"),
+            py::arg("kappa_width") = py::none()
         );
 
     py::class_<PyGrmhdMedium, TransferMedium, std::shared_ptr<PyGrmhdMedium>>(m, "GrmhdMedium")

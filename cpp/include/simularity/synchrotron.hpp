@@ -3,6 +3,8 @@
 #include "simularity/fluid.hpp"
 #include "simularity/geometry.hpp"
 
+#include <limits>
+
 namespace simularity {
 
 double cyclotron_frequency_hz(double b_gauss);
@@ -27,6 +29,24 @@ double thermal_synchrotron_emissivity(
 double thermal_synchrotron_absorptivity(
     double nu_hz, double n_e, double theta_e, double b_gauss, double sin_theta_b
 );
+double kappa_synchrotron_emissivity(
+    double nu_hz,
+    double n_e,
+    double theta_e,
+    double b_gauss,
+    double sin_theta_b,
+    double kappa,
+    double kappa_width = std::numeric_limits<double>::quiet_NaN()
+);
+double kappa_synchrotron_absorptivity(
+    double nu_hz,
+    double n_e,
+    double theta_e,
+    double b_gauss,
+    double sin_theta_b,
+    double kappa,
+    double kappa_width = std::numeric_limits<double>::quiet_NaN()
+);
 
 class ThermalSynchrotronEmission {
 public:
@@ -36,6 +56,22 @@ public:
     ) const;
 
     Geometry geometry;
+};
+
+class KappaSynchrotronEmission {
+public:
+    KappaSynchrotronEmission(
+        Geometry geometry,
+        double kappa,
+        double kappa_width = std::numeric_limits<double>::quiet_NaN()
+    );
+    TransferCoefficients coefficients(
+        const FluidState& fluid, const Vec4& k_cov, double nu_hz
+    ) const;
+
+    Geometry geometry;
+    double kappa;
+    double kappa_width;
 };
 
 }  // namespace simularity

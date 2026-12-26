@@ -25,7 +25,7 @@ from simularity.disc.disc import r_isco
 from simularity.ks.charts import jacobian_bl_to_ks, transform_vector_bl_to_ks
 from simularity.ks.geometry import Geometry, delta_phi, metric, time_shift_derivative
 from simularity.ks.trace import bl_colatitude
-from simularity.transfer.fluid import FluidState, TransferCoefficients
+from simularity.transfer.fluid import EmissionModel, FluidState, TransferCoefficients
 from simularity.transfer.synchrotron import ThermalSynchrotronEmission
 from simularity.transfer.units import C_CM_S, M_PROTON_G
 
@@ -632,7 +632,7 @@ class RiafMedium:
     """Transfer adapter: RIAF fluid plus a decoupled emission evaluator."""
 
     plasma: RiafPlasma
-    emission: ThermalSynchrotronEmission | None = None
+    emission: EmissionModel | None = None
 
     def __post_init__(self) -> None:
         if self.emission is None:

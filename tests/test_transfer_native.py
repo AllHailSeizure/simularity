@@ -22,7 +22,10 @@ from simularity.transfer.gold2020 import (
 )
 from simularity.transfer.riaf import RiafMedium, RiafPlasma
 from simularity.transfer.synchrotron import (
+    KappaSynchrotronEmission,
     ThermalSynchrotronEmission,
+    kappa_synchrotron_absorptivity,
+    kappa_synchrotron_emissivity,
     thermal_synchrotron_absorptivity,
     thermal_synchrotron_emissivity,
 )
@@ -117,6 +120,100 @@ def test_native_synchrotron_matches_python_reference():
     assert cpp_j(1.0e11, 1.0e4, 0.05, 20.0, 0.8) == pytest.approx(cold, rel=1.0e-8)
 
 
+@pytest.mark.parametrize("kappa", [3.5, 4.0, 5.0, 7.0, float("inf")])
+@pytest.mark.parametrize("nu_hz", [4.3e10, 8.6e10, NU_230GHZ_HZ])
+@pytest.mark.parametrize("sine", [0.2, 0.5, 0.9])
+def test_native_kappa_synchrotron_matches_python_reference(kappa, nu_hz, sine):
+    from simularity.ks._native import (
+        kappa_synchrotron_absorptivity as cpp_alpha,
+        kappa_synchrotron_emissivity as cpp_j,
+    )
+
+    j_py = kappa_synchrotron_emissivity(nu_hz, 1.0e5, 20.0, 30.0, sine, kappa)
+    a_py = kappa_synchrotron_absorptivity(nu_hz, 1.0e5, 20.0, 30.0, sine, kappa)
+    assert cpp_j(nu_hz, 1.0e5, 20.0, 30.0, sine, kappa) == pytest.approx(j_py, rel=1.0e-10)
+    assert cpp_alpha(nu_hz, 1.0e5, 20.0, 30.0, sine, kappa) == pytest.approx(a_py, rel=1.0e-10)
+
+
+@pytest.mark.parametrize("nu_hz", [4.3e10, 8.6e10, NU_230GHZ_HZ])
+@pytest.mark.parametrize("sine", [0.2, 0.5, 0.9])
+def test_native_kappa_twenty_small_width_matches_python_reference(nu_hz, sine):
+    from simularity.ks._native import (
+        kappa_synchrotron_absorptivity as cpp_alpha,
+        kappa_synchrotron_emissivity as cpp_j,
+    )
+
+    kappa = 20.0
+    kappa_width = 0.0445
+    j_py = kappa_synchrotron_emissivity(
+        nu_hz, 1.0e5, 20.0, 30.0, sine, kappa, kappa_width
+    )
+    a_py = kappa_synchrotron_absorptivity(
+        nu_hz, 1.0e5, 20.0, 30.0, sine, kappa, kappa_width
+    )
+    assert cpp_j(nu_hz, 1.0e5, 20.0, 30.0, sine, kappa, kappa_width) == pytest.approx(
+        j_py, rel=1.0e-10
+    )
+    assert cpp_alpha(nu_hz, 1.0e5, 20.0, 30.0, sine, kappa, kappa_width) == pytest.approx(
+        a_py, rel=1.0e-10
+    )
+
+
+def test_native_kappa_hundred_wide_width_matches_python_reference():
+    from math import isfinite
+
+    from simularity.ks._native import (
+        kappa_synchrotron_absorptivity as cpp_alpha,
+        kappa_synchrotron_emissivity as cpp_j,
+    )
+
+    kappa = 100.0
+    kappa_width = 20.0
+    sine = 0.7
+    j_py = kappa_synchrotron_emissivity(
+        NU_230GHZ_HZ, 1.0e5, 20.0, 30.0, sine, kappa, kappa_width
+    )
+    a_py = kappa_synchrotron_absorptivity(
+        NU_230GHZ_HZ, 1.0e5, 20.0, 30.0, sine, kappa, kappa_width
+    )
+    a_cpp = cpp_alpha(NU_230GHZ_HZ, 1.0e5, 20.0, 30.0, sine, kappa, kappa_width)
+    assert isfinite(a_py) and a_py > 0.0
+    assert a_py == pytest.approx(4.194073129919411e-14, rel=1.0e-10)
+    assert isfinite(a_cpp) and a_cpp > 0.0
+    assert cpp_j(NU_230GHZ_HZ, 1.0e5, 20.0, 30.0, sine, kappa, kappa_width) == pytest.approx(
+        j_py, rel=1.0e-10
+    )
+    assert a_cpp == pytest.approx(a_py, rel=1.0e-10)
+
+
+def test_native_kappa_rejects_invalid_values():
+    from simularity.ks._native import kappa_synchrotron_emissivity as cpp_j
+
+    with pytest.raises(ValueError, match="kappa must be greater than 3"):
+        cpp_j(NU_230GHZ_HZ, 1.0e5, 20.0, 30.0, 0.7, 3.0)
+
+
+def test_kappa_riaf_backend_parity():
+    geometry = Geometry(1.0, 0.94, 0.0)
+    plasma = RiafPlasma(geometry, n_e0=3.0e5, theta_e0=20.0, b0=40.0, scale_height=0.45)
+    medium = RiafMedium(plasma, emission=KappaSynchrotronEmission(geometry, 3.5))
+    observer = far_field_observer(geometry, 1000.0, 60.0, model="static")
+    kwargs = dict(
+        size=3,
+        fov_m=18.0,
+        r_g_cm=gravitational_radius_cm_from_msun(M87_MASS_MSUN),
+        distance_cm=M87_DISTANCE_CM,
+        nu_obs_hz=NU_230GHZ_HZ,
+        workers=1,
+    )
+    python_image = render_medium_image(observer, medium, backend="python", **kwargs)
+    cpp_image = render_medium_image(observer, medium, backend="cpp", **kwargs)
+    _assert_image_parity(python_image, cpp_image)
+    thermal = render_medium_image(observer, RiafMedium(plasma), backend="python", **kwargs)
+    assert python_image.intensity_nu.max() > 0.0
+    assert not np.allclose(python_image.intensity_nu, thermal.intensity_nu)
+
+
 def test_cpp_backend_is_default_when_native_is_available():
     from simularity.transfer.backend import default_backend
 
@@ -186,7 +283,6 @@ def test_custom_gold_spec_matches_python_backend():
 class _ZeroAbsorption:
     def __init__(self, inner: ThermalSynchrotronEmission) -> None:
         self.inner = inner
-        self.geometry = inner.geometry
 
     def coefficients(self, fluid, k_cov, nu_hz):
         coeffs = self.inner.coefficients(fluid, k_cov, nu_hz)

@@ -1,4 +1,4 @@
-"""Relativistic thermal synchrotron emission, absorption and pitch angle.
+"""Relativistic thermal and kappa-distribution synchrotron transfer.
 
 The unpolarized evaluator depends only on a :class:`FluidState`, a covariant
 wavevector and a comoving frequency. It never inspects the plasma model that
@@ -14,8 +14,15 @@ ApJ 822, 34, Eq. 24):
 
     X ≡ ν / ν_s,    ν_s ≡ (2/9) ν_c Θ_e² sin θ_B,    ν_c ≡ e B / (2 π m_e c).
 
-Absorption is Kirchhoff's law with the exact Planck function,
+Thermal absorption is Kirchhoff's law with the exact Planck function,
 ``α_ν = j_ν / B_ν(T_e)``.
+
+Kappa-distribution Stokes-I coefficients follow the symphony fitting
+formulae of Pandya et al. (2016, ApJ 822, 34, Eqs. 29–30 and 35–42).
+Emissivity and self-absorption are independent fits: ``α_ν`` is never
+formed as ``j_ν / B_ν``. The width ``w`` defaults to ``Θ_e``. Finite
+``κ`` must satisfy ``κ > 3``. The limit ``κ → ∞`` recovers the thermal
+Maxwell–Jüttner evaluator exactly.
 """
 
 from __future__ import annotations
@@ -23,6 +30,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+from scipy.special import gamma as gamma_fn
 from scipy.special import kve
 
 from simularity.ks.geometry import Geometry, metric
@@ -281,3 +289,352 @@ class ThermalSynchrotronEmission:
 def synchrotron_emission(geometry: Geometry) -> ThermalSynchrotronEmission:
     """Bind a thermal synchrotron evaluator to one spacetime."""
     return ThermalSynchrotronEmission(geometry)
+
+
+def _require_kappa(kappa: float) -> None:
+    """Reject non-thermal ``κ`` that cannot support the symphony fits."""
+    if math.isinf(kappa) and kappa > 0.0:
+        return
+    if not math.isfinite(kappa) or kappa <= 3.0:
+        raise ValueError("kappa must be greater than 3")
+
+
+def _kappa_width(theta_e: float, kappa_width: float | None) -> float:
+    if kappa_width is None:
+        width = theta_e
+    else:
+        if not math.isfinite(kappa_width):
+            raise ValueError("kappa width must be finite")
+        width = kappa_width
+    if width < 0.0:
+        raise ValueError("kappa width must be non-negative")
+    return width
+
+
+def _bridge(low: float, high: float, exponent: float) -> float:
+    """``(low^{-x} + high^{-x})^{-1/x}`` in log space."""
+    if exponent <= 0.0 or not math.isfinite(exponent):
+        return 0.0
+    if low <= 0.0 or high <= 0.0:
+        return 0.0
+    if not math.isfinite(low) or not math.isfinite(high):
+        return 0.0
+    log_low = math.log(low)
+    log_high = math.log(high)
+    scaled_low = -exponent * log_low
+    scaled_high = -exponent * log_high
+    peak = max(scaled_low, scaled_high)
+    total = math.exp(scaled_low - peak) + math.exp(scaled_high - peak)
+    log_bridged = -(peak + math.log(total)) / exponent
+    if log_bridged < -_EXP_CUTOFF:
+        return 0.0
+    if not math.isfinite(log_bridged):
+        return 0.0
+    try:
+        value = math.exp(log_bridged)
+    except OverflowError:
+        raise OverflowError("kappa synchrotron bridge overflowed float64") from None
+    if not math.isfinite(value) or value < 0.0:
+        return 0.0
+    return value
+
+
+def _positive_hypergeometric_series(
+    a: float, b: float, c: float, z: float
+) -> float:
+    """Sum ``₂F₁(a, b; c; z)`` for ``z ∈ [0, 1)`` with non-negative terms."""
+    term = 1.0
+    total = 1.0
+    for n in range(100000):
+        term *= (a + n) * (b + n) / ((c + n) * (n + 1.0)) * z
+        total += term
+        if term <= 1.0e-18 * total:
+            return total
+    return total
+
+
+def _pfaff_hypergeometric_near_one(kappa: float, w: float) -> float:
+    """``₂F₁(1, κ + 1; κ + 2/3; w)`` from the ``1 − w`` connection formula."""
+    c = kappa + 2.0 / 3.0
+    one_minus_w = 1.0 - w
+    series = _positive_hypergeometric_series(1.0, kappa + 1.0, 7.0 / 3.0, one_minus_w)
+    # Γ(−4/3) > 0 and Γ(−1/3) < 0, so the first connection term is negative.
+    log_abs_term1 = (
+        math.lgamma(c)
+        + math.lgamma(-4.0 / 3.0)
+        - math.lgamma(kappa - 1.0 / 3.0)
+        - math.lgamma(-1.0 / 3.0)
+        + math.log(series)
+    )
+    log_term2 = (
+        math.lgamma(c)
+        + math.lgamma(4.0 / 3.0)
+        - math.lgamma(kappa + 1.0)
+        - (4.0 / 3.0) * math.log(one_minus_w)
+        - (kappa - 1.0 / 3.0) * math.log(w)
+    )
+    return math.exp(log_term2) - math.exp(log_abs_term1)
+
+
+def _kappa_log_hypergeometric(kappa: float, width: float) -> float:
+    """``log ₂F₁(κ − 1/3, κ + 1; κ + 2/3; −κ w)``.
+
+    The argument ``z = −κ w`` is never positive. A direct power series
+    alternates and loses the value to cancellation, so the evaluation uses
+    the Pfaff map ``z ↦ z/(z − 1) ∈ [0, 1)``. The transformed series has
+    non-negative terms. Near ``w = 1`` the ``1 − w`` connection formula
+    keeps the sum short. The logarithm is returned so a later compensating
+    power can restore a representable absorption coefficient.
+    """
+    z = -kappa * width
+    if z == 0.0:
+        return 0.0
+    if z > 0.0 or not math.isfinite(z):
+        return math.nan
+    w = z / (z - 1.0)
+    if w <= 0.9:
+        transformed = _positive_hypergeometric_series(
+            1.0, kappa + 1.0, kappa + 2.0 / 3.0, w
+        )
+    else:
+        transformed = _pfaff_hypergeometric_near_one(kappa, w)
+    if not math.isfinite(transformed) or transformed <= 0.0:
+        return math.nan
+    log_value = -(kappa + 1.0) * math.log1p(-z) + math.log(transformed)
+    if not math.isfinite(log_value):
+        return math.nan
+    return log_value
+
+
+def _kappa_hypergeometric(kappa: float, width: float) -> float:
+    """``₂F₁(κ − 1/3, κ + 1; κ + 2/3; −κ w)``."""
+    log_value = _kappa_log_hypergeometric(kappa, width)
+    if not math.isfinite(log_value):
+        return math.nan
+    if log_value < -_EXP_CUTOFF:
+        return 0.0
+    return math.exp(log_value)
+
+
+def _kappa_dimensionless_emissivity(
+    x_kappa: float, sine: float, kappa: float
+) -> float:
+    n_low = (
+        4.0
+        * math.pi
+        * float(gamma_fn(kappa - 4.0 / 3.0))
+        / (3.0 ** (7.0 / 3.0) * float(gamma_fn(kappa - 2.0)))
+    )
+    n_high = (
+        3.0 ** ((kappa - 1.0) / 2.0)
+        * (kappa - 2.0)
+        * (kappa - 1.0)
+        / 4.0
+        * float(gamma_fn(kappa / 4.0 - 1.0 / 3.0))
+        * float(gamma_fn(kappa / 4.0 + 4.0 / 3.0))
+    )
+    j_low = x_kappa ** (1.0 / 3.0) * sine * n_low
+    j_high = x_kappa ** (-(kappa - 2.0) / 2.0) * sine * n_high
+    return _bridge(j_low, j_high, 3.0 * kappa ** (-1.5))
+
+
+def _kappa_dimensionless_absorptivity(
+    x_kappa: float, kappa: float, width: float
+) -> float:
+    log_hyp = _kappa_log_hypergeometric(kappa, width)
+    if not math.isfinite(log_hyp):
+        return 0.0
+    # Keep the hypergeometric factor in log space through the compensating
+    # power (w κ)^{κ − 10/3}. Exponentiating first underflows for large κ w.
+    log_a_low = (
+        (-2.0 / 3.0) * math.log(x_kappa)
+        + (1.0 / 6.0) * math.log(3.0)
+        + math.log(10.0 / 41.0)
+        + math.log(2.0 * math.pi)
+        + (kappa - 10.0 / 3.0) * (math.log(width) + math.log(kappa))
+        + math.log(kappa - 2.0)
+        + math.log(kappa - 1.0)
+        + math.log(kappa)
+        - math.log(3.0 * kappa - 1.0)
+        + math.lgamma(5.0 / 3.0)
+        + log_hyp
+    )
+    if not math.isfinite(log_a_low) or log_a_low < -_EXP_CUTOFF:
+        return 0.0
+    try:
+        a_low = math.exp(log_a_low)
+    except OverflowError:
+        raise OverflowError("kappa synchrotron absorptivity overflowed float64") from None
+    a_high = (
+        x_kappa ** (-(1.0 + kappa) / 2.0)
+        * math.pi ** 1.5
+        / 3.0
+        * (kappa - 2.0)
+        * (kappa - 1.0)
+        * kappa
+        / (width * kappa) ** 3
+        * (2.0 * float(gamma_fn(2.0 + kappa / 2.0)) / (2.0 + kappa) - 1.0)
+        * ((3.0 / kappa) ** (19.0 / 4.0) + 3.0 / 5.0)
+    )
+    exponent = (-7.0 / 4.0 + 8.0 / 5.0 * kappa) ** (-43.0 / 50.0)
+    return _bridge(a_low, a_high, exponent)
+
+
+def _kappa_frequency_ratio(
+    nu_hz: float, b_gauss: float, sine: float, kappa: float, width: float
+) -> tuple[float, float]:
+    nu_c = cyclotron_frequency_hz(b_gauss)
+    nu_kappa = nu_c * (width * kappa) ** 2 * sine
+    if nu_c <= 0.0 or nu_kappa <= 0.0 or not math.isfinite(nu_kappa):
+        return 0.0, 0.0
+    x_kappa = nu_hz / nu_kappa
+    if x_kappa <= 0.0 or not math.isfinite(x_kappa):
+        return 0.0, 0.0
+    return nu_c, x_kappa
+
+
+def kappa_synchrotron_emissivity(
+    nu_hz: float,
+    n_e: float,
+    theta_e: float,
+    b_gauss: float,
+    sin_theta_b: float,
+    kappa: float,
+    kappa_width: float | None = None,
+) -> float:
+    """Pandya / symphony kappa Stokes-I emissivity ``j_ν`` in cgs.
+
+    ``κ = +∞`` returns the thermal Maxwell–Jüttner emissivity. Finite
+    ``κ`` must be greater than 3. ``kappa_width`` defaults to ``Θ_e``.
+    """
+    _require_kappa(kappa)
+    if math.isinf(kappa):
+        return thermal_synchrotron_emissivity(
+            nu_hz, n_e, theta_e, b_gauss, sin_theta_b
+        )
+    if not all(math.isfinite(v) for v in (nu_hz, n_e, theta_e, b_gauss, sin_theta_b)):
+        raise ValueError("synchrotron parameters must be finite")
+    width = _kappa_width(theta_e, kappa_width)
+    if nu_hz <= 0.0 or n_e <= 0.0 or width <= 0.0 or b_gauss <= 0.0:
+        return 0.0
+    sine = max(0.0, min(1.0, sin_theta_b))
+    if sine <= 0.0:
+        return 0.0
+    nu_c, x_kappa = _kappa_frequency_ratio(nu_hz, b_gauss, sine, kappa, width)
+    if x_kappa <= 0.0:
+        return 0.0
+    j_s = _kappa_dimensionless_emissivity(x_kappa, sine, kappa)
+    if j_s <= 0.0:
+        return 0.0
+    j_nu = n_e * E_ESU * E_ESU * nu_c / C_CM_S * j_s
+    if not math.isfinite(j_nu) or j_nu < 0.0:
+        return 0.0
+    return j_nu
+
+
+def kappa_synchrotron_absorptivity(
+    nu_hz: float,
+    n_e: float,
+    theta_e: float,
+    b_gauss: float,
+    sin_theta_b: float,
+    kappa: float,
+    kappa_width: float | None = None,
+) -> float:
+    """Pandya / symphony kappa Stokes-I self-absorption ``α_ν`` in cgs.
+
+    The absorptivity is the independent symphony fit, never ``j_ν / B_ν``.
+    ``κ = +∞`` returns the thermal Kirchhoff absorptivity.
+    """
+    _require_kappa(kappa)
+    if math.isinf(kappa):
+        return thermal_synchrotron_absorptivity(
+            nu_hz, n_e, theta_e, b_gauss, sin_theta_b
+        )
+    if not all(math.isfinite(v) for v in (nu_hz, n_e, theta_e, b_gauss, sin_theta_b)):
+        raise ValueError("synchrotron parameters must be finite")
+    width = _kappa_width(theta_e, kappa_width)
+    if nu_hz <= 0.0 or n_e <= 0.0 or width <= 0.0 or b_gauss <= 0.0:
+        return 0.0
+    sine = max(0.0, min(1.0, sin_theta_b))
+    if sine <= 0.0:
+        return 0.0
+    _nu_c, x_kappa = _kappa_frequency_ratio(nu_hz, b_gauss, sine, kappa, width)
+    if x_kappa <= 0.0:
+        return 0.0
+    a_s = _kappa_dimensionless_absorptivity(x_kappa, kappa, width)
+    if a_s <= 0.0:
+        return 0.0
+    alpha = n_e * E_ESU * E_ESU / (nu_hz * M_ELECTRON_G * C_CM_S) * a_s
+    if not math.isfinite(alpha) or alpha < 0.0:
+        return 0.0
+    return alpha
+
+
+class KappaSynchrotronEmission:
+    """Comoving kappa-distribution ``(j_ν, α_ν)`` on a :class:`FluidState`.
+
+    The evaluator reads ``n_e``, ``Θ_e``, ``u^μ`` and ``b^μ`` from the fluid
+    sample. ``Θ_e`` is the default kappa width. Absorption is the independent
+    non-Kirchhoff fit unless ``κ`` is infinite, in which case the thermal
+    Maxwell–Jüttner evaluator is used.
+    """
+
+    def __init__(
+        self,
+        geometry: Geometry,
+        kappa: float,
+        kappa_width: float | None = None,
+    ) -> None:
+        _require_kappa(kappa)
+        if kappa_width is not None:
+            if not math.isfinite(kappa_width) or kappa_width < 0.0:
+                raise ValueError("kappa width must be finite and non-negative")
+        self.geometry = geometry
+        self.kappa = float(kappa)
+        self.kappa_width = None if kappa_width is None else float(kappa_width)
+
+    def coefficients(
+        self, fluid: FluidState, k_cov: np.ndarray, nu_hz: float
+    ) -> TransferCoefficients:
+        if fluid.n_e <= 0.0 or nu_hz <= 0.0:
+            return TransferCoefficients(0.0, 0.0)
+        width = fluid.theta_e if self.kappa_width is None else self.kappa_width
+        if not math.isinf(self.kappa) and width <= 0.0:
+            return TransferCoefficients(0.0, 0.0)
+        if math.isinf(self.kappa) and fluid.theta_e <= 0.0:
+            return TransferCoefficients(0.0, 0.0)
+        b_gauss = magnetic_field_gauss(
+            self.geometry, fluid.x, fluid.y, fluid.z, fluid.b_up
+        )
+        sine = pitch_angle_sine(
+            self.geometry, fluid.x, fluid.y, fluid.z, k_cov, fluid.u_up, fluid.b_up
+        )
+        j_nu = kappa_synchrotron_emissivity(
+            nu_hz,
+            fluid.n_e,
+            fluid.theta_e,
+            b_gauss,
+            sine,
+            self.kappa,
+            self.kappa_width,
+        )
+        alpha_nu = kappa_synchrotron_absorptivity(
+            nu_hz,
+            fluid.n_e,
+            fluid.theta_e,
+            b_gauss,
+            sine,
+            self.kappa,
+            self.kappa_width,
+        )
+        if j_nu <= 0.0 and alpha_nu <= 0.0:
+            return TransferCoefficients(0.0, 0.0)
+        return TransferCoefficients(max(j_nu, 0.0), max(alpha_nu, 0.0))
+
+
+def kappa_synchrotron_emission(
+    geometry: Geometry, kappa: float, kappa_width: float | None = None
+) -> KappaSynchrotronEmission:
+    """Bind a kappa-distribution synchrotron evaluator to one spacetime."""
+    return KappaSynchrotronEmission(geometry, kappa, kappa_width)
