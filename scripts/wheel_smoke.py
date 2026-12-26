@@ -51,8 +51,11 @@ def main() -> int:
     import simularity.bl.geodesic
     import simularity.bl.observer
     import simularity.disc
+    import simularity.instruments.eht
     import simularity.ks._native as native
     import simularity.reference
+    import simularity.transfer
+    import simularity.xmm
     from simularity.bl.observer.observer import Event
     from simularity.ks.camera import CartesianObserver
     from simularity.ks.render import render, trace
@@ -64,6 +67,9 @@ def main() -> int:
         ):
             raise SystemExit(f"unexpected installed distribution path: {entry}")
     _assert_installed(simularity, "simularity")
+    _assert_installed(simularity.transfer, "simularity.transfer")
+    _assert_installed(simularity.instruments.eht, "simularity.instruments.eht")
+    _assert_installed(simularity.xmm, "simularity.xmm")
     native_path = _assert_installed(native, "simularity.ks._native")
     if native_path.suffix not in {".so", ".pyd", ".dylib"}:
         raise SystemExit(f"simularity.ks._native has unexpected suffix: {native_path}")
@@ -119,6 +125,25 @@ def main() -> int:
     if riaf_cpp.image.intensity_nu.shape != (2, 2) or not np.all(np.isfinite(riaf_cpp.image.intensity_nu)):
         raise SystemExit("native 230 GHz RIAF smoke render must return a finite 2² image")
 
+    from simularity.instruments.eht import (
+        convolve_circular_gaussian,
+        sample_visibility_glambda,
+        sky_coords_from_calibrated,
+    )
+    from simularity.xmm import PhysicalBridge
+
+    eht_grid = sky_coords_from_calibrated(riaf_cpp)
+    eht_vis = sample_visibility_glambda(eht_grid, np.array([0.0, 2.0]), np.array([0.0, 0.0]))
+    if eht_vis.shape != (2,) or not np.all(np.isfinite(eht_vis)):
+        raise SystemExit("EHT visibility smoke sampling must return finite complex visibilities")
+    eht_beam = convolve_circular_gaussian(eht_grid.flux_jy, eht_grid.pixel_uas, fwhm_uas=20.0)
+    if eht_beam.shape != (2, 2) or not np.all(np.isfinite(eht_beam)):
+        raise SystemExit("EHT beam convolution smoke check must return a finite 2² image")
+
+    bridge = PhysicalBridge(mass_solar=1.0e6, distance_mpc=37.0, redshift=0.00775)
+    if not np.isfinite(bridge.gravitational_radius_cm) or bridge.gravitational_radius_cm <= 0.0:
+        raise SystemExit("XMM PhysicalBridge smoke check must produce a positive gravitational radius")
+
     command = shutil.which("simularity", path=str(Path(sys.executable).parent))
     if command is None:
         raise SystemExit("installed simularity console script was not found")
@@ -133,7 +158,7 @@ def main() -> int:
                 raise SystemExit("CLI smoke run did not produce a resolved 2² class mask")
 
     print("wheel smoke: backend=python and backend=cpp both ran from", native_path)
-    print("wheel smoke: volumetric Gold and 230 GHz RIAF native paths ran")
+    print("wheel smoke: volumetric transfer, EHT instrument, and XMM bridge paths ran")
     return 0
 
 
