@@ -69,6 +69,29 @@ def test_kappa_hundred_wide_width_keeps_finite_absorption():
     assert alpha == pytest.approx(4.194073129919411e-14, rel=1.0e-10)
 
 
+@pytest.mark.parametrize(
+    "kappa,nu_hz,expected_j,expected_alpha",
+    [
+        (150.0, NU_43GHZ_HZ, 1.814851781245665e-65, 7.709428198668819e-13),
+        (150.0, NU_86GHZ_HZ, 3.149118718203671e-69, 2.401905737849711e-13),
+        (150.0, NU_230GHZ_HZ, 4.821383276008397e-75, 4.534396385678486e-14),
+        (200.0, NU_43GHZ_HZ, 1.510948521128809e-100, 7.816087242470415e-13),
+        (200.0, NU_230GHZ_HZ, 1.181087148668738e-114, 4.679499298301270e-14),
+    ],
+)
+def test_kappa_overflowing_asymptotes_preserve_finite_bridge(
+    kappa, nu_hz, expected_j, expected_alpha
+):
+    # Independent 100-digit mpmath evaluation of the original asymptotic
+    # formulae (including Gamma and 2F1). Their high-frequency terms exceed
+    # float64 at these inputs, although both final coefficients are finite.
+    args = (nu_hz, N_E, THETA_E, B_GAUSS, 0.7, kappa, 20.0)
+    j = kappa_synchrotron_emissivity(*args)
+    alpha = kappa_synchrotron_absorptivity(*args)
+    assert j == pytest.approx(expected_j, rel=1.0e-10, abs=0.0)
+    assert alpha == pytest.approx(expected_alpha, rel=1.0e-10, abs=0.0)
+
+
 @pytest.mark.parametrize("kappa", KAPPA_VALUES)
 @pytest.mark.parametrize("nu_hz", FREQUENCIES_HZ)
 @pytest.mark.parametrize("sine", PITCH_SINES)

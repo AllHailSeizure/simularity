@@ -460,69 +460,67 @@ double kappa_log_hypergeometric(double kappa, double width) {
     return log_value;
 }
 
-double bridge_coefficients(double low, double high, double exponent) {
+double log_bridge_coefficients(double log_low, double log_high, double exponent) {
     if (exponent <= 0.0 || !std::isfinite(exponent)) {
+        return -std::numeric_limits<double>::infinity();
+    }
+    if (std::isnan(log_low) || std::isnan(log_high)) {
+        return -std::numeric_limits<double>::infinity();
+    }
+    const double smaller = std::min(log_low, log_high);
+    if (!std::isfinite(smaller)) {
+        return smaller;
+    }
+    const double delta = std::abs(log_low - log_high);
+    return smaller - std::log1p(std::exp(-exponent * delta)) / exponent;
+}
+
+double exp_kappa_coefficient(double log_value) {
+    if (std::isnan(log_value)) {
         return 0.0;
     }
-    if (low <= 0.0 || high <= 0.0 || !std::isfinite(low) || !std::isfinite(high)) {
-        return 0.0;
-    }
-    const double scaled_low = -exponent * std::log(low);
-    const double scaled_high = -exponent * std::log(high);
-    const double peak = std::max(scaled_low, scaled_high);
-    const double total = std::exp(scaled_low - peak) + std::exp(scaled_high - peak);
-    const double log_bridged = -(peak + std::log(total)) / exponent;
-    if (log_bridged < -kExpCutoff) {
-        return 0.0;
-    }
-    if (!std::isfinite(log_bridged)) {
-        return 0.0;
-    }
-    const double value = std::exp(log_bridged);
+    const double value = std::exp(log_value);
     if (!std::isfinite(value)) {
-        throw std::overflow_error("kappa synchrotron bridge overflowed float64");
-    }
-    if (value < 0.0) {
-        return 0.0;
+        throw std::overflow_error("kappa synchrotron coefficient overflowed float64");
     }
     return value;
 }
 
-double kappa_dimensionless_emissivity(double x_kappa, double sine, double kappa) {
-    const double n_low = 4.0 * kPi * std::tgamma(kappa - 4.0 / 3.0)
-        / (std::pow(3.0, 7.0 / 3.0) * std::tgamma(kappa - 2.0));
-    const double n_high = std::pow(3.0, (kappa - 1.0) / 2.0) * (kappa - 2.0) * (kappa - 1.0) / 4.0
-        * std::tgamma(kappa / 4.0 - 1.0 / 3.0) * std::tgamma(kappa / 4.0 + 4.0 / 3.0);
-    const double j_low = std::pow(x_kappa, 1.0 / 3.0) * sine * n_low;
-    const double j_high = std::pow(x_kappa, -(kappa - 2.0) / 2.0) * sine * n_high;
-    return bridge_coefficients(j_low, j_high, 3.0 * std::pow(kappa, -1.5));
+double kappa_log_dimensionless_emissivity(double x_kappa, double sine, double kappa) {
+    const double log_x = std::log(x_kappa);
+    const double log_sine = std::log(sine);
+    const double log_n_low = std::log(4.0 * kPi) + std::lgamma(kappa - 4.0 / 3.0)
+        - (7.0 / 3.0) * std::log(3.0) - std::lgamma(kappa - 2.0);
+    const double log_n_high = ((kappa - 1.0) / 2.0) * std::log(3.0)
+        + std::log(kappa - 2.0) + std::log(kappa - 1.0) - std::log(4.0)
+        + std::lgamma(kappa / 4.0 - 1.0 / 3.0) + std::lgamma(kappa / 4.0 + 4.0 / 3.0);
+    const double log_j_low = log_x / 3.0 + log_sine + log_n_low;
+    const double log_j_high = -(kappa - 2.0) / 2.0 * log_x + log_sine + log_n_high;
+    return log_bridge_coefficients(log_j_low, log_j_high, 3.0 * std::pow(kappa, -1.5));
 }
 
-double kappa_dimensionless_absorptivity(double x_kappa, double kappa, double width) {
+double kappa_log_dimensionless_absorptivity(double x_kappa, double kappa, double width) {
     const double log_hyp = kappa_log_hypergeometric(kappa, width);
     if (!std::isfinite(log_hyp)) {
-        return 0.0;
+        return -std::numeric_limits<double>::infinity();
     }
-    // Keep the hypergeometric factor in log space through the compensating
-    // power (w kappa)^{kappa - 10/3}. Exponentiating first underflows for large kappa * width.
-    const double log_a_low = (-2.0 / 3.0) * std::log(x_kappa) + (1.0 / 6.0) * std::log(3.0)
+    // Keep the hypergeometric factor and both asymptotes in log space.
+    const double log_x = std::log(x_kappa);
+    const double log_width_kappa = std::log(width) + std::log(kappa);
+    const double log_a_low = (-2.0 / 3.0) * log_x + (1.0 / 6.0) * std::log(3.0)
         + std::log(10.0 / 41.0) + std::log(2.0 * kPi)
-        + (kappa - 10.0 / 3.0) * (std::log(width) + std::log(kappa))
+        + (kappa - 10.0 / 3.0) * log_width_kappa
         + std::log(kappa - 2.0) + std::log(kappa - 1.0) + std::log(kappa)
         - std::log(3.0 * kappa - 1.0) + std::lgamma(5.0 / 3.0) + log_hyp;
-    if (!std::isfinite(log_a_low) || log_a_low < -kExpCutoff) {
-        return 0.0;
-    }
-    const double a_low = std::exp(log_a_low);
-    if (!std::isfinite(a_low)) {
-        throw std::overflow_error("kappa synchrotron absorptivity overflowed float64");
-    }
-    const double a_high = std::pow(x_kappa, -(1.0 + kappa) / 2.0) * std::pow(kPi, 1.5) / 3.0
-        * (kappa - 2.0) * (kappa - 1.0) * kappa / std::pow(width * kappa, 3.0)
-        * (2.0 * std::tgamma(2.0 + kappa / 2.0) / (2.0 + kappa) - 1.0)
-        * (std::pow(3.0 / kappa, 19.0 / 4.0) + 3.0 / 5.0);
+    // 2 Gamma(2 + kappa/2)/(kappa + 2) - 1 = Gamma(1 + kappa/2) - 1.
+    const double log_gamma = std::lgamma(1.0 + kappa / 2.0);
+    const double log_gamma_minus_one = log_gamma + std::log(-std::expm1(-log_gamma));
+    const double log_a_high = -(1.0 + kappa) / 2.0 * log_x + 1.5 * std::log(kPi)
+        - std::log(3.0) + std::log(kappa - 2.0) + std::log(kappa - 1.0) + std::log(kappa)
+        - 3.0 * log_width_kappa + log_gamma_minus_one
+        + std::log(std::pow(3.0 / kappa, 19.0 / 4.0) + 3.0 / 5.0);
     const double exponent = std::pow(-7.0 / 4.0 + 8.0 / 5.0 * kappa, -43.0 / 50.0);
-    return bridge_coefficients(a_low, a_high, exponent);
+    return log_bridge_coefficients(log_a_low, log_a_high, exponent);
 }
 
 bool kappa_frequency_ratio(
@@ -572,15 +570,10 @@ double kappa_synchrotron_emissivity(
     if (!kappa_frequency_ratio(nu_hz, b_gauss, sine, kappa, width, nu_c, x_kappa)) {
         return 0.0;
     }
-    const double j_s = kappa_dimensionless_emissivity(x_kappa, sine, kappa);
-    if (j_s <= 0.0) {
-        return 0.0;
-    }
-    const double j_nu = n_e * kEEsu * kEEsu * nu_c / kCCmS * j_s;
-    if (!std::isfinite(j_nu) || j_nu < 0.0) {
-        return 0.0;
-    }
-    return j_nu;
+    const double log_j_s = kappa_log_dimensionless_emissivity(x_kappa, sine, kappa);
+    const double log_j_nu = std::log(n_e) + 2.0 * std::log(kEEsu) + std::log(nu_c)
+        - std::log(kCCmS) + log_j_s;
+    return exp_kappa_coefficient(log_j_nu);
 }
 
 double kappa_synchrotron_absorptivity(
@@ -610,15 +603,10 @@ double kappa_synchrotron_absorptivity(
     if (!kappa_frequency_ratio(nu_hz, b_gauss, sine, kappa, width, nu_c, x_kappa)) {
         return 0.0;
     }
-    const double a_s = kappa_dimensionless_absorptivity(x_kappa, kappa, width);
-    if (a_s <= 0.0) {
-        return 0.0;
-    }
-    const double alpha = n_e * kEEsu * kEEsu / (nu_hz * kMElectronG * kCCmS) * a_s;
-    if (!std::isfinite(alpha) || alpha < 0.0) {
-        return 0.0;
-    }
-    return alpha;
+    const double log_a_s = kappa_log_dimensionless_absorptivity(x_kappa, kappa, width);
+    const double log_alpha = std::log(n_e) + 2.0 * std::log(kEEsu) - std::log(nu_hz)
+        - std::log(kMElectronG) - std::log(kCCmS) + log_a_s;
+    return exp_kappa_coefficient(log_alpha);
 }
 
 KappaSynchrotronEmission::KappaSynchrotronEmission(

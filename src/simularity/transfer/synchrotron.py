@@ -30,7 +30,6 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from scipy.special import gamma as gamma_fn
 from scipy.special import kve
 
 from simularity.ks.geometry import Geometry, metric
@@ -311,31 +310,32 @@ def _kappa_width(theta_e: float, kappa_width: float | None) -> float:
     return width
 
 
-def _bridge(low: float, high: float, exponent: float) -> float:
-    """``(low^{-x} + high^{-x})^{-1/x}`` in log space."""
+def _log_bridge(log_low: float, log_high: float, exponent: float) -> float:
+    """Log of the smooth asymptotic bridge, without exponentiating its inputs."""
     if exponent <= 0.0 or not math.isfinite(exponent):
+        return -math.inf
+    if math.isnan(log_low) or math.isnan(log_high):
+        return -math.inf
+    # Factor out the smaller asymptote before the log-sum-exp. Either
+    # asymptote can exceed float64 even when their bridge is representable.
+    smaller = min(log_low, log_high)
+    if not math.isfinite(smaller):
+        return smaller
+    delta = abs(log_low - log_high)
+    return smaller - math.log1p(math.exp(-exponent * delta)) / exponent
+
+
+def _exp_kappa_coefficient(log_value: float) -> float:
+    if math.isnan(log_value):
         return 0.0
-    if low <= 0.0 or high <= 0.0:
-        return 0.0
-    if not math.isfinite(low) or not math.isfinite(high):
-        return 0.0
-    log_low = math.log(low)
-    log_high = math.log(high)
-    scaled_low = -exponent * log_low
-    scaled_high = -exponent * log_high
-    peak = max(scaled_low, scaled_high)
-    total = math.exp(scaled_low - peak) + math.exp(scaled_high - peak)
-    log_bridged = -(peak + math.log(total)) / exponent
-    if log_bridged < -_EXP_CUTOFF:
-        return 0.0
-    if not math.isfinite(log_bridged):
-        return 0.0
+    # Apply the cgs prefactor before exponentiating. Let exp itself handle
+    # genuine underflow, including representable subnormals.
     try:
-        value = math.exp(log_bridged)
+        value = math.exp(log_value)
     except OverflowError:
-        raise OverflowError("kappa synchrotron bridge overflowed float64") from None
-    if not math.isfinite(value) or value < 0.0:
-        return 0.0
+        raise OverflowError("kappa synchrotron coefficient overflowed float64") from None
+    if not math.isfinite(value):
+        raise OverflowError("kappa synchrotron coefficient overflowed float64")
     return value
 
 
@@ -416,42 +416,46 @@ def _kappa_hypergeometric(kappa: float, width: float) -> float:
     return math.exp(log_value)
 
 
-def _kappa_dimensionless_emissivity(
+def _kappa_log_dimensionless_emissivity(
     x_kappa: float, sine: float, kappa: float
 ) -> float:
-    n_low = (
-        4.0
-        * math.pi
-        * float(gamma_fn(kappa - 4.0 / 3.0))
-        / (3.0 ** (7.0 / 3.0) * float(gamma_fn(kappa - 2.0)))
+    log_x = math.log(x_kappa)
+    log_sine = math.log(sine)
+    log_n_low = (
+        math.log(4.0 * math.pi)
+        + math.lgamma(kappa - 4.0 / 3.0)
+        - (7.0 / 3.0) * math.log(3.0)
+        - math.lgamma(kappa - 2.0)
     )
-    n_high = (
-        3.0 ** ((kappa - 1.0) / 2.0)
-        * (kappa - 2.0)
-        * (kappa - 1.0)
-        / 4.0
-        * float(gamma_fn(kappa / 4.0 - 1.0 / 3.0))
-        * float(gamma_fn(kappa / 4.0 + 4.0 / 3.0))
+    log_n_high = (
+        ((kappa - 1.0) / 2.0) * math.log(3.0)
+        + math.log(kappa - 2.0)
+        + math.log(kappa - 1.0)
+        - math.log(4.0)
+        + math.lgamma(kappa / 4.0 - 1.0 / 3.0)
+        + math.lgamma(kappa / 4.0 + 4.0 / 3.0)
     )
-    j_low = x_kappa ** (1.0 / 3.0) * sine * n_low
-    j_high = x_kappa ** (-(kappa - 2.0) / 2.0) * sine * n_high
-    return _bridge(j_low, j_high, 3.0 * kappa ** (-1.5))
+    log_j_low = log_x / 3.0 + log_sine + log_n_low
+    log_j_high = -(kappa - 2.0) / 2.0 * log_x + log_sine + log_n_high
+    return _log_bridge(log_j_low, log_j_high, 3.0 * kappa ** (-1.5))
 
 
-def _kappa_dimensionless_absorptivity(
+def _kappa_log_dimensionless_absorptivity(
     x_kappa: float, kappa: float, width: float
 ) -> float:
     log_hyp = _kappa_log_hypergeometric(kappa, width)
     if not math.isfinite(log_hyp):
-        return 0.0
+        return -math.inf
     # Keep the hypergeometric factor in log space through the compensating
-    # power (w κ)^{κ − 10/3}. Exponentiating first underflows for large κ w.
+    # power (w kappa)^{kappa - 10/3} and the high-frequency bridge.
+    log_x = math.log(x_kappa)
+    log_width_kappa = math.log(width) + math.log(kappa)
     log_a_low = (
-        (-2.0 / 3.0) * math.log(x_kappa)
+        (-2.0 / 3.0) * log_x
         + (1.0 / 6.0) * math.log(3.0)
         + math.log(10.0 / 41.0)
         + math.log(2.0 * math.pi)
-        + (kappa - 10.0 / 3.0) * (math.log(width) + math.log(kappa))
+        + (kappa - 10.0 / 3.0) * log_width_kappa
         + math.log(kappa - 2.0)
         + math.log(kappa - 1.0)
         + math.log(kappa)
@@ -459,25 +463,24 @@ def _kappa_dimensionless_absorptivity(
         + math.lgamma(5.0 / 3.0)
         + log_hyp
     )
-    if not math.isfinite(log_a_low) or log_a_low < -_EXP_CUTOFF:
-        return 0.0
-    try:
-        a_low = math.exp(log_a_low)
-    except OverflowError:
-        raise OverflowError("kappa synchrotron absorptivity overflowed float64") from None
-    a_high = (
-        x_kappa ** (-(1.0 + kappa) / 2.0)
-        * math.pi ** 1.5
-        / 3.0
-        * (kappa - 2.0)
-        * (kappa - 1.0)
-        * kappa
-        / (width * kappa) ** 3
-        * (2.0 * float(gamma_fn(2.0 + kappa / 2.0)) / (2.0 + kappa) - 1.0)
-        * ((3.0 / kappa) ** (19.0 / 4.0) + 3.0 / 5.0)
+    # By the Gamma recurrence, 2 Gamma(2 + kappa/2)/(kappa + 2) - 1
+    # equals Gamma(1 + kappa/2) - 1. The latter's logarithm is stable
+    # even when Gamma itself overflows.
+    log_gamma = math.lgamma(1.0 + kappa / 2.0)
+    log_gamma_minus_one = log_gamma + math.log(-math.expm1(-log_gamma))
+    log_a_high = (
+        -(1.0 + kappa) / 2.0 * log_x
+        + 1.5 * math.log(math.pi)
+        - math.log(3.0)
+        + math.log(kappa - 2.0)
+        + math.log(kappa - 1.0)
+        + math.log(kappa)
+        - 3.0 * log_width_kappa
+        + log_gamma_minus_one
+        + math.log((3.0 / kappa) ** (19.0 / 4.0) + 3.0 / 5.0)
     )
     exponent = (-7.0 / 4.0 + 8.0 / 5.0 * kappa) ** (-43.0 / 50.0)
-    return _bridge(a_low, a_high, exponent)
+    return _log_bridge(log_a_low, log_a_high, exponent)
 
 
 def _kappa_frequency_ratio(
@@ -523,13 +526,12 @@ def kappa_synchrotron_emissivity(
     nu_c, x_kappa = _kappa_frequency_ratio(nu_hz, b_gauss, sine, kappa, width)
     if x_kappa <= 0.0:
         return 0.0
-    j_s = _kappa_dimensionless_emissivity(x_kappa, sine, kappa)
-    if j_s <= 0.0:
-        return 0.0
-    j_nu = n_e * E_ESU * E_ESU * nu_c / C_CM_S * j_s
-    if not math.isfinite(j_nu) or j_nu < 0.0:
-        return 0.0
-    return j_nu
+    log_j_s = _kappa_log_dimensionless_emissivity(x_kappa, sine, kappa)
+    log_j_nu = (
+        math.log(n_e) + 2.0 * math.log(E_ESU) + math.log(nu_c)
+        - math.log(C_CM_S) + log_j_s
+    )
+    return _exp_kappa_coefficient(log_j_nu)
 
 
 def kappa_synchrotron_absorptivity(
@@ -562,13 +564,12 @@ def kappa_synchrotron_absorptivity(
     _nu_c, x_kappa = _kappa_frequency_ratio(nu_hz, b_gauss, sine, kappa, width)
     if x_kappa <= 0.0:
         return 0.0
-    a_s = _kappa_dimensionless_absorptivity(x_kappa, kappa, width)
-    if a_s <= 0.0:
-        return 0.0
-    alpha = n_e * E_ESU * E_ESU / (nu_hz * M_ELECTRON_G * C_CM_S) * a_s
-    if not math.isfinite(alpha) or alpha < 0.0:
-        return 0.0
-    return alpha
+    log_a_s = _kappa_log_dimensionless_absorptivity(x_kappa, kappa, width)
+    log_alpha = (
+        math.log(n_e) + 2.0 * math.log(E_ESU) - math.log(nu_hz)
+        - math.log(M_ELECTRON_G) - math.log(C_CM_S) + log_a_s
+    )
+    return _exp_kappa_coefficient(log_alpha)
 
 
 class KappaSynchrotronEmission:

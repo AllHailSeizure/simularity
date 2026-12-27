@@ -186,6 +186,22 @@ def test_native_kappa_hundred_wide_width_matches_python_reference():
     assert a_cpp == pytest.approx(a_py, rel=1.0e-10)
 
 
+@pytest.mark.parametrize("kappa", [150.0, 200.0])
+@pytest.mark.parametrize("nu_hz", [4.3e10, 8.6e10, NU_230GHZ_HZ])
+def test_native_kappa_overflowing_asymptotes_match_reference(kappa, nu_hz):
+    from simularity.ks._native import (
+        kappa_synchrotron_absorptivity as cpp_alpha,
+        kappa_synchrotron_emissivity as cpp_j,
+    )
+
+    args = (nu_hz, 1.0e5, 20.0, 30.0, 0.7, kappa, 20.0)
+    j_py = kappa_synchrotron_emissivity(*args)
+    a_py = kappa_synchrotron_absorptivity(*args)
+    assert j_py > 0.0 and a_py > 0.0
+    assert cpp_j(*args) == pytest.approx(j_py, rel=1.0e-10, abs=0.0)
+    assert cpp_alpha(*args) == pytest.approx(a_py, rel=1.0e-10, abs=0.0)
+
+
 def test_native_kappa_rejects_invalid_values():
     from simularity.ks._native import kappa_synchrotron_emissivity as cpp_j
 

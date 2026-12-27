@@ -264,6 +264,30 @@ int main() {
             1.0e-10,
             "kappa=100 width=20 absorptivity matches the log-space hypergeometric value"
         );
+        // 100-digit independent evaluation of the original fitting formulae.
+        // Check the ratios to keep relative comparisons strict below 1e-30.
+        const double j_refs[] = {1.814851781245665e-65, 3.149118718203671e-69, 4.821383276008397e-75};
+        const double a_refs[] = {7.709428198668819e-13, 2.401905737849711e-13, 4.534396385678486e-14};
+        for (int i = 0; i < 3; ++i) {
+            const double j = kappa_synchrotron_emissivity(
+                frequencies[i], n_e, theta_e, b_gauss, sine, 150.0, 20.0
+            );
+            const double alpha = kappa_synchrotron_absorptivity(
+                frequencies[i], n_e, theta_e, b_gauss, sine, 150.0, 20.0
+            );
+            check_rel(j / j_refs[i], 1.0, 1.0e-10, "log-bridged kappa=150 emissivity");
+            check_rel(alpha / a_refs[i], 1.0, 1.0e-10, "log-bridged kappa=150 absorptivity");
+        }
+        check_rel(
+            kappa_synchrotron_emissivity(2.3e11, n_e, theta_e, b_gauss, sine, 200.0, 20.0)
+                / 1.181087148668738e-114,
+            1.0, 1.0e-10, "log-Gamma kappa=200 emissivity"
+        );
+        check_rel(
+            kappa_synchrotron_absorptivity(2.3e11, n_e, theta_e, b_gauss, sine, 200.0, 20.0)
+                / 4.679499298301270e-14,
+            1.0, 1.0e-10, "log-bridged kappa=200 absorptivity"
+        );
     }
 
     if (g_failures != 0) {
