@@ -201,7 +201,10 @@ def integrate_worldline(
     ``acceleration`` may be ``None`` (geodesic), a coordinate 4-vector, a
     callable ``a(τ)``, or a callable ``a(τ, position, four_velocity)``.
     The returned samples keep the integrated tetrad; they are not
-    re-orthonormalised after the fact.
+    re-orthonormalised after the fact. A delayed acceleration callback may
+    start a powered phase only outside the powered interior margin. Like
+    other time-dependent forcing, rapid on/off changes must be resolved by
+    the supplied max_step if the adaptive solver would miss them.
     """
     position = np.asarray(position, dtype=float)
     if position.shape != (4,) or not np.all(np.isfinite(position)):
@@ -225,7 +228,6 @@ def integrate_worldline(
     r0 = kerr_radius_of(geometry, position)
     if r0 <= r_stop:
         raise ValueError("initial radius is inside the interior stop margin")
-    seen_acceleration = [accelerated]
 
     g0 = metric(geometry, float(position[1]), float(position[2]), float(position[3]))
     momentum0 = g0 @ four_velocity
@@ -242,8 +244,6 @@ def integrate_worldline(
             u,
             _evaluate_acceleration(acceleration, float(tau), pos, u),
         )
-        if _acceleration_is_nonzero(acc):
-            seen_acceleration[0] = True
         _, dp_geo = hamiltonian_rhs_metric(geometry, x, y, z, mom)
         g = metric(geometry, x, y, z)
         dp = dp_geo + g @ acc
@@ -254,25 +254,52 @@ def integrate_worldline(
             transported[i] += float(acc @ g @ triad[i]) * u
         return np.concatenate([u, dp, transported.reshape(12)])
 
-    def radius_event(tau, state):
+    def make_radius_event(stop_radius):
+        def radius_event(_tau, state):
+            return kerr_radius(
+                float(state[1]), float(state[2]), float(state[3]), geometry.a
+            ) - stop_radius
+
+        radius_event.terminal = True
+        radius_event.direction = -1.0
+        return radius_event
+
+    def activation_event(tau, state):
+        # A phase boundary, not a mutation during a trial RHS call. Its sign
+        # depends solely on the supplied state and proper time, so root
+        # localization can evaluate either side in any order.
         pos, mom, _ = _unpack_state(state)
-        x, y, z = float(pos[1]), float(pos[2]), float(pos[3])
-        u = inverse_metric(geometry, x, y, z) @ mom
+        u = inverse_metric(geometry, *pos[1:4]) @ mom
         acc = enforce_acceleration_orthogonality(
             geometry,
             pos,
             u,
             _evaluate_acceleration(acceleration, float(tau), pos, u),
         )
-        if _acceleration_is_nonzero(acc):
-            seen_acceleration[0] = True
-        stop = interior_stop_radius(
-            geometry, accelerated=seen_acceleration[0], margin=interior_margin
-        )
-        return kerr_radius(x, y, z, geometry.a) - stop
+        return -1.0 if _acceleration_is_nonzero(acc) else 1.0
 
-    radius_event.terminal = True
-    radius_event.direction = -1.0
+    activation_event.terminal = True
+    activation_event.direction = -1.0
+
+    powered_stop = interior_stop_radius(
+        geometry, accelerated=True, margin=interior_margin
+    )
+
+    def solve_segment(start_tau, start_state, stop_radius, *, watch_activation):
+        events = [make_radius_event(stop_radius)]
+        if watch_activation:
+            events.append(activation_event)
+        return solve_ivp(
+            rhs,
+            (start_tau, float(tau_max)),
+            start_state,
+            method="DOP853",
+            rtol=float(rtol),
+            atol=float(atol),
+            events=events,
+            dense_output=True,
+            max_step=float(max_step),
+        )
 
     if sample_times is None:
         t_eval = np.linspace(0.0, float(tau_max), int(n_samples))
@@ -284,17 +311,35 @@ def integrate_worldline(
             raise ValueError("sample_times must be non-decreasing and non-negative")
 
     try:
-        solution = solve_ivp(
-            rhs,
-            (0.0, float(tau_max)),
-            state0,
-            method="DOP853",
-            rtol=float(rtol),
-            atol=float(atol),
-            events=radius_event,
-            dense_output=True,
-            max_step=float(max_step),
+        # Once acceleration actually activates on the trajectory, retain the
+        # powered margin even if the observer later coasts. With a delayed
+        # callback, first solve until the activation boundary or the geodesic
+        # interior margin, then start a separate powered phase if allowed.
+        watch_activation = (
+            acceleration is not None and not accelerated and powered_stop > r_stop
         )
+        solution = solve_segment(
+            0.0, state0, r_stop, watch_activation=watch_activation
+        )
+        segments = [solution]
+        activation_inside_margin = False
+        if watch_activation and len(solution.t_events[1]):
+            switch_tau = float(solution.t_events[1][-1])
+            switch_state = solution.y_events[1][-1]
+            r_stop = powered_stop
+            switch_r = kerr_radius(
+                float(switch_state[1]), float(switch_state[2]),
+                float(switch_state[3]), geometry.a
+            )
+            if switch_r <= r_stop:
+                # The observer reached the activation time while geodesic,
+                # but may not start an accelerated phase inside this margin.
+                activation_inside_margin = True
+            elif switch_tau < tau_max:
+                solution = solve_segment(
+                    switch_tau, switch_state, r_stop, watch_activation=False
+                )
+                segments.append(solution)
     except (RuntimeError, ValueError) as err:
         sample = _sample_from_state(geometry, 0.0, state0, compute_tides=compute_tides)
         return WorldlineResult(
@@ -309,17 +354,16 @@ def integrate_worldline(
             message=str(err),
         )
 
-    hit_interior = bool(solution.t_events and len(solution.t_events[0]))
-    tau_end = float(solution.t_events[0][-1]) if hit_interior else float(solution.t[-1])
+    hit_interior = activation_inside_margin or bool(
+        solution.t_events and len(solution.t_events[0])
+    )
+    tau_end = float(solution.t[-1])
     if not hit_interior:
         final_state = solution.sol(tau_end)
         final_r = kerr_radius(
             float(final_state[1]), float(final_state[2]), float(final_state[3]), geometry.a
         )
-        current_stop = interior_stop_radius(
-            geometry, accelerated=seen_acceleration[0], margin=interior_margin
-        )
-        if final_r <= current_stop + 1.0e-12:
+        if final_r <= r_stop + 1.0e-12:
             hit_interior = True
     times = t_eval[t_eval <= tau_end + 1.0e-15]
     if times.size == 0 or times[0] != 0.0:
@@ -327,11 +371,17 @@ def integrate_worldline(
     if times[-1] < tau_end - 1.0e-14:
         times = np.concatenate([times, [tau_end]])
 
+    def sample_state(tau):
+        for segment in segments[:-1]:
+            if tau <= segment.t[-1]:
+                return segment.sol(tau)
+        return segments[-1].sol(tau)
+
     samples = [
         _sample_from_state(
             geometry,
             float(tau),
-            solution.sol(float(tau)),
+            sample_state(float(tau)),
             compute_tides=compute_tides,
         )
         for tau in times

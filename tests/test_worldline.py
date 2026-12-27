@@ -462,3 +462,63 @@ def test_default_margin_allows_rescaled_exterior_worldline():
         # The KS time origin from the BL transformation can shift with mass.
         results.append((result.position - result.position[0]) / mass)
     np.testing.assert_allclose(results[1], results[0], rtol=1e-8, atol=1e-8)
+
+
+def test_delayed_acceleration_inside_powered_margin_stops_cleanly():
+    geometry = Geometry(1.0, 0.9)
+    margin = 0.05
+    launch_r = 0.4
+    powered_stop = interior_stop_radius(geometry, accelerated=True, margin=margin)
+    assert margin < launch_r < powered_stop
+    x = float(np.sqrt(launch_r**2 + geometry.a**2))
+    position, velocity, tetrad = _timelike_frame(geometry, x, 0.0, 0.0)
+    activation_tau = 0.01
+
+    def delayed(tau):
+        return np.zeros(4) if tau < activation_tau else np.array([0.0, 0.0, 0.02, 0.0])
+
+    result = integrate_worldline(
+        geometry,
+        position,
+        velocity,
+        tetrad=tetrad,
+        acceleration=delayed,
+        tau_max=0.05,
+        n_samples=21,
+        interior_margin=margin,
+        compute_tides=False,
+        max_step=0.005,
+    )
+    assert result.success and result.stop == "interior"
+    assert result.tau[-1] == pytest.approx(activation_tau, abs=1e-12)
+    assert len(result.samples) > 1
+    assert margin < result.samples[-1].radius < powered_stop
+
+
+def test_delayed_acceleration_outside_powered_margin_keeps_powered_stop():
+    geometry = Geometry(1.0, 0.9)
+    margin = 0.05
+    observer = _observer(geometry, 4.0)
+    position, velocity, tetrad = _launch(observer)
+
+    def delayed(tau, pos, u):
+        if tau < 0.5 or tau > 1.0:
+            return np.zeros(4)
+        return 0.02 * np.array([0.0, pos[1], pos[2], pos[3]])
+
+    result = integrate_worldline(
+        geometry,
+        position,
+        velocity,
+        tetrad=tetrad,
+        acceleration=delayed,
+        tau_max=40.0,
+        n_samples=41,
+        interior_margin=margin,
+        compute_tides=False,
+        max_step=0.1,
+    )
+    assert result.success and result.stop == "interior"
+    assert result.samples[-1].radius == pytest.approx(
+        interior_stop_radius(geometry, accelerated=True, margin=margin), abs=1e-7
+    )
