@@ -326,6 +326,7 @@ def grmhd_fast_light_sequence(
     paths: Sequence[str],
     *,
     times: Sequence[float] | None = None,
+    calibration: Mapping[str, float] | None = None,
     M: float = 1.0,
     spin: float = 0.0,
     charge: float = 0.0,
@@ -339,7 +340,15 @@ def grmhd_fast_light_sequence(
     disc: Mapping[str, Any] | None = None,
     sky: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build a fast-light movie: fixed KS camera, time-ordered dump scenes."""
+    """Build a fast-light movie: fixed KS camera, time-ordered dump scenes.
+
+    To render rather than only store the states, supply an explicit common
+    calibration (mass_msun, distance_pc, m_unit_g, freq_hz, r_high, r_low,
+    sigma_cut). The executor supports exterior far-field transfer.
+    """
+    calibration = dict(calibration or {})
+    if {"path", "time"} & calibration.keys():
+        raise SequenceError("GRMHD calibration cannot override dump path or time")
     dumps = _ordered_dumps(paths, times)
     camera = frame_from_bl(
         M=M, spin=spin, charge=charge, r=r, theta=theta, phi=phi, t=t,
@@ -358,7 +367,7 @@ def grmhd_fast_light_sequence(
             "e3_ks": list(camera["e3_ks"]),
             "scene": dict(camera["scene"]),
         }
-        grmhd: dict[str, Any] = {"path": path}
+        grmhd: dict[str, Any] = {"path": path, **calibration}
         if stamp is not None:
             grmhd["time"] = stamp
         frame["scene"]["grmhd"] = grmhd
