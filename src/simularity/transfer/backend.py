@@ -201,7 +201,7 @@ def native_grmhd_medium(medium):
     coords = dump.coords
     geometry = native.Geometry(plasma.geometry.M, plasma.geometry.a, plasma.geometry.charge)
     primitives = dump.primitives
-    options = {}
+    options = {"gamma_proton": float(plasma.gamma_proton)}
     if mad:
         options["sheath"] = native.GrmhdSheathCuts(
             plasma.sigma_min, plasma.sigma_max, plasma.polar_axis_min_rad,

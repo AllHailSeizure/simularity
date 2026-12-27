@@ -320,7 +320,8 @@ std::shared_ptr<PyGrmhdMedium> make_native_grmhd_medium(
     double gamma_electron,
     std::optional<GrmhdSheathCuts> sheath,
     std::optional<double> kappa,
-    std::optional<double> kappa_width
+    std::optional<double> kappa_width,
+    double gamma_proton
 ) {
     py::array keepalive = primitives;
     bool zero_copy = py::isinstance<py::array_t<double>>(primitives)
@@ -357,7 +358,7 @@ std::shared_ptr<PyGrmhdMedium> make_native_grmhd_medium(
         static_cast<const double*>(buf.ptr), n1, n2, n3, static_cast<int>(buf.shape[3])
     );
     GrmhdPlasma plasma(
-        coords, grid, geometry, mass_msun, m_unit_g, r_high, r_low, sigma_cut, gamma_electron, sheath
+        coords, grid, geometry, mass_msun, m_unit_g, r_high, r_low, sigma_cut, gamma_electron, sheath, gamma_proton
     );
     std::optional<KappaSynchrotronEmission> emission;
     if (kappa) {
@@ -1516,7 +1517,8 @@ PYBIND11_MODULE(_native, m) {
                         double gamma_electron,
                         std::optional<GrmhdSheathCuts> sheath,
                         std::optional<double> kappa,
-                        std::optional<double> kappa_width) {
+                        std::optional<double> kappa_width,
+                        double gamma_proton) {
                 return make_native_grmhd_medium(
                     primitives,
                     system,
@@ -1549,7 +1551,8 @@ PYBIND11_MODULE(_native, m) {
                     gamma_electron,
                     sheath,
                     kappa,
-                    kappa_width
+                    kappa_width,
+                    gamma_proton
                 );
             }),
             py::arg("primitives"),
@@ -1583,7 +1586,8 @@ PYBIND11_MODULE(_native, m) {
             py::arg("gamma_electron") = kGammaElectron,
             py::arg("sheath") = py::none(),
             py::arg("kappa") = py::none(),
-            py::arg("kappa_width") = py::none()
+            py::arg("kappa_width") = py::none(),
+            py::arg("gamma_proton") = kGammaProton
         )
         .def_property_readonly("primitives_zero_copy", &PyGrmhdMedium::primitives_zero_copy)
         .def(

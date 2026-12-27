@@ -60,6 +60,9 @@ IPOLE_DISTANCE_MPC = 16.9
 IPOLE_M_UNIT_G = 1.672e26
 IPOLE_R_HIGH = 3.0
 IPOLE_R_LOW = 3.0
+# Prather et al. (2023), Eq. 11: Θe = (2/15)(mp/me)(UU/RHO).
+IPOLE_GAMMA_PROTON = 5.0 / 3.0
+IPOLE_GAMMA_ELECTRON = 4.0 / 3.0
 IPOLE_SIGMA_CUT = 1.0
 IPOLE_SPIN = 0.9375
 IPOLE_DUMP_SPIN = 0.94
@@ -133,6 +136,8 @@ class IpoleSampleDumpBenchmark:
             "m_unit_g": self.m_unit_g,
             "r_high": self.r_high,
             "r_low": self.r_low,
+            "gamma_proton": IPOLE_GAMMA_PROTON,
+            "gamma_electron": IPOLE_GAMMA_ELECTRON,
             "sigma_cut": self.sigma_cut,
         }
 
@@ -164,6 +169,8 @@ class IpoleSampleDumpBenchmark:
             "m_unit_g": self.m_unit_g,
             "r_high": self.r_high,
             "r_low": self.r_low,
+            "gamma_proton": IPOLE_GAMMA_PROTON,
+            "gamma_electron": IPOLE_GAMMA_ELECTRON,
             "sigma_cut": self.sigma_cut,
             "spin": self.spin,
             "dump_spin": self.dump_spin,
