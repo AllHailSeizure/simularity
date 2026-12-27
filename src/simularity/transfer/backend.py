@@ -247,6 +247,32 @@ def native_medium(medium):
     from simularity.transfer.gold2020 import GoldAnalyticMedium
     from simularity.transfer.grmhd.medium import GrmhdMedium, GrmhdPlasma
     from simularity.transfer.riaf import RiafMedium, RiafPlasma
+    from simularity.transfer.jet import ParabolicJetMedium, ParabolicJetPlasma
+    from simularity.transfer.synchrotron import KappaSynchrotronEmission
+
+    # The exact native model represents only unmodified built-in fluid and
+    # electron distribution hooks. Custom callbacks remain on PyTransferMedium.
+    use_native_jet = (
+        type(medium) is ParabolicJetMedium and type(medium.plasma) is ParabolicJetPlasma
+        and type(medium._emission) is KappaSynchrotronEmission
+        and medium._emission.geometry == medium.plasma.geometry
+        and medium._emission.kappa == medium.kappa and medium._emission.kappa_width is None
+        and not any(name in vars(medium.plasma) for name in (
+            "fluid_state", "electron_density", "flux_label", "_vacuum", "psi_edge", "omega_f_m",
+        ))
+        and not any(name in vars(medium) for name in ("fluid_state", "coefficients"))
+        and "coefficients" not in vars(medium._emission)
+        and hasattr(native_module(), "ParabolicJetMedium")
+    )
+    if use_native_jet:
+        native = native_module()
+        plasma = medium.plasma
+        geometry = native.Geometry(plasma.geometry.M, plasma.geometry.a, plasma.geometry.charge)
+        native_plasma = native.ParabolicJetPlasma(geometry)
+        for name in ("r_max", "z_min", "r_ref", "n_e0", "n_index", "theta_e0",
+                     "theta_index", "b0", "field_rotation_fraction", "parallel_beta", "sheath_inner_flux"):
+            setattr(native_plasma, name, getattr(plasma, name))
+        return native.ParabolicJetMedium(native_plasma, medium.kappa)
 
     if type(medium) is GoldAnalyticMedium:
         return native_gold_medium(medium)

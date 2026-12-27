@@ -39,8 +39,8 @@ jobs:
             python3 scripts/repo_hygiene.py
           fi
 
-  tests:
-    name: Tests
+  linux_tests:
+    name: Tests (Linux)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -77,3 +77,68 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python3 -m pytest
+
+  windows_tests:
+    name: Tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      # Reproduce the normal non-UTF-8 locale that exposed #144.
+      PYTHONUTF8: '0'
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Set normal Windows checkout behavior
+        run: git config --global core.autocrlf true
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Verify Windows text environment
+        run: |
+          $autocrlf = git config --get core.autocrlf
+          if ($autocrlf -ne 'true') {
+            throw "Expected core.autocrlf=true, got $autocrlf"
+          }
+          python -c "import locale, sys; encoding = locale.getpreferredencoding(False); print(f'Windows text encoding: {encoding}; UTF-8 mode: {sys.flags.utf8_mode}'); assert encoding.lower() == 'cp1252' and sys.flags.utf8_mode == 0"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pytest scikit-build-core pybind11
+
+      - name: Install package and native extension
+        run: python -m pip install --no-build-isolation -e ".[ui]"
+
+      - name: Build C++ core and run CTest
+        run: |
+          cmake -S . -B build/ctest -DCMAKE_BUILD_TYPE=Release -DSIMULARITY_BUILD_PYTHON=OFF -DSIMULARITY_BUILD_TESTS=ON
+          cmake --build build/ctest --config Release --parallel 2
+          ctest --test-dir build/ctest -C Release --output-on-failure
+
+      - name: Run unit tests
+        run: python -m pytest
+
+  tests:
+    # Keep the exact required check name used by the master ruleset
+    # and the shared automerge workflow. Skipped, cancelled, or failing
+    # jobs must not satisfy the existing gate.
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    needs: [linux_tests, windows_tests]
+    if: ${{ always() }}
+    steps:
+      - name: Require both platform suites to pass
+        env:
+          LINUX_RESULT: ${{ needs.linux_tests.result }}
+          WINDOWS_RESULT: ${{ needs.windows_tests.result }}
+        run: |
+          echo "Linux: $LINUX_RESULT; Windows: $WINDOWS_RESULT"
+          test "$LINUX_RESULT" = success && test "$WINDOWS_RESULT" = success
