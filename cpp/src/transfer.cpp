@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace simularity {
@@ -28,7 +29,7 @@ double clip_step_to_cutoff(double tau, double alpha_inv, double dlam_phys, doubl
 
 double transfer_max_step(const Geometry& geometry, const HamiltonianState& state) {
     const double radius = kerr_radius_of(geometry, state);
-    const double mass = std::max(geometry.M, 1.0);
+    const double mass = geometry.M > 0.0 ? geometry.M : 1.0;
     if (geometry.flat()) {
         return 0.5 * std::max(radius, 1.0);
     }
@@ -62,16 +63,6 @@ OdeRhs backward_rhs(const Geometry& geometry) {
         out[6] = -field.dp_y;
         out[7] = -field.dp_z;
     };
-}
-
-HamiltonianState lerp_state(const HamiltonianState& a, const HamiltonianState& b, double t) {
-    const auto aa = a.as_array();
-    const auto bb = b.as_array();
-    double out[8];
-    for (int i = 0; i < 8; ++i) {
-        out[i] = (1.0 - t) * aa[static_cast<size_t>(i)] + t * bb[static_cast<size_t>(i)];
-    }
-    return HamiltonianState::from_array(out);
 }
 
 double radius_of(const Geometry& geometry, const HamiltonianState& state) {
@@ -108,44 +99,27 @@ bool has_escaped(
     return radius > start_radius + 1e-6 || radius >= r_escape;
 }
 
-double escape_fraction(
-    const Geometry& geometry,
-    const HamiltonianState& start,
-    const HamiltonianState& end,
-    double r_escape
-) {
-    if (radius_of(geometry, start) >= r_escape) {
-        return 0.0;
-    }
-    double lo = 0.0;
-    double hi = 1.0;
-    for (int i = 0; i < 40; ++i) {
-        const double mid = 0.5 * (lo + hi);
-        const HamiltonianState sample = lerp_state(start, end, mid);
-        if (radius_of(geometry, sample) >= r_escape) {
-            hi = mid;
-        } else {
-            lo = mid;
-        }
-    }
-    return hi;
+HamiltonianState dense_state(const DenseSegment& segment, double t) {
+    double y[8];
+    segment.evaluate(t, y);
+    return HamiltonianState::from_array(y);
 }
 
-double inner_fraction(
-    const Geometry& geometry,
-    const HamiltonianState& start,
-    const HamiltonianState& end,
-    double r_stop
+double boundary_time(
+    const Geometry& geometry, const DenseSegment& segment,
+    double start, double end, double radius, bool inward
 ) {
-    if (radius_of(geometry, start) <= r_stop) {
-        return 0.0;
+    const auto crossed = [&](double t) {
+        const double r = radius_of(geometry, dense_state(segment, t));
+        return inward ? r <= radius : r >= radius;
+    };
+    if (crossed(start)) {
+        return start;
     }
-    double lo = 0.0;
-    double hi = 1.0;
-    for (int i = 0; i < 40; ++i) {
+    double lo = start, hi = end;
+    for (int i = 0; i < 48; ++i) {
         const double mid = 0.5 * (lo + hi);
-        const HamiltonianState sample = lerp_state(start, end, mid);
-        if (radius_of(geometry, sample) <= r_stop) {
+        if (crossed(mid)) {
             hi = mid;
         } else {
             lo = mid;
@@ -301,7 +275,7 @@ RayTransferResult integrate_ray(
     while (lam < options.lam_max - 1e-15) {
         const double radius = kerr_radius_of(geometry, state);
         r_min = std::min(r_min, radius);
-        if (radius < start_radius - 1e-6 * std::max(geometry.M, 1.0)) {
+        if (radius < start_radius - 1e-6 * mass_geom) {
             seen_inside = true;
         }
         if (!geometry.flat() && radius <= options.r_stop) {
@@ -318,7 +292,7 @@ RayTransferResult integrate_ray(
         }
 
         const double chunk = transfer_max_step(geometry, state);
-        const double t_end = std::min(options.lam_max, lam + std::max(chunk, 1e-6));
+        const double t_end = std::min(options.lam_max, lam + chunk);
         Dop853Options dop;
         dop.rtol = options.rtol;
         dop.atol = options.atol;
@@ -328,19 +302,20 @@ RayTransferResult integrate_ray(
         dop.emit_initial = true;
         const auto packed = state.as_array();
         const std::vector<double> y0(packed.begin(), packed.end());
-        const Dop853Result solution = integrate_dop853(rhs, lam, y0, dop, {});
-        if (!solution.success || solution.y.size() != 8) {
-            HamiltonianState last_state = state;
-            if (solution.y.size() == 8) {
-                last_state = HamiltonianState::from_array(solution.y.data());
-            }
-            const double last_radius = kerr_radius_of(geometry, last_state);
-            if (!geometry.flat()
-                && last_radius <= options.r_stop + 1.0e-3 * std::max(geometry.M, 1.0)) {
-                stop = "capture";
-            } else {
-                stop = "solver_failure";
-            }
+        std::vector<EventSpec> events;
+        if (!geometry.flat()) {
+            EventSpec capture;
+            capture.fn = [&](double, const double* y) {
+                return radius_of(geometry, HamiltonianState::from_array(y)) - options.r_stop;
+            };
+            capture.direction = -1.0;
+            capture.terminal = true;
+            capture.name = "capture";
+            events.push_back(capture);
+        }
+        const Dop853Result solution = integrate_dop853(rhs, lam, y0, dop, events);
+        if (solution.y.size() != 8) {
+            stop = "solver_failure";
             break;
         }
 
@@ -351,61 +326,80 @@ RayTransferResult integrate_ray(
             if (t1 <= t0) {
                 continue;
             }
-            const HamiltonianState y_a = HamiltonianState::from_array(solution.y_history[index].data());
-            const HamiltonianState y_b =
-                HamiltonianState::from_array(solution.y_history[index + 1].data());
+            const DenseSegment& dense = solution.interpolants.at(index);
             for (int sub = 0; sub < options.n_sub; ++sub) {
                 const double a = static_cast<double>(sub) / static_cast<double>(options.n_sub);
                 const double b = static_cast<double>(sub + 1) / static_cast<double>(options.n_sub);
-                HamiltonianState sa = lerp_state(y_a, y_b, a);
-                HamiltonianState sb = lerp_state(y_a, y_b, b);
-                double dlam_geom = (b - a) * (t1 - t0);
+                const double lam_start = t0 + a * (t1 - t0);
                 double lam_end = t0 + b * (t1 - t0);
+                HamiltonianState sb = dense_state(dense, lam_end);
                 double r_end = radius_of(geometry, sb);
                 const bool captured = (!geometry.flat()) && r_end <= options.r_stop;
                 if (captured) {
-                    const double frac = inner_fraction(geometry, sa, sb, options.r_stop);
-                    sb = lerp_state(sa, sb, frac);
-                    dlam_geom *= frac;
-                    lam_end = t0 + (a + frac * (b - a)) * (t1 - t0);
+                    lam_end = boundary_time(geometry, dense, lam_start, lam_end, options.r_stop, true);
+                    sb = dense_state(dense, lam_end);
                     r_end = radius_of(geometry, sb);
                 }
                 const bool seen_end = seen_inside
-                    || (r_end < start_radius - 1e-6 * std::max(geometry.M, 1.0));
+                    || (r_end < start_radius - 1e-6 * mass_geom);
                 const bool escaped = (!captured)
                     && has_escaped(geometry, sb, lam_end, r_escape, start_radius, seen_end);
                 if (escaped) {
-                    const double frac = escape_fraction(geometry, sa, sb, r_escape);
-                    sb = lerp_state(sa, sb, frac);
-                    dlam_geom *= frac;
-                    lam_end = t0 + (a + frac * (b - a)) * (t1 - t0);
+                    lam_end = boundary_time(geometry, dense, lam_start, lam_end, r_escape, false);
+                    sb = dense_state(dense, lam_end);
                 }
-                HamiltonianState mid = lerp_state(sa, sb, 0.5);
-                double r_mid = radius_of(geometry, mid);
-                if (captured && r_mid <= options.r_stop) {
-                    mid = sa;
-                    r_mid = radius_of(geometry, mid);
-                }
-                double j_inv = 0.0;
-                double alpha_inv = 0.0;
-                if (!(options.r_emit.has_value() && r_mid > *options.r_emit)) {
-                    const InvariantSample sample =
-                        sample_invariants(medium, mid, options.nu_obs_hz);
-                    j_inv = sample.j_inv;
-                    alpha_inv = sample.alpha_inv;
-                }
-                double dlam_phys = affine_step_cgs(
-                    dlam_geom, options.r_g_cm, mass_geom, options.nu_obs_hz
+                const double physical_per_geom = affine_step_cgs(
+                    1.0, options.r_g_cm, mass_geom, options.nu_obs_hz
                 );
-                dlam_phys = clip_step_to_cutoff(tau, alpha_inv, dlam_phys, options.tau_cut);
-                const auto next =
-                    accumulate_invariant_step(intensity, tau, j_inv, alpha_inv, dlam_phys);
-                intensity = next.first;
-                tau = next.second;
-                ++n_steps;
+                double cursor = lam_start;
+                while (cursor < lam_end && tau < options.tau_cut) {
+                    double trial = lam_end;
+                    bool accepted = false;
+                    for (int iteration = 0; iteration < 64; ++iteration) {
+                        const HamiltonianState mid = dense_state(dense, 0.5 * (cursor + trial));
+                        InvariantSample sample;
+                        if (!(options.r_emit.has_value() && radius_of(geometry, mid) > *options.r_emit)) {
+                            sample = sample_invariants(medium, mid, options.nu_obs_hz);
+                        }
+                        const double step = (trial - cursor) * physical_per_geom;
+                        const double clipped = clip_step_to_cutoff(tau, sample.alpha_inv, step, options.tau_cut);
+                        if (clipped >= step || step - clipped <= 1e-12 * step) {
+                            const auto next = accumulate_invariant_step(
+                                intensity, tau, sample.j_inv, sample.alpha_inv, clipped
+                            );
+                            intensity = next.first;
+                            tau = next.second;
+                            if (clipped < step) {
+                                tau = options.tau_cut;
+                            }
+                            cursor = std::min(trial, cursor + clipped / physical_per_geom);
+                            if (trial == lam_end && clipped >= step) {
+                                cursor = lam_end;
+                            }
+                            if (options.tau_cut - tau <= 8 * std::numeric_limits<double>::epsilon() * options.tau_cut) {
+                                tau = options.tau_cut;
+                            }
+                            ++n_steps;
+                            accepted = true;
+                            break;
+                        }
+                        const double new_trial = cursor + clipped / physical_per_geom;
+                        if (new_trial <= cursor || new_trial == trial) {
+                            throw std::runtime_error("optical-depth cutoff cannot be resolved");
+                        }
+                        trial = new_trial;
+                    }
+                    if (!accepted) {
+                        throw std::runtime_error("optical-depth cutoff did not converge");
+                    }
+                }
+                if (tau >= options.tau_cut) {
+                    lam_end = cursor;
+                    sb = dense_state(dense, lam_end);
+                }
                 const double r_here = radius_of(geometry, sb);
                 r_min = std::min(r_min, r_here);
-                if (r_here < start_radius - 1e-6 * std::max(geometry.M, 1.0)) {
+                if (r_here < start_radius - 1e-6 * mass_geom) {
                     seen_inside = true;
                 }
                 if (tau >= options.tau_cut) {
@@ -439,6 +433,14 @@ RayTransferResult integrate_ray(
         }
         state = HamiltonianState::from_array(solution.y.data());
         lam = solution.t;
+        if (!solution.success) {
+            stop = "solver_failure";
+            break;
+        }
+        if (solution.event == "capture") {
+            stop = "capture";
+            break;
+        }
     }
 
     RayTransferResult result;

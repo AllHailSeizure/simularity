@@ -1,7 +1,7 @@
 """Unpolarized backward transfer, slab limits, r_g scaling and Gold tests."""
 
 import inspect
-from math import exp, inf, isclose
+from math import exp, inf, isclose, hypot, sqrt, log, pi
 from types import SimpleNamespace
 
 import numpy as np
@@ -355,6 +355,7 @@ def test_solver_failure_uses_last_valid_state_not_historical_rmin(monkeypatch):
                 message="",
                 t=np.array([t_span[0], t_span[1]], dtype=float),
                 y=np.column_stack([start, inward]),
+                sol=lambda t: start + (inward-start)*(t-t_span[0])/(t_span[1]-t_span[0]),
             )
         retreated = _radial_state(start, 50.0)
         return SimpleNamespace(
@@ -362,6 +363,7 @@ def test_solver_failure_uses_last_valid_state_not_historical_rmin(monkeypatch):
             message="forced failure",
             t=np.array([t_span[0], t_span[0] + 0.1], dtype=float),
             y=np.column_stack([start, retreated]),
+            sol=lambda t: start + (retreated-start)*(t-t_span[0])/.1,
         )
 
     monkeypatch.setattr("simularity.transfer.integrator.solve_ivp", fake_solve)
@@ -383,8 +385,8 @@ def test_solver_failure_uses_last_valid_state_not_historical_rmin(monkeypatch):
     assert ray.stop == "solver_failure"
 
 
-def test_solver_failure_near_horizon_gap_is_capture(monkeypatch):
-    """Capture is allowed only when the last valid state sits on the horizon gap."""
+def test_solver_failure_near_horizon_gap_is_not_capture(monkeypatch):
+    """A near approach without a crossing is a failure, with accepted steps retained."""
     geometry = Geometry(1.0, 0.0, 0.0)
     observer = far_field_observer(geometry, 200.0, 90.0)
     r_stop = 10.0
@@ -399,6 +401,7 @@ def test_solver_failure_near_horizon_gap_is_capture(monkeypatch):
             message="forced failure",
             t=np.array([t_span[0], t_span[0] + 0.1], dtype=float),
             y=np.column_stack([start, last]),
+            sol=lambda t: start + (last-start)*(t-t_span[0])/.1,
         )
 
     monkeypatch.setattr("simularity.transfer.integrator.solve_ivp", fake_solve)
@@ -415,7 +418,9 @@ def test_solver_failure_near_horizon_gap_is_capture(monkeypatch):
         tau_cut=1.0e6,
         backend="python",
     )
-    assert ray.stop == "capture"
+    assert ray.stop == "solver_failure"
+    assert ray.r_min == pytest.approx(r_stop + 5e-4)
+    assert ray.n_steps == 1
 
 
 def test_escape_clips_transfer_at_the_camera_sphere():
@@ -440,3 +445,62 @@ def test_escape_clips_transfer_at_the_camera_sphere():
     # Centre ray crosses the diameter, path length 200. Affine conversion
     # uses unit r_g, unit mass and unit observed frequency.
     assert ray.optical_depth == pytest.approx(0.2, rel=1e-3)
+
+class _InfallAbsorber:
+    def __init__(self, mass):
+        self.mass = mass
+
+    def fluid_state(self, x, y, z):
+        s = sqrt(2*self.mass/hypot(x,y,z))
+        return FluidState(x,y,z,np.array([1+s*s/(1+s), -s, 0., 0.]), n_e=1.)
+
+    def coefficients(self, fluid,k,nu):
+        return TransferCoefficients(0.,1.)
+
+
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+@pytest.mark.parametrize("mass", [1., .01, .001])
+def test_infall_depth_converges_at_coordinate_scales(backend, mass):
+    from simularity.ks.camera import CartesianObserver
+    from simularity.bl.observer.observer import Event
+    from simularity.transfer.backend import native_available
+
+    if backend == "cpp" and not native_available():
+        pytest.skip("native backend not built")
+    obs = CartesianObserver.from_bl(Event(mass,0.,6*mass,pi/2), "static")
+    ray = integrate_ray(Geometry(mass), launch_state(obs,obs.pointing()), obs.u,
+                        _InfallAbsorber(mass), r_g_cm=1., nu_obs_hz=1.,
+                        r_obs=obs.r, r_stop=2.0001*mass, tau_cut=100.,
+                        n_sub=32, observer=obs, backend=backend)
+    def primitive(r):
+        return r+4*sqrt(r/2)+4*log(sqrt(r/2)-1)
+    assert ray.stop == "capture"
+    assert ray.r_min/mass == pytest.approx(2.0001, abs=1e-8)
+    assert ray.optical_depth == pytest.approx(primitive(6)-primitive(2.0001), rel=1e-4)
+
+
+class _OpaqueForeground(_ConstantMedium):
+    def __init__(self):
+        super().__init__(0., 1e6)
+
+    def coefficients(self, fluid, k_cov, nu_hz):
+        return TransferCoefficients(1e6 if fluid.x < 9.9999 else 0., 1e6)
+
+
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+@pytest.mark.parametrize("n_sub", [1,4,16,1024])
+def test_cutoff_does_not_sample_bright_source_behind_foreground(backend,n_sub):
+    from simularity.ks.camera import CartesianObserver
+    from simularity.bl.observer.observer import Event
+    from simularity.transfer.backend import native_available
+
+    if backend == "cpp" and not native_available():
+        pytest.skip("native backend not built")
+    obs = CartesianObserver.from_bl(Event(0.,0.,10.,pi/2),"static")
+    ray = integrate_ray(Geometry(0.),launch_state(obs,obs.pointing()),obs.u,
+                        _OpaqueForeground(), r_g_cm=1., nu_obs_hz=1., r_obs=10.,
+                        r_stop=0., tau_cut=30.,n_sub=n_sub,observer=obs,backend=backend)
+    assert ray.stop == "tau_cut"
+    assert ray.optical_depth == pytest.approx(30.)
+    assert ray.r_min == pytest.approx(9.99997,abs=1e-10)
+    assert ray.intensity_nu == 0.
