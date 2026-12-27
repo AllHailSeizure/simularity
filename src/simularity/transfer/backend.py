@@ -157,6 +157,16 @@ def _native_mad_medium(medium) -> bool:
     if (type(medium.emission) not in (ThermalSynchrotronEmission, KappaSynchrotronEmission)
             or medium.emission.geometry != medium.plasma.geometry):
         return False
+    # Mutable model instances may replace hooks without changing class. The
+    # native specialization only represents the unmodified built-in methods.
+    for obj, hooks in (
+        (medium.plasma, ("native_coordinates", "interpolated_primitives", "_sample_at_native",
+                         "_preflight_emission", "_emission_allowed", "_vacuum", "fluid_state")),
+        (medium, ("fluid_state", "coefficients")),
+        (medium.emission, ("coefficients",)),
+    ):
+        if any(name in vars(obj) for name in hooks):
+            return False
     # Older compiled extensions lack the actual sheath selection. Never use
     # their ordinary thermal GRMHD specialization for this model.
     return native_grmhd_available() and hasattr(native_module(), "GrmhdSheathCuts")
