@@ -15,9 +15,12 @@ belongs with ``ipole -unpol`` on the same dump.
 
 Image coordinate convention
 ---------------------------
-The camera tetrad is the Gold et al. (2020) / Prather et al. (2023)
-§3.2.1 construction: the central geodesic has ``k_φ = 0`` and
-``θ_cam`` is measured from the black-hole angular-momentum axis.
+The reference convention of Gold et al. (2020) / Prather et al. (2023)
+§3.2.1 specifies a central geodesic with ``k_φ = 0``. Simularity instead
+uses a static Boyer–Lindquist observer as a finite-radius approximation;
+its central ray generally has nonzero axial angular momentum in Kerr.
+This difference precludes assuming strict camera parity. ``θ_cam`` is
+measured from the black-hole angular-momentum axis.
 Pixels sit at cell centres on a square field of view with equal extent
 West–East and North–South. Simularity stores Stokes I with array row 0
 at image ``+y`` and column 0 at image ``−x``. Image ``+x`` follows the
@@ -33,6 +36,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from simularity.ks.camera import pinhole_view
 from simularity.ks.geometry import Geometry
 from simularity.transfer.camera import (
     far_field_observer,
@@ -141,11 +145,27 @@ class IpoleSampleDumpBenchmark:
             "sigma_cut": self.sigma_cut,
         }
 
+    def camera_observer(self, geometry: Geometry):
+        """Static BL camera used by the actual finite-radius renderer."""
+        return far_field_observer(
+            geometry,
+            self.rcam_m * geometry.M,
+            self.thetacam_deg,
+            phi=math.radians(self.phicam_deg),
+            model="static",
+        )
+
     def image_coordinate_convention(self) -> str:
-        """Human-readable image-axis convention used by this benchmark."""
+        """Human-readable image-axis convention and camera approximation."""
+        geometry = self.geometry(spin=self.dump_spin)
+        central_lz = self.camera_observer(geometry).launch(pinhole_view(0., 0.)).Lz
         return (
-            "Camera tetrad matches Gold et al. (2020) and Prather et al. (2023) "
-            "§3.2.1: the central geodesic has k_φ = 0 and θ_cam is measured from "
+            "The reference camera convention (Gold et al. 2020; Prather et al. "
+            "2023 §3.2.1) specifies k_φ = 0 for the central geodesic. "
+            "Simularity uses a static Boyer–Lindquist camera as a finite-radius "
+            f"approximation: k_φ/M = {central_lz / geometry.M:.9e} for its continuous "
+            "central direction (unit local photon energy, configured dump spin). "
+            "The frames are not strictly identical. θ_cam is measured from "
             "the black-hole spin axis. Pixels are cell-centred on a square FOV "
             "with equal West–East and North–South extent. Simularity stores "
             "Stokes I with row 0 at image +y and column 0 at image −x; image +x "
@@ -219,13 +239,7 @@ def render_grmhd_230ghz(
     plasma = GrmhdPlasma.from_file(path, **spec.plasma_kwargs())
     geometry = plasma.geometry
     medium = GrmhdMedium(plasma, emission=emission)
-    observer = far_field_observer(
-        geometry,
-        spec.rcam_m * geometry.M,
-        spec.thetacam_deg,
-        phi=math.radians(spec.phicam_deg),
-        model="static",
-    )
+    observer = spec.camera_observer(geometry)
     from simularity.transfer.backend import resolve_grmhd_backend
 
     return render_medium_image(

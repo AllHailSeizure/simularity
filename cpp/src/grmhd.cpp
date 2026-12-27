@@ -798,8 +798,8 @@ void GrmhdPlasma::validate() const {
     if (sigma_cut <= 0.0) {
         throw std::invalid_argument("sigma_cut must be positive");
     }
-    if (geometry.flat()) {
-        throw std::invalid_argument("GRMHD dumps require a Kerr geometry");
+    if (geometry.flat() || geometry.charge != 0.0) {
+        throw std::invalid_argument("GRMHD dumps require an uncharged Kerr geometry");
     }
     if (sheath) {
         const auto& cut = *sheath;
@@ -809,7 +809,7 @@ void GrmhdPlasma::validate() const {
         if (!(0.0 <= cut.sigma_min && cut.sigma_min < cut.sigma_max && cut.sigma_max <= 100.0)
             || !(0.0 < cut.polar_axis_min_rad && cut.polar_axis_min_rad < kPi / 2.0)
             || cut.density_floor_factor < 1.0 || cut.energy_floor_factor < 1.0
-            || grid.gamma <= 1.0 || gamma_electron <= 1.0 || geometry.charge != 0.0) {
+            || grid.gamma <= 1.0 || gamma_electron <= 1.0) {
             throw std::invalid_argument("invalid MAD jet-sheath cut, heating, or geometry");
         }
     }
