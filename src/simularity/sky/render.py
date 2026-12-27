@@ -150,3 +150,129 @@ def render_physical_sky(
         "peak_star_pixel": (int(peak[0]), int(peak[1])),
         "peak_star_radec_deg": (float(ra[peak]), float(dec[peak])),
     }
+
+
+def render_traced_sky(
+    observer,
+    size: int,
+    fov: float,
+    sky_map: SkyMap,
+    star_vectors,
+    star_flux,
+    *,
+    outward: bool = False,
+    yaw: float = 0.0,
+    background_teff_k=None,
+    star_teff_k=5772.0,
+    rtol: float | None = None,
+    atol: float | None = None,
+    backend: str | None = None,
+    workers: int | None = None,
+) -> dict:
+    """Trace sky centre and corner rays using the actual finite observer.
+
+    Image row zero is the top, consistent with the Cartesian renderer.
+    Escaped centre rays sample the asymptotic sky and their own Killing-energy
+    frequency factor. Captured or unresolved rays are not sampled. Star
+    deposition uses only escaped, regular source quads, preserving their
+    solid-angle Jacobians. Mixed, folded, and underresolved quads are exposed
+    by `star_valid`; they need further spatial refinement, not an invented
+    direction or a background sample. Stellar colour uses the supplied scalar
+    or pixel-temperature model (not per-star spectral composition).
+    """
+    from simularity.bl.geodesic.settings import VALIDATION_ATOL, VALIDATION_RTOL
+    from simularity.ks.backend import trace_batch
+    from simularity.ks.camera import pinhole_view
+    from simularity.sky.frames import bl_sky_to_icrs
+    from simularity.sky.project import point_in_spherical_quad
+
+    if isinstance(size, bool) or not isinstance(size, (int, np.integer)) or size < 1 or not 0 < fov < math.pi:
+        raise ValueError("expected positive integer size and 0 < fov < pi")
+    backend = require_backend(backend)
+    workers = default_workers(workers)
+    half = math.tan(0.5 * fov)
+    edges = np.linspace(-half, half, size + 1)
+    mids = (edges[:-1] + edges[1:]) * 0.5
+
+    def local_grid(values):
+        return np.asarray([pinhole_view(x, y, outward=outward, yaw=yaw)
+                           for y in values[::-1] for x in values])
+
+    centres_local = local_grid(mids)
+    corners_local = local_grid(edges)
+    directions = np.concatenate((centres_local, corners_local), axis=0)
+    batch = trace_batch(observer, directions, backend=backend, workers=workers,
+                        rtol=VALIDATION_RTOL if rtol is None else rtol,
+                        atol=VALIDATION_ATOL if atol is None else atol)
+    theta, phi = np.asarray(batch["theta"]), np.asarray(batch["phi"])
+    energy = np.asarray(batch["E"])
+    classes = np.asarray(batch["ray_class"], dtype="U10").copy()
+    valid = ((classes == "escaped") & np.isfinite(theta) & np.isfinite(phi)
+             & np.isfinite(energy) & (energy > 0))
+    # The native tracer may supply a failure string even on a nominal escape.
+    failed = np.asarray([bool(item) for item in batch.get("failure", [None] * len(classes))])
+    valid &= ~failed
+    classes[(classes == "escaped") & ~valid] = "unresolved"
+    sky = np.full((len(directions), 3), np.nan)
+    sky[valid] = bl_sky_to_icrs(theta[valid], phi[valid])
+    shift = np.full(len(directions), np.nan)
+    shift[valid] = 1.0 / energy[valid]
+    n = size * size
+    centre_sky = sky[:n].reshape(size, size, 3)
+    corner_sky = sky[n:].reshape(size + 1, size + 1, 3)
+    centre_valid = valid[:n].reshape(size, size)
+    corner_valid = valid[n:].reshape(size + 1, size + 1)
+    g = shift[:n].reshape(size, size)
+    star_valid = (centre_valid & corner_valid[:-1, :-1] & corner_valid[:-1, 1:]
+                  & corner_valid[1:, :-1] & corner_valid[1:, 1:])
+    # Reject locally folded source quads or those that do not contain the
+    # independently traced centre. Do not assign a large arbitrary flux to
+    # a centre/corner interpolation failure near the critical curve.
+    for j, i in zip(*np.nonzero(star_valid)):
+        quad = np.array([corner_sky[j, i], corner_sky[j, i + 1],
+                         corner_sky[j + 1, i + 1], corner_sky[j + 1, i]])
+        signed = [float(np.dot(quad[k], np.cross(quad[(k+1)%4], quad[(k+2)%4]))) for k in range(4)]
+        if min(signed) < 0 < max(signed) or not point_in_spherical_quad(centre_sky[j, i], quad):
+            star_valid[j, i] = False
+
+    omega_obs = quad_solid_angle_grid(corners_local.reshape(size + 1, size + 1, 3),
+                                     backend=backend, workers=workers)
+    omega_src = quad_solid_angle_grid(corner_sky, backend=backend, workers=workers,
+                                     valid_pixels=star_valid)
+    star_valid &= np.isfinite(omega_src) & (omega_src > 0)
+    omega_src[~star_valid] = 0.0
+    star_intensity = project_stars_quads(
+        star_vectors, star_flux, corner_sky, omega_obs,
+        backend=backend, workers=workers, valid_pixels=star_valid,
+    )
+    background = np.zeros((size, size, 3))
+    if np.any(centre_valid):
+        background_temperature = None if background_teff_k is None else np.broadcast_to(
+            np.asarray(background_teff_k, dtype=float), (size, size))[centre_valid]
+        background[centre_valid] = scale_sky_xyz(
+            sky_map.sample_xyz_vectors(centre_sky[centre_valid], backend=backend, workers=workers),
+            g[centre_valid], background_teff_k=background_temperature,
+            backend=backend, workers=workers,
+        )
+    star_xyz = np.zeros((size, size, 3))
+    teff = np.broadcast_to(np.asarray(star_teff_k, dtype=float), (size, size))
+    for j, i in zip(*np.nonzero(star_valid & (star_intensity > 0))):
+        star_xyz[j, i] = star_observed_xyz(
+            float(teff[j, i]), float(g[j, i]),
+            flux=float(star_intensity[j, i] * omega_obs[j, i]),
+            delta_omega_sr=float(omega_obs[j, i]), backend=backend,
+        )
+    ra, dec = radec_from_unit_vectors(centre_sky)
+    return {
+        "size": int(size), "fov": float(fov), "backend": backend,
+        "lens": "traced", "corner_sky": corner_sky, "centre_sky": centre_sky,
+        "ra_deg": ra, "dec_deg": dec, "g_sky": g,
+        "ray_class": classes[:n].reshape(size, size),
+        "corner_ray_class": classes[n:].reshape(size+1, size+1),
+        "centre_valid": centre_valid, "star_valid": star_valid,
+        "background_xyz": background, "star_intensity": star_intensity,
+        "star_xyz": star_xyz, "radiance_xyz": background + star_xyz,
+        "observed_omega": omega_obs, "source_omega": omega_src,
+        "integrated_star_flux": integrate_intensity(star_intensity, omega_obs),
+        "unresolved_star_omega": float(np.sum(omega_obs[centre_valid & ~star_valid])),
+    }
