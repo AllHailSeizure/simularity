@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from zipfile import BadZipFile
 
 import numpy as np
 from PySide6.QtCore import Qt, Signal
@@ -224,22 +225,25 @@ class LoadPanel(QWidget):
 
     def load_path(self, path: str | Path) -> None:
         target = Path(path)
+        # The inspector and the rendered view are specific to the old archive.
+        # Clear both before any file I/O, even if the new load fails.
+        self.archive = None
+        self.current_view_id = None
+        self.current_rgb = None
+        self.last_inspection = None
+        self.instrument_combo.clear()
+        self.inspector.clear()
+        self.image.clear_image("No compatible view")
+        self.path_label.setText(str(target))
         self.run_directory = target if target.is_dir() else target.parent
         self._refresh_run_browse()
         archive_path = target if target.suffix == ".npz" else target / FIELDS_ARCHIVE_NAME
         if target.is_dir() and not archive_path.is_file():
-            self.archive = None
-            self.current_view_id = None
-            self.current_rgb = None
-            self.instrument_combo.clear()
             self.image.clear_image("Run has no finished fields.npz yet")
-            self.path_label.setText(str(target))
-            self.inspector.clear()
             return
         try:
-            loaded = load_archive(target if target.suffix == ".npz" else target)
-        except (ManifestError, OSError, ValueError) as exc:
-            self.archive = None
+            loaded = load_archive(target)
+        except (ManifestError, OSError, ValueError, BadZipFile, EOFError) as exc:
             self.image.clear_image(str(exc))
             self.path_label.setText(str(exc))
             return
@@ -267,8 +271,12 @@ class LoadPanel(QWidget):
                 self.status.setPlainText(str(exc))
         else:
             self.status.setPlainText("No run_status.json in this directory")
-        log_text = _read_text(directory / LOG_NAME)
-        self.log.setPlainText(log_text if log_text else "No run.log in this directory")
+        try:
+            log_text = _read_text(directory / LOG_NAME)
+        except OSError as exc:
+            self.log.setPlainText(str(exc))
+        else:
+            self.log.setPlainText(log_text if log_text else "No run.log in this directory")
 
     def _populate_instruments(self) -> None:
         self.instrument_combo.blockSignals(True)

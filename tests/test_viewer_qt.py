@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
@@ -71,9 +72,11 @@ def test_load_browses_detached_run_status_and_logs(qapp, tmp_path):
     directory = tmp_path / "running"
     directory.mkdir()
     (directory / "run_status.json").write_text(
-        '{"schema_version": 1, "run_id": "browse", "state": "running", '
-        '"output_dir": "%s", "config_path": "", "fields_path": "", '
-        '"log_path": "", "pid": 1, "error": null}\n' % directory,
+        json.dumps({
+            "schema_version": 1, "run_id": "browse", "state": "running",
+            "output_dir": str(directory), "config_path": "", "fields_path": "",
+            "log_path": "", "pid": 1, "error": None,
+        }) + "\n",
         encoding="utf-8",
     )
     (directory / "run.log").write_text("tracing pixel 0\n", encoding="utf-8")
@@ -129,6 +132,40 @@ def test_pixel_inspector_click(qapp, geodesic_archive):
     assert panel.last_inspection is not None
     assert "ray_class:" in report
     assert f"pixel: ({panel.last_inspection.column}, {panel.last_inspection.row})" in report
+    window.close()
+
+
+def test_inspection_clears_on_archive_change(qapp, geodesic_archive, thin_disc_archive, tmp_path):
+    window = _window(qapp, geodesic_archive / "fields.npz")
+    panel = window.load_panel
+
+    def inspect_old():
+        panel.load_path(geodesic_archive / "fields.npz")
+        panel.inspect_at(0, 0)
+        assert panel.last_inspection is not None
+        assert panel.inspector.toPlainText()
+
+    inspect_old()
+    panel.load_path(thin_disc_archive / "fields.npz")
+    assert panel.archive.path == thin_disc_archive / "fields.npz"
+    assert panel.current_rgb is not None
+    assert panel.last_inspection is None
+    assert not panel.inspector.toPlainText()
+
+    # Missing archive, truncated ZIP archive and incomplete run directory.
+    corrupt = tmp_path / "corrupt.npz"
+    corrupt.write_bytes(b"PK\x03\x04")
+    running = tmp_path / "running"
+    running.mkdir()
+    for target in (tmp_path / "missing.npz", corrupt, running):
+        inspect_old()
+        panel.load_path(target)
+        assert panel.archive is None
+        assert panel.current_view_id is None
+        assert panel.current_rgb is None
+        assert panel.instrument_combo.count() == 0
+        assert panel.last_inspection is None
+        assert not panel.inspector.toPlainText()
     window.close()
 
 
@@ -207,6 +244,51 @@ def test_escape_angles_view_renders(qapp, geodesic_archive):
     assert panel.current_rgb is not None
     assert panel.current_rgb.shape == (4, 4, 3)
     assert "two-dimensional" not in panel.image.text()
+    window.close()
+
+
+@pytest.mark.parametrize(
+    ("spin", "charge", "r_out", "message"),
+    [(0.0, 0.1, 20.0, "charge == 0"),
+     (0.0, 0.0, 3.0, "ISCO"),
+     (0.0, 0.0, 6.0, "ISCO"),
+     (-0.9, 0.0, 6.0, "ISCO")],
+)
+def test_setup_rejects_invalid_disc_before_launch(qapp, tmp_path, spin, charge, r_out, message):
+    window = _window(qapp)
+    setup = window.setup_panel
+    setup.output_dir.setText(str(tmp_path / "runs"))
+    setup.disc.setChecked(True)
+    assert setup.validate() is not None
+    setup.spin.setValue(spin)
+    setup.charge.setValue(charge)
+    setup.disc_r_out.setValue(r_out)
+    assert setup.validate() is None
+    assert message in setup.status.text()
+    assert setup.last_config is None
+    assert not setup.preview.toPlainText()
+    assert setup.launch() is None
+    assert not (tmp_path / "runs").exists()
+    window.close()
+
+
+def test_setup_uses_spin_dependent_disc_and_observer_validation(qapp, tmp_path):
+    window = _window(qapp)
+    setup = window.setup_panel
+    setup.output_dir.setText(str(tmp_path / "runs"))
+    setup.disc.setChecked(True)
+    setup.spin.setValue(0.9)
+    setup.disc_r_out.setValue(3.0)  # Outside prograde ISCO but inside Schwarzschild ISCO.
+    assert setup.validate() is not None
+    setup.disc.setChecked(False)
+    setup.charge.setValue(0.1)
+    assert setup.validate() is not None
+    setup.observer.setCurrentText("static")
+    setup.radius.setValue(1.8)
+    assert setup.validate() is None
+    assert "static observer" in setup.status.text()
+    assert setup.launch() is None
+    assert not (tmp_path / "runs").exists()
     window.close()
 
 

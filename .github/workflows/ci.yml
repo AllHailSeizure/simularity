@@ -61,7 +61,7 @@ jobs:
         run: python3 -m pip install -r requirements.txt pytest scikit-build-core pybind11
 
       - name: Install package and native extension
-        run: python3 -m pip install --no-build-isolation -e .
+        run: python3 -m pip install --no-build-isolation -e ".[ui]"
 
       - name: Build C++ core and run CTest
         run: |
@@ -70,4 +70,6 @@ jobs:
           ctest --test-dir build/ctest --output-on-failure
 
       - name: Run unit tests
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: python3 -m pytest

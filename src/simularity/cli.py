@@ -101,6 +101,7 @@ def _is_finite_real(value):
 
 
 def _validate(config):
+    """Normalize the config and build its validated camera and disc."""
     for key in REAL_FIELDS:
         if not _is_finite_real(config[key]):
             raise ValueError(f"{key} must be a finite number")
@@ -133,23 +134,21 @@ def _validate(config):
     elif beta is not None:
         raise ValueError("beta requires the boost observer")
     check_exterior(1.0, config["spin"], config["r"], config["charge"])
-
-
-def _run(config, directory):
-    _validate(config)
     disc = None
     if config["disc"]:
-        if config["charge"] != 0:
-            raise ValueError("thin disc requires charge == 0")
         from simularity.disc.disc import ThinDisc
-        from simularity.disc.observables import trace_disc_image
-        disc = ThinDisc(1.0, config["spin"], config["disc_r_out"])
+        disc = ThinDisc(1.0, config["spin"], config["disc_r_out"], charge=config["charge"])
 
     event = Event(
         1.0, config["spin"], config["r"], math.radians(config["theta"]),
         math.radians(config["phi"]), config["charge"],
     )
     camera = CartesianObserver.from_bl(event, config["observer"], config["beta"])
+    return camera, disc
+
+
+def _run(config, directory):
+    camera, disc = _validate(config)
     size = config["size"]
     fov = math.radians(config["fov"])
     options = {key: config[key] for key in ("backend", "rtol", "atol", "workers")}
@@ -169,6 +168,7 @@ def _run(config, directory):
             fields = render(camera, size, fov, **options)
             capabilities = ["geodesic"]
         else:
+            from simularity.disc.observables import trace_disc_image
             fields = asdict(trace_disc_image(camera, disc, size, size, fov, **options))
             capabilities = ["thin_disc"]
         manifest_json = dumps_manifest(build_manifest(fields, capabilities=capabilities))

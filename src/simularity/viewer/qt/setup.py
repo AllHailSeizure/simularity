@@ -185,8 +185,9 @@ class SetupPanel(QWidget):
             checked = dict(config)
             checked.pop("schema_version")
             _validate(checked)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, RuntimeError, OverflowError) as exc:
             self.last_config = None
+            self.preview.clear()
             self.status.setText(f"Invalid config: {exc}")
             return None
         self.last_config = config
@@ -197,6 +198,7 @@ class SetupPanel(QWidget):
     def launch(self) -> DetachedRun | None:
         config = self.validate()
         if config is None:
+            self.last_run = None
             return None
         parent = Path(self.output_dir.text()).expanduser()
         try:
