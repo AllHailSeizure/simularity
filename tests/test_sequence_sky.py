@@ -233,3 +233,50 @@ def test_native_sky_sequence_matches_python(tmp_path):
     for name in ("g", "theta", "phi", "sky_radiance_xyz", "sky_observed_omega",
                  "sky_resolved_star_omega", "sky_unresolved_star_omega"):
         np.testing.assert_allclose(py[name], cpp[name], rtol=1e-5, atol=1e-9)
+
+
+def test_physical_sky_inspection_never_certifies_altered_radiance(tmp_path):
+    from simularity.manifest import retrace_verification
+    from simularity.viewer.inspector import current_retrace_identity, inspect_pixel
+
+    cat, sky_map = _assets(tmp_path / "assets")
+    frame = _document(cat, sky_map)["frames"][1]
+    output = tmp_path / "run"
+    run_sequence({"schema_version": 1, "frames": [frame]}, output,
+                 render_settings=SETTINGS)
+    directory = frame_directory(output, 0)
+    before = load_archive(directory)
+    # The archive has a genuinely matching installed solver and geometry;
+    # without the inherited physical-sky guard it would be marked verified.
+    identity = current_retrace_identity(before.config)
+    assert retrace_verification(before.config, identity) == "verified"
+    assert before.config["provenance"] == identity["provenance"]
+    report = inspect_pixel(before, (0, 0))
+    assert report.ray_class == before.arrays["ray_class"][0, 0] == "escaped"
+    assert report.g == pytest.approx(before.arrays["g_sky"][0, 0])
+    assert report.verification == "unverified"
+
+    file = directory / "fields.npz"
+    with np.load(file, allow_pickle=False) as handle:
+        payload = {name: handle[name] for name in handle.files}
+    payload["sky_radiance_xyz"] = payload["sky_radiance_xyz"].copy()
+    payload["sky_radiance_xyz"][0, 0] *= 10
+    np.savez_compressed(file, **payload)
+    # The sky assets have also changed since rendering. Geometry still
+    # matches; the inspector must not certify the altered archived radiance.
+    write_uncompressed_exr_rgb(sky_map, np.ones((4, 8, 3)) * 4)
+    after = load_archive(directory)
+    assert not np.allclose(after.arrays["sky_radiance_xyz"][0, 0],
+                           before.arrays["sky_radiance_xyz"][0, 0])
+    assert after.config == before.config
+    report = inspect_pixel(after, (0, 0))
+    assert report.g == pytest.approx(before.arrays["g_sky"][0, 0])
+    assert report.verification == "unverified"
+
+    # A centre-ray discrepancy is still a real mismatch, not hidden by
+    # the more conservative physical-sky verification status.
+    payload["g"] = payload["g"].copy()
+    payload["g"][0, 0] *= 2
+    payload["g_sky"] = payload["g"].copy()
+    np.savez_compressed(file, **payload)
+    assert inspect_pixel(directory, (0, 0)).verification == "mismatch"
