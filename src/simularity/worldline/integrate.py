@@ -99,12 +99,12 @@ def default_interior_margin(geometry: Geometry) -> float:
 def interior_stop_radius(
     geometry: Geometry, *, accelerated: bool, margin: float | None = None
 ) -> float:
-    """Innermost allowed Kerr radius for a worldline."""
+    """Innermost allowed Kerr radius, or zero for unbounded Minkowski space."""
     eps = default_interior_margin(geometry) if margin is None else float(margin)
     if not math.isfinite(eps) or eps <= 0.0:
         raise ValueError("interior margin must be positive")
     if geometry.flat:
-        return eps
+        return 0.0
     if accelerated:
         return geometry.horizons()[1] + eps
     return eps
@@ -232,7 +232,7 @@ def integrate_worldline(
         geometry, accelerated=accelerated, margin=interior_margin
     )
     r0 = kerr_radius_of(geometry, position)
-    if r0 <= r_stop:
+    if not geometry.flat and r0 <= r_stop:
         raise ValueError("initial radius is inside the interior stop margin")
 
     g0 = metric(geometry, float(position[1]), float(position[2]), float(position[3]))
@@ -318,7 +318,7 @@ def integrate_worldline(
             return SimpleNamespace(t=np.array([start_tau, result.t]), t_events=t_events,
                                    y_events=y_events, sol=result.evaluate,
                                    success=result.success, message=result.failure)
-        events = [make_radius_event(stop_radius)]
+        events = [] if geometry.flat else [make_radius_event(stop_radius)]
         if watch_activation:
             events.append(activation_event)
         return solve_ivp(
@@ -348,7 +348,7 @@ def integrate_worldline(
         # callback, first solve until the activation boundary or the geodesic
         # interior margin, then start a separate powered phase if allowed.
         watch_activation = (
-            acceleration is not None and not accelerated and powered_stop > r_stop
+            not geometry.flat and acceleration is not None and not accelerated and powered_stop > r_stop
         )
         solution = solve_segment(
             0.0, state0, r_stop, watch_activation=watch_activation
@@ -390,7 +390,7 @@ def integrate_worldline(
         solution.t_events and len(solution.t_events[0])
     )
     tau_end = float(solution.t[-1])
-    if not hit_interior:
+    if not geometry.flat and not hit_interior:
         final_state = solution.sol(tau_end)
         final_r = kerr_radius(
             float(final_state[1]), float(final_state[2]), float(final_state[3]), geometry.a

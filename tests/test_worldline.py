@@ -433,9 +433,9 @@ def test_default_interior_margin_scales_with_nonzero_mass():
                 abs=0.0,
             )
 
-    # Flat space has no geometric length scale, so retain its unit fallback.
+    # Flat space has no black-hole interior boundary.
     for accelerated in (False, True):
-        assert interior_stop_radius(Geometry(0.0), accelerated=accelerated) == 1.0e-3
+        assert interior_stop_radius(Geometry(0.0), accelerated=accelerated) == 0.0
     assert interior_stop_radius(
         Geometry(mass), accelerated=False, margin=3.0e-7
     ) == 3.0e-7
