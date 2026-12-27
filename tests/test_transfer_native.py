@@ -202,6 +202,19 @@ def test_native_kappa_overflowing_asymptotes_match_reference(kappa, nu_hz):
     assert cpp_alpha(*args) == pytest.approx(a_py, rel=1.0e-10, abs=0.0)
 
 
+@pytest.mark.parametrize(
+    "kappa,width",
+    [(500.0, 0.02), (1000.0, 0.01), (10000.0, 0.1), (20.0, 1.0e16), (3.5, 1.0e160)],
+)
+def test_native_kappa_incomplete_beta_matches_reference(kappa, width):
+    from simularity.ks._native import kappa_synchrotron_absorptivity as cpp_alpha
+
+    args = (NU_230GHZ_HZ, 1.0e5, 20.0, 30.0, 0.7, kappa, width)
+    expected = kappa_synchrotron_absorptivity(*args)
+    assert expected > 0.0
+    assert cpp_alpha(*args) == pytest.approx(expected, rel=1.0e-10, abs=0.0)
+
+
 def test_native_kappa_rejects_invalid_values():
     from simularity.ks._native import kappa_synchrotron_emissivity as cpp_j
 

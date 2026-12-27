@@ -407,57 +407,73 @@ double resolved_kappa_width(double theta_e, double kappa_width) {
     return width;
 }
 
-double positive_hypergeometric_series(double a, double b, double c, double z) {
-    double term = 1.0;
-    double sum = 1.0;
-    for (int n = 0; n < 100000; ++n) {
-        term *= (a + static_cast<double>(n)) * (b + static_cast<double>(n))
-            / ((c + static_cast<double>(n)) * static_cast<double>(n + 1)) * z;
-        sum += term;
-        if (term <= 1.0e-18 * sum) {
-            break;
+double beta_continued_fraction(double a, double b, double x, double y) {
+    const auto floor = [](double value) {
+        return std::copysign(std::max(std::abs(value), 1.0e-300), value);
+    };
+    double c = 1.0;
+    double d = 1.0 / floor((1.0 - b + (a + b) * y) / (a + 1.0));
+    double result = d;
+    for (int m = 1; m <= 10000; ++m) {
+        const double m2 = 2.0 * m;
+        double term = (m / (a + m2)) * ((b - m) / (a - 1.0 + m2)) * x;
+        d = 1.0 / floor(1.0 + term * d);
+        c = floor(1.0 + term / c);
+        result *= d * c;
+        term = -((a + m) / (a + m2)) * ((a + b + m) / (a + 1.0 + m2)) * x;
+        d = 1.0 / floor(1.0 + term * d);
+        c = floor(1.0 + term / c);
+        const double change = d * c;
+        result *= change;
+        if (std::abs(change - 1.0) <= 1.0e-15) {
+            return result;
         }
     }
-    return sum;
+    throw std::runtime_error("kappa incomplete-beta continued fraction did not converge");
 }
 
-double pfaff_hypergeometric_near_one(double kappa, double w) {
-    const double c = kappa + 2.0 / 3.0;
-    const double one_minus_w = 1.0 - w;
-    const double series = positive_hypergeometric_series(1.0, kappa + 1.0, 7.0 / 3.0, one_minus_w);
-    // Gamma(-4/3) > 0 and Gamma(-1/3) < 0, so the first connection term is negative.
-    const double log_abs_term1 = std::lgamma(c) + std::lgamma(-4.0 / 3.0)
-        - std::lgamma(kappa - 1.0 / 3.0) - std::lgamma(-1.0 / 3.0) + std::log(series);
-    const double log_term2 = std::lgamma(c) + std::lgamma(4.0 / 3.0) - std::lgamma(kappa + 1.0)
-        - (4.0 / 3.0) * std::log(one_minus_w) - (kappa - 1.0 / 3.0) * std::log(w);
-    return std::exp(log_term2) - std::exp(log_abs_term1);
+double log_beta(double a, double b) {
+    if (a < 1000.0) {
+        return std::lgamma(a) + std::lgamma(b) - std::lgamma(a + b);
+    }
+    // Fixed b=4/3: log-Gamma ratio's Bernoulli-polynomial expansion.
+    const double inv_a = 1.0 / a;
+    const double log_ratio = b * std::log(a)
+        + b * (b - 1.0) / 2.0 * inv_a
+        - b * (2.0 * b - 1.0) * (b - 1.0) / 12.0 * inv_a * inv_a
+        + b * b * (b - 1.0) * (b - 1.0) / 12.0 * inv_a * inv_a * inv_a;
+    return std::lgamma(b) - log_ratio;
 }
 
-double kappa_log_hypergeometric(double kappa, double width) {
-    // log 2F1(kappa - 1/3, kappa + 1; kappa + 2/3; -kappa * width).
-    // z = -kappa * width is never positive. The Pfaff map sends z to
-    // w = z/(z-1) in [0, 1), where the transformed series has non-negative
-    // terms and does not cancel. The logarithm is kept so the compensating
-    // absorption power can restore a representable coefficient.
-    const double z = -kappa * width;
-    if (z == 0.0) {
-        return 0.0;
+double kappa_log_weighted_hypergeometric(double kappa, double width) {
+    // Euler's integral: 2F1(a,a+b;a+1;-q) = a*q^(-a)*B_x(a,b),
+    // where a=kappa-1/3, b=4/3, q=kappa*width, and x=q/(1+q).
+    // Evaluate at the stable end of the incomplete beta, keeping 1-x
+    // directly instead of obtaining it by subtraction. Combine the
+    // power q^(kappa-10/3) algebraically with the underlying logarithm.
+    const double a = kappa - 1.0 / 3.0;
+    const double b = 4.0 / 3.0;
+    const double log_q = std::log(kappa) + std::log(width);
+    double log_x;
+    double log_y;
+    if (log_q >= 0.0) {
+        log_x = -std::log1p(std::exp(-log_q));
+        log_y = -log_q + log_x;
+    } else {
+        log_y = -std::log1p(std::exp(log_q));
+        log_x = log_q + log_y;
     }
-    if (z > 0.0 || !std::isfinite(z)) {
-        return std::numeric_limits<double>::quiet_NaN();
+    const double x = std::exp(log_x);
+    const double y = std::exp(log_y);
+    if (y >= (b + 1.0) / (a + b + 2.0)) {
+        const double log_cf = std::log(beta_continued_fraction(a, b, x, y));
+        return (a + b) * log_x - (13.0 / 3.0) * log_q + log_cf;
     }
-    const double w = z / (z - 1.0);
-    const double transformed = (w <= 0.9)
-        ? positive_hypergeometric_series(1.0, kappa + 1.0, kappa + 2.0 / 3.0, w)
-        : pfaff_hypergeometric_near_one(kappa, w);
-    if (!std::isfinite(transformed) || transformed <= 0.0) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
-    const double log_value = -(kappa + 1.0) * std::log1p(-z) + std::log(transformed);
-    if (!std::isfinite(log_value)) {
-        return std::numeric_limits<double>::quiet_NaN();
-    }
-    return log_value;
+    const double lbeta = log_beta(a, b);
+    const double log_complement = b * log_y + a * log_x - lbeta
+        + std::log(beta_continued_fraction(b, a, y, x)) - std::log(b);
+    const double log_factor = std::log(a) + lbeta + std::log(-std::expm1(log_complement));
+    return log_factor - 3.0 * log_q;
 }
 
 double log_bridge_coefficients(double log_low, double log_high, double exponent) {
@@ -486,8 +502,7 @@ double exp_kappa_coefficient(double log_value) {
     return value;
 }
 
-double kappa_log_dimensionless_emissivity(double x_kappa, double sine, double kappa) {
-    const double log_x = std::log(x_kappa);
+double kappa_log_dimensionless_emissivity(double log_x, double sine, double kappa) {
     const double log_sine = std::log(sine);
     const double log_n_low = std::log(4.0 * kPi) + std::lgamma(kappa - 4.0 / 3.0)
         - (7.0 / 3.0) * std::log(3.0) - std::lgamma(kappa - 2.0);
@@ -499,19 +514,17 @@ double kappa_log_dimensionless_emissivity(double x_kappa, double sine, double ka
     return log_bridge_coefficients(log_j_low, log_j_high, 3.0 * std::pow(kappa, -1.5));
 }
 
-double kappa_log_dimensionless_absorptivity(double x_kappa, double kappa, double width) {
-    const double log_hyp = kappa_log_hypergeometric(kappa, width);
-    if (!std::isfinite(log_hyp)) {
+double kappa_log_dimensionless_absorptivity(double log_x, double kappa, double width) {
+    const double log_weighted_hyp = kappa_log_weighted_hypergeometric(kappa, width);
+    if (!std::isfinite(log_weighted_hyp)) {
         return -std::numeric_limits<double>::infinity();
     }
     // Keep the hypergeometric factor and both asymptotes in log space.
-    const double log_x = std::log(x_kappa);
     const double log_width_kappa = std::log(width) + std::log(kappa);
     const double log_a_low = (-2.0 / 3.0) * log_x + (1.0 / 6.0) * std::log(3.0)
         + std::log(10.0 / 41.0) + std::log(2.0 * kPi)
-        + (kappa - 10.0 / 3.0) * log_width_kappa
         + std::log(kappa - 2.0) + std::log(kappa - 1.0) + std::log(kappa)
-        - std::log(3.0 * kappa - 1.0) + std::lgamma(5.0 / 3.0) + log_hyp;
+        - std::log(3.0 * kappa - 1.0) + std::lgamma(5.0 / 3.0) + log_weighted_hyp;
     // 2 Gamma(2 + kappa/2)/(kappa + 2) - 1 = Gamma(1 + kappa/2) - 1.
     const double log_gamma = std::lgamma(1.0 + kappa / 2.0);
     const double log_gamma_minus_one = log_gamma + std::log(-std::expm1(-log_gamma));
@@ -523,22 +536,19 @@ double kappa_log_dimensionless_absorptivity(double x_kappa, double kappa, double
     return log_bridge_coefficients(log_a_low, log_a_high, exponent);
 }
 
-bool kappa_frequency_ratio(
+void kappa_log_frequency_ratio(
     double nu_hz,
     double b_gauss,
     double sine,
     double kappa,
     double width,
-    double& nu_c,
-    double& x_kappa
+    double& log_nu_c,
+    double& log_x
 ) {
-    nu_c = cyclotron_frequency_hz(b_gauss);
-    const double nu_kappa = nu_c * (width * kappa) * (width * kappa) * sine;
-    if (nu_c <= 0.0 || nu_kappa <= 0.0 || !std::isfinite(nu_kappa)) {
-        return false;
-    }
-    x_kappa = nu_hz / nu_kappa;
-    return x_kappa > 0.0 && std::isfinite(x_kappa);
+    log_nu_c = std::log(kEEsu) + std::log(b_gauss) - std::log(2.0 * kPi)
+        - std::log(kMElectronG) - std::log(kCCmS);
+    log_x = std::log(nu_hz) - log_nu_c - 2.0 * (std::log(width) + std::log(kappa))
+        - std::log(sine);
 }
 
 }  // namespace
@@ -565,13 +575,11 @@ double kappa_synchrotron_emissivity(
     if (sine <= 0.0) {
         return 0.0;
     }
-    double nu_c = 0.0;
-    double x_kappa = 0.0;
-    if (!kappa_frequency_ratio(nu_hz, b_gauss, sine, kappa, width, nu_c, x_kappa)) {
-        return 0.0;
-    }
-    const double log_j_s = kappa_log_dimensionless_emissivity(x_kappa, sine, kappa);
-    const double log_j_nu = std::log(n_e) + 2.0 * std::log(kEEsu) + std::log(nu_c)
+    double log_nu_c = 0.0;
+    double log_x = 0.0;
+    kappa_log_frequency_ratio(nu_hz, b_gauss, sine, kappa, width, log_nu_c, log_x);
+    const double log_j_s = kappa_log_dimensionless_emissivity(log_x, sine, kappa);
+    const double log_j_nu = std::log(n_e) + 2.0 * std::log(kEEsu) + log_nu_c
         - std::log(kCCmS) + log_j_s;
     return exp_kappa_coefficient(log_j_nu);
 }
@@ -598,12 +606,10 @@ double kappa_synchrotron_absorptivity(
     if (sine <= 0.0) {
         return 0.0;
     }
-    double nu_c = 0.0;
-    double x_kappa = 0.0;
-    if (!kappa_frequency_ratio(nu_hz, b_gauss, sine, kappa, width, nu_c, x_kappa)) {
-        return 0.0;
-    }
-    const double log_a_s = kappa_log_dimensionless_absorptivity(x_kappa, kappa, width);
+    double log_nu_c = 0.0;
+    double log_x = 0.0;
+    kappa_log_frequency_ratio(nu_hz, b_gauss, sine, kappa, width, log_nu_c, log_x);
+    const double log_a_s = kappa_log_dimensionless_absorptivity(log_x, kappa, width);
     const double log_alpha = std::log(n_e) + 2.0 * std::log(kEEsu) - std::log(nu_hz)
         - std::log(kMElectronG) - std::log(kCCmS) + log_a_s;
     return exp_kappa_coefficient(log_alpha);

@@ -288,6 +288,27 @@ int main() {
                 / 4.679499298301270e-14,
             1.0, 1.0e-10, "log-bridged kappa=200 absorptivity"
         );
+        // The same independently evaluated cases exercise the stable
+        // incomplete-beta branch and avoid loss of 1-x when x rounds to 1.
+        struct EdgeCase {
+            double kappa;
+            double width;
+            double alpha;
+        };
+        const EdgeCase edge_cases[] = {
+            {500.0, 0.02, 1.314695193793486e-76},
+            {1000.0, 0.01, 9.389075616004727e-97},
+            {10000.0, 0.1, 3.852192104331334e-14},
+            {20.0, 1.0e16, 1.362828148171339e-38},
+            {3.5, 1.0e160, 5.169065679424731e-279},
+        };
+        for (const auto& edge : edge_cases) {
+            check_rel(
+                kappa_synchrotron_absorptivity(2.3e11, n_e, theta_e, b_gauss, sine, edge.kappa, edge.width)
+                    / edge.alpha,
+                1.0, 1.0e-10, "incomplete-beta kappa absorptivity"
+            );
+        }
     }
 
     if (g_failures != 0) {

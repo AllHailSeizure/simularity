@@ -92,6 +92,33 @@ def test_kappa_overflowing_asymptotes_preserve_finite_bridge(
     assert alpha == pytest.approx(expected_alpha, rel=1.0e-10, abs=0.0)
 
 
+@pytest.mark.parametrize(
+    "kappa,width,expected_log_hyp,expected_alpha",
+    [
+        (500.0, 0.02, -1198.941085798718, 1.314695193793486e-76),
+        (1000.0, 0.01, -2397.891968960857, 9.389075616004727e-97),
+        (10000.0, 0.1, -69087.51687015976, 3.852192104331334e-14),
+        (20.0, 1.0e16, -784.5801526574592, 1.362828148171339e-38),
+        (3.5, 1.0e160, -1171.172130685952, 5.169065679424731e-279),
+    ],
+)
+def test_kappa_incomplete_beta_is_stable_near_one(
+    kappa, width, expected_log_hyp, expected_alpha
+):
+    # Independent 90+ digit mpmath evaluation of the original 2F1 and fit.
+    # The first two cases expose near-one connection-formula cancellation;
+    # the last two exercise accepted numerical widths rather than a claim
+    # of fit accuracy for such plasmas.
+    from simularity.transfer.synchrotron import _kappa_log_hypergeometric
+
+    log_hyp = _kappa_log_hypergeometric(kappa, width)
+    alpha = kappa_synchrotron_absorptivity(
+        NU_230GHZ_HZ, N_E, THETA_E, B_GAUSS, 0.7, kappa, width
+    )
+    assert log_hyp == pytest.approx(expected_log_hyp, rel=0.0, abs=1.0e-9)
+    assert alpha == pytest.approx(expected_alpha, rel=1.0e-10, abs=0.0)
+
+
 @pytest.mark.parametrize("kappa", KAPPA_VALUES)
 @pytest.mark.parametrize("nu_hz", FREQUENCIES_HZ)
 @pytest.mark.parametrize("sine", PITCH_SINES)

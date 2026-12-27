@@ -339,87 +339,103 @@ def _exp_kappa_coefficient(log_value: float) -> float:
     return value
 
 
-def _positive_hypergeometric_series(
-    a: float, b: float, c: float, z: float
-) -> float:
-    """Sum ``₂F₁(a, b; c; z)`` for ``z ∈ [0, 1)`` with non-negative terms."""
-    term = 1.0
-    total = 1.0
-    for n in range(100000):
-        term *= (a + n) * (b + n) / ((c + n) * (n + 1.0)) * z
-        total += term
-        if term <= 1.0e-18 * total:
-            return total
-    return total
+def _beta_continued_fraction(a: float, b: float, x: float, y: float) -> float:
+    """Incomplete-beta continued fraction, evaluated with modified Lentz."""
+    def floor(value: float) -> float:
+        return math.copysign(max(abs(value), 1.0e-300), value)
+
+    # y = 1-x is supplied separately so it remains accurate near x=1.
+    c = 1.0
+    d = 1.0 / floor((1.0 - b + (a + b) * y) / (a + 1.0))
+    result = d
+    for m in range(1, 10001):
+        m2 = 2.0 * m
+        term = (m / (a + m2)) * ((b - m) / (a - 1.0 + m2)) * x
+        d = 1.0 / floor(1.0 + term * d)
+        c = floor(1.0 + term / c)
+        result *= d * c
+        term = -((a + m) / (a + m2)) * ((a + b + m) / (a + 1.0 + m2)) * x
+        d = 1.0 / floor(1.0 + term * d)
+        c = floor(1.0 + term / c)
+        change = d * c
+        result *= change
+        if abs(change - 1.0) <= 1.0e-15:
+            return result
+    raise ArithmeticError("kappa incomplete-beta continued fraction did not converge")
 
 
-def _pfaff_hypergeometric_near_one(kappa: float, w: float) -> float:
-    """``₂F₁(1, κ + 1; κ + 2/3; w)`` from the ``1 − w`` connection formula."""
-    c = kappa + 2.0 / 3.0
-    one_minus_w = 1.0 - w
-    series = _positive_hypergeometric_series(1.0, kappa + 1.0, 7.0 / 3.0, one_minus_w)
-    # Γ(−4/3) > 0 and Γ(−1/3) < 0, so the first connection term is negative.
-    log_abs_term1 = (
-        math.lgamma(c)
-        + math.lgamma(-4.0 / 3.0)
-        - math.lgamma(kappa - 1.0 / 3.0)
-        - math.lgamma(-1.0 / 3.0)
-        + math.log(series)
+def _log_beta(a: float, b: float) -> float:
+    if a < 1000.0:
+        return math.lgamma(a) + math.lgamma(b) - math.lgamma(a + b)
+    # For large a and the fixed b=4/3, use the log-Gamma ratio's
+    # Bernoulli-polynomial expansion through O(a^-3), avoiding cancellation.
+    inv_a = 1.0 / a
+    log_ratio = (
+        b * math.log(a)
+        + b * (b - 1.0) / 2.0 * inv_a
+        - b * (2.0 * b - 1.0) * (b - 1.0) / 12.0 * inv_a**2
+        + b**2 * (b - 1.0)**2 / 12.0 * inv_a**3
     )
-    log_term2 = (
-        math.lgamma(c)
-        + math.lgamma(4.0 / 3.0)
-        - math.lgamma(kappa + 1.0)
-        - (4.0 / 3.0) * math.log(one_minus_w)
-        - (kappa - 1.0 / 3.0) * math.log(w)
-    )
-    return math.exp(log_term2) - math.exp(log_abs_term1)
+    return math.lgamma(b) - log_ratio
+
+
+def _kappa_hypergeometric_logs(kappa: float, width: float) -> tuple[float, float]:
+    """Log of 2F1 and log of the factor weighted by (kappa*width)^(kappa-10/3).
+
+    With q=kappa*width, a=kappa-1/3 and b=4/3, Euler's integral
+    gives 2F1(a, a+b; a+1; -q) = a*q^(-a)*B_x(a,b), x=q/(1+q).
+    Evaluate the incomplete beta from whichever end is stable rather than
+    subtracting two huge hypergeometric connection terms. Compute log(x)
+    and log(1-x) separately so an x rounded to unity loses no information.
+    """
+    if width == 0.0:
+        return 0.0, -math.inf
+    if width < 0.0 or not math.isfinite(width):
+        return math.nan, math.nan
+    a = kappa - 1.0 / 3.0
+    b = 4.0 / 3.0
+    log_q = math.log(kappa) + math.log(width)
+    if log_q >= 0.0:
+        inverse_q = math.exp(-log_q)
+        log_x = -math.log1p(inverse_q)
+        log_y = -log_q + log_x
+    else:
+        q = math.exp(log_q)
+        log_y = -math.log1p(q)
+        log_x = log_q + log_y
+    x = math.exp(log_x)
+    y = math.exp(log_y)
+    if y >= (b + 1.0) / (a + b + 2.0):
+        log_cf = math.log(_beta_continued_fraction(a, b, x, y))
+        log_value = (a + b) * log_y + log_cf
+        # Combine the compensating powers algebraically:
+        # (kappa-10/3)*log(q) - (kappa+1)*log(1+q).
+        log_weighted = (a + b) * log_x - (13.0 / 3.0) * log_q + log_cf
+    else:
+        log_beta = _log_beta(a, b)
+        log_complement = (
+            b * log_y + a * log_x - log_beta
+            + math.log(_beta_continued_fraction(b, a, y, x)) - math.log(b)
+        )
+        log_factor = math.log(a) + log_beta + math.log(-math.expm1(log_complement))
+        log_value = log_factor - a * log_q
+        log_weighted = log_factor - 3.0 * log_q
+    return log_value, log_weighted
 
 
 def _kappa_log_hypergeometric(kappa: float, width: float) -> float:
-    """``log ₂F₁(κ − 1/3, κ + 1; κ + 2/3; −κ w)``.
-
-    The argument ``z = −κ w`` is never positive. A direct power series
-    alternates and loses the value to cancellation, so the evaluation uses
-    the Pfaff map ``z ↦ z/(z − 1) ∈ [0, 1)``. The transformed series has
-    non-negative terms. Near ``w = 1`` the ``1 − w`` connection formula
-    keeps the sum short. The logarithm is returned so a later compensating
-    power can restore a representable absorption coefficient.
-    """
-    z = -kappa * width
-    if z == 0.0:
-        return 0.0
-    if z > 0.0 or not math.isfinite(z):
-        return math.nan
-    w = z / (z - 1.0)
-    if w <= 0.9:
-        transformed = _positive_hypergeometric_series(
-            1.0, kappa + 1.0, kappa + 2.0 / 3.0, w
-        )
-    else:
-        transformed = _pfaff_hypergeometric_near_one(kappa, w)
-    if not math.isfinite(transformed) or transformed <= 0.0:
-        return math.nan
-    log_value = -(kappa + 1.0) * math.log1p(-z) + math.log(transformed)
-    if not math.isfinite(log_value):
-        return math.nan
-    return log_value
+    """Logarithm of the symphony hypergeometric factor."""
+    return _kappa_hypergeometric_logs(kappa, width)[0]
 
 
 def _kappa_hypergeometric(kappa: float, width: float) -> float:
-    """``₂F₁(κ − 1/3, κ + 1; κ + 2/3; −κ w)``."""
-    log_value = _kappa_log_hypergeometric(kappa, width)
-    if not math.isfinite(log_value):
-        return math.nan
-    if log_value < -_EXP_CUTOFF:
-        return 0.0
-    return math.exp(log_value)
+    """The symphony hypergeometric factor."""
+    return math.exp(_kappa_log_hypergeometric(kappa, width))
 
 
 def _kappa_log_dimensionless_emissivity(
-    x_kappa: float, sine: float, kappa: float
+    log_x: float, sine: float, kappa: float
 ) -> float:
-    log_x = math.log(x_kappa)
     log_sine = math.log(sine)
     log_n_low = (
         math.log(4.0 * math.pi)
@@ -441,27 +457,25 @@ def _kappa_log_dimensionless_emissivity(
 
 
 def _kappa_log_dimensionless_absorptivity(
-    x_kappa: float, kappa: float, width: float
+    log_x: float, kappa: float, width: float
 ) -> float:
-    log_hyp = _kappa_log_hypergeometric(kappa, width)
-    if not math.isfinite(log_hyp):
+    _, log_weighted_hyp = _kappa_hypergeometric_logs(kappa, width)
+    if not math.isfinite(log_weighted_hyp):
         return -math.inf
     # Keep the hypergeometric factor in log space through the compensating
     # power (w kappa)^{kappa - 10/3} and the high-frequency bridge.
-    log_x = math.log(x_kappa)
     log_width_kappa = math.log(width) + math.log(kappa)
     log_a_low = (
         (-2.0 / 3.0) * log_x
         + (1.0 / 6.0) * math.log(3.0)
         + math.log(10.0 / 41.0)
         + math.log(2.0 * math.pi)
-        + (kappa - 10.0 / 3.0) * log_width_kappa
         + math.log(kappa - 2.0)
         + math.log(kappa - 1.0)
         + math.log(kappa)
         - math.log(3.0 * kappa - 1.0)
         + math.lgamma(5.0 / 3.0)
-        + log_hyp
+        + log_weighted_hyp
     )
     # By the Gamma recurrence, 2 Gamma(2 + kappa/2)/(kappa + 2) - 1
     # equals Gamma(1 + kappa/2) - 1. The latter's logarithm is stable
@@ -483,17 +497,18 @@ def _kappa_log_dimensionless_absorptivity(
     return _log_bridge(log_a_low, log_a_high, exponent)
 
 
-def _kappa_frequency_ratio(
+def _kappa_log_frequency_ratio(
     nu_hz: float, b_gauss: float, sine: float, kappa: float, width: float
 ) -> tuple[float, float]:
-    nu_c = cyclotron_frequency_hz(b_gauss)
-    nu_kappa = nu_c * (width * kappa) ** 2 * sine
-    if nu_c <= 0.0 or nu_kappa <= 0.0 or not math.isfinite(nu_kappa):
-        return 0.0, 0.0
-    x_kappa = nu_hz / nu_kappa
-    if x_kappa <= 0.0 or not math.isfinite(x_kappa):
-        return 0.0, 0.0
-    return nu_c, x_kappa
+    log_nu_c = (
+        math.log(E_ESU) + math.log(b_gauss) - math.log(2.0 * math.pi)
+        - math.log(M_ELECTRON_G) - math.log(C_CM_S)
+    )
+    log_x = (
+        math.log(nu_hz) - log_nu_c - 2.0 * (math.log(width) + math.log(kappa))
+        - math.log(sine)
+    )
+    return log_nu_c, log_x
 
 
 def kappa_synchrotron_emissivity(
@@ -523,12 +538,10 @@ def kappa_synchrotron_emissivity(
     sine = max(0.0, min(1.0, sin_theta_b))
     if sine <= 0.0:
         return 0.0
-    nu_c, x_kappa = _kappa_frequency_ratio(nu_hz, b_gauss, sine, kappa, width)
-    if x_kappa <= 0.0:
-        return 0.0
-    log_j_s = _kappa_log_dimensionless_emissivity(x_kappa, sine, kappa)
+    log_nu_c, log_x = _kappa_log_frequency_ratio(nu_hz, b_gauss, sine, kappa, width)
+    log_j_s = _kappa_log_dimensionless_emissivity(log_x, sine, kappa)
     log_j_nu = (
-        math.log(n_e) + 2.0 * math.log(E_ESU) + math.log(nu_c)
+        math.log(n_e) + 2.0 * math.log(E_ESU) + log_nu_c
         - math.log(C_CM_S) + log_j_s
     )
     return _exp_kappa_coefficient(log_j_nu)
@@ -561,10 +574,8 @@ def kappa_synchrotron_absorptivity(
     sine = max(0.0, min(1.0, sin_theta_b))
     if sine <= 0.0:
         return 0.0
-    _nu_c, x_kappa = _kappa_frequency_ratio(nu_hz, b_gauss, sine, kappa, width)
-    if x_kappa <= 0.0:
-        return 0.0
-    log_a_s = _kappa_log_dimensionless_absorptivity(x_kappa, kappa, width)
+    _, log_x = _kappa_log_frequency_ratio(nu_hz, b_gauss, sine, kappa, width)
+    log_a_s = _kappa_log_dimensionless_absorptivity(log_x, kappa, width)
     log_alpha = (
         math.log(n_e) + 2.0 * math.log(E_ESU) - math.log(nu_hz)
         - math.log(M_ELECTRON_G) - math.log(C_CM_S) + log_a_s
