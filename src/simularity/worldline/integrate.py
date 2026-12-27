@@ -90,7 +90,9 @@ class WorldlineResult:
 
 
 def default_interior_margin(geometry: Geometry) -> float:
-    return 1.0e-3 * max(geometry.M, 1.0)
+    # Use the spacetime's own length scale, including for M < 1.
+    # Minkowski space alone has no intrinsic mass scale.
+    return 1.0e-3 if geometry.flat else 1.0e-3 * geometry.M
 
 
 def interior_stop_radius(

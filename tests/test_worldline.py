@@ -419,3 +419,46 @@ def test_rejects_spacelike_launch():
     geometry = Geometry(1.0, 0.0, 0.0)
     with pytest.raises(ValueError, match="timelike"):
         integrate_worldline(geometry, [0.0, 6.0, 0.0, 0.0], [0.1, 1.0, 0.0, 0.0], tau_max=1.0)
+
+
+def test_default_interior_margin_scales_with_nonzero_mass():
+    mass = 1.0e-6
+    for spin in (0.0, 0.9):
+        unit = Geometry(1.0, spin)
+        scaled = Geometry(mass, mass * spin)
+        for accelerated in (False, True):
+            assert interior_stop_radius(scaled, accelerated=accelerated) == pytest.approx(
+                mass * interior_stop_radius(unit, accelerated=accelerated),
+                rel=1e-13,
+                abs=0.0,
+            )
+
+    # Flat space has no geometric length scale, so retain its unit fallback.
+    for accelerated in (False, True):
+        assert interior_stop_radius(Geometry(0.0), accelerated=accelerated) == 1.0e-3
+    assert interior_stop_radius(
+        Geometry(mass), accelerated=False, margin=3.0e-7
+    ) == 3.0e-7
+
+
+def test_default_margin_allows_rescaled_exterior_worldline():
+    # Use a Schwarzschild radial infall with the same dimensionless radius and
+    # proper time in two mass units. No explicit margin should be necessary.
+    results = []
+    for mass in (1.0, 1.0e-6):
+        geometry = Geometry(mass)
+        observer = _observer(geometry, 6.0 * mass)
+        position, velocity, tetrad = _launch(observer)
+        result = integrate_worldline(
+            geometry,
+            position,
+            velocity,
+            tetrad=tetrad,
+            tau_max=1.0 * mass,
+            n_samples=5,
+            compute_tides=False,
+        )
+        assert result.success and result.stop == "tau_max"
+        # The KS time origin from the BL transformation can shift with mass.
+        results.append((result.position - result.position[0]) / mass)
+    np.testing.assert_allclose(results[1], results[0], rtol=1e-8, atol=1e-8)
