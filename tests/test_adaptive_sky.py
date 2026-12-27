@@ -215,7 +215,41 @@ def test_root_singular_fold_not_reported_as_finite_magnification():
     seed=ImageSeed((0,0),np.array([0.,.1]),_unit(0.,.1),(-.2,0.,.2,.2),.2,True,1.)
     roots,failures,count=refine_image_roots(trace,1,[seed],ray_budget=100)
     assert not roots
-    assert failures[(0,0)]=="singular_jacobian"
+    assert failures[(0,0)]=="singular_root"
+    assert count<=100
+
+
+
+@pytest.mark.parametrize("offset", [1e-5,-1e-5,1e-9,-1e-9])
+def test_near_fold_seed_cannot_certify_singular_target(offset):
+    from simularity.sky.roots import ImageSeed,refine_image_roots
+    def trace(keys,scale):
+        return {k:Ray(_unit(k[0],k[1]),_unit(k[0]**2,k[1]),1.,"escaped") for k in keys}
+    # Residual ~offset^2 already satisfies 1e-8; a centered Jacobian is
+    # nonzero and stable at both h and h/2, but the target is singular.
+    seed=ImageSeed((0,0),np.array([offset,.1]),_unit(0.,.1),
+                   (-.2,0.,.2,.2),.2,offset>0,1.)
+    roots,failures,count=refine_image_roots(trace,1,[seed],ray_budget=100)
+    assert not roots
+    assert failures[(0,0)] in {"root_residual","jacobian_stencil_parity","singular_root","singular_jacobian"}
+    assert count<=100
+
+
+@pytest.mark.parametrize("sign",[-1,1])
+def test_near_fold_but_resolved_image_has_finite_correct_jacobian(sign):
+    from simularity.sky.roots import ImageSeed,refine_image_roots
+    def trace(keys,scale):
+        return {k:Ray(_unit(k[0],k[1]),_unit(k[0]**2,k[1]),1.,"escaped") for k in keys}
+    x=sign*2e-4;y=.1
+    seed=ImageSeed((0,0),np.array([1.08*x,y]),_unit(x*x,y),
+                   (-.2,0.,.2,.2),.2,sign>0,1.)
+    roots,failures,count=refine_image_roots(trace,1,[seed],ray_budget=100)
+    assert not failures
+    root=roots[(0,0)]
+    expected=((1+x**4+y*y)/(1+x*x+y*y))**1.5/(2*abs(x))
+    assert root.magnification==pytest.approx(expected,rel=5e-5)
+    assert root.position[0]==pytest.approx(x,rel=5e-5)
+    assert root.positive_parity==(sign>0)
     assert count<=100
 
 
