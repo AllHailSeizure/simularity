@@ -315,3 +315,59 @@ def test_setup_detached_launch_survives_window_close(qapp, tmp_path):
     assert status["state"] == "completed", log
     assert (launched.directory / "fields.npz").is_file()
     assert status["pid"] == launched.pid
+
+
+
+def test_sequence_timeline_scrubs_with_shared_scale_and_nd(qapp, tmp_path, geodesic_archive):
+    from tests.sequence_fixture import write_sequence
+    from simularity.instruments.eye.vision import retinal_saturation_luminance
+
+    def sky(values):
+        luminance = np.asarray(values) * retinal_saturation_luminance()
+        xyz = luminance[..., None] * np.array([0.95047, 1.0, 1.08883])
+        return {"g_sky": np.ones((2, 2)), "sky_radiance_xyz": xyz}, ["physical_sky"]
+
+    path = write_sequence(tmp_path / "sequence", [
+        sky([[0.2, 0.3], [0.0, 0.1]]), sky([[0.2, 0.8], [0.0, 0.1]]),
+    ])
+    window = _window(qapp, path)
+    panel = window.load_panel
+    assert panel.timeline_slider.isEnabled()
+    assert panel.play_button.isEnabled()
+    assert panel.timeline_slider.maximum() == 1
+    assert "Frame 1 / 2" in panel.frame_label.text()
+    panel.set_instrument("flux")
+    first = panel.current_rgb.copy()
+    panel.inspector.setPlainText("old frame")
+    panel.last_inspection = object()
+    panel.timeline_slider.setValue(1)
+    second = panel.current_rgb.copy()
+    assert "Frame 2 / 2" in panel.frame_label.text()
+    assert panel.archive.config["frame_index"] == 1
+    assert panel.current_view_id == "flux"
+    assert panel.last_inspection is None and not panel.inspector.toPlainText()
+    np.testing.assert_array_equal(first[0, 0], second[0, 0])
+    assert first[0, 1, 0] < second[0, 1, 0]
+
+    panel.set_instrument("human_eye")
+    panel.set_nd(1)
+    shaded = panel.current_rgb.copy()
+    panel.timeline_slider.setValue(0)
+    np.testing.assert_array_equal(panel.current_rgb[0, 0], shaded[0, 0])
+    assert panel.nd_value() == pytest.approx(1.0)
+    panel.toggle_playback()
+    assert panel.playback_timer.isActive()
+    panel._advance_sequence()
+    assert panel.timeline_slider.value() == 1
+    assert not panel.playback_timer.isActive()
+    np.testing.assert_array_equal(panel.current_rgb, shaded)
+    panel.toggle_playback()
+    assert panel.timeline_slider.value() == 0
+    assert panel.playback_timer.isActive()
+    panel.toggle_playback()
+    assert not panel.playback_timer.isActive()
+    panel.load_path(geodesic_archive)
+    assert panel.sequence is None
+    assert not panel.timeline_slider.isEnabled()
+    assert not panel.play_button.isEnabled()
+    window.close()

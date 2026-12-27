@@ -767,7 +767,8 @@ GrmhdPlasma::GrmhdPlasma(
     double r_high_,
     double r_low_,
     double sigma_cut_,
-    double gamma_electron_
+    double gamma_electron_,
+    std::optional<GrmhdSheathCuts> sheath_
 )
     : coords(std::move(coords_)),
       grid(std::move(grid_)),
@@ -776,7 +777,8 @@ GrmhdPlasma::GrmhdPlasma(
       r_high(r_high_),
       r_low(r_low_),
       sigma_cut(sigma_cut_),
-      gamma_electron(gamma_electron_) {
+      gamma_electron(gamma_electron_),
+      sheath(sheath_) {
     validate();
 }
 
@@ -793,6 +795,18 @@ void GrmhdPlasma::validate() const {
     }
     if (geometry.flat()) {
         throw std::invalid_argument("GRMHD dumps require a Kerr geometry");
+    }
+    if (sheath) {
+        const auto& cut = *sheath;
+        require_finite_values({cut.sigma_min, cut.sigma_max, cut.polar_axis_min_rad,
+                               cut.density_floor_factor, cut.energy_floor_factor,
+                               grid.gamma}, "MAD jet-sheath cut parameters must be finite");
+        if (!(0.0 <= cut.sigma_min && cut.sigma_min < cut.sigma_max && cut.sigma_max <= 100.0)
+            || !(0.0 < cut.polar_axis_min_rad && cut.polar_axis_min_rad < kPi / 2.0)
+            || cut.density_floor_factor < 1.0 || cut.energy_floor_factor < 1.0
+            || grid.gamma <= 1.0 || gamma_electron <= 1.0 || geometry.charge != 0.0) {
+            throw std::invalid_argument("invalid MAD jet-sheath cut, heating, or geometry");
+        }
     }
     const double spin = geometry.a / geometry.M;
     if (std::fabs(spin - coords.a) > 1.0e-10) {
@@ -821,10 +835,16 @@ bool GrmhdPlasma::interpolated_primitives(
 }
 
 FluidState GrmhdPlasma::fluid_state(double x, double y, double z) const {
-    std::vector<double> primitives;
-    if (!interpolated_primitives(x, y, z, primitives)) {
+    Vec3 native{};
+    try {
+        native = grmhd_cartesian_to_native(coords, geometry, x, y, z);
+    } catch (const std::exception&) {
         return vacuum_state(x, y, z);
     }
+    if (!grid.contains_native(native[0], native[1], native[2])) {
+        return vacuum_state(x, y, z);
+    }
+    const auto primitives = grmhd_interpolate_primitives(grid, native[0], native[1], native[2]);
     const double rho = primitives[0];
     const double uu = primitives[1];
     bool finite = true;
@@ -837,12 +857,22 @@ FluidState GrmhdPlasma::fluid_state(double x, double y, double z) const {
     if (rho <= 0.0 || !finite) {
         return vacuum_state(x, y, z);
     }
-    Vec3 native{};
+    if (sheath) {
+        const auto& cut = *sheath;
+        const Vec3 spherical = grmhd_native_to_ks(coords, native[0], native[1], native[2]);
+        const double r = spherical[0];
+        const double theta = spherical[1];
+        if (!(std::isfinite(r) && r > 0.0 && theta > cut.polar_axis_min_rad
+              && theta < kPi - cut.polar_axis_min_rad
+              && rho > cut.density_floor_factor * 1.0e-5 * std::pow(r, -1.5)
+              && uu > cut.energy_floor_factor * 1.0e-7 * std::pow(r, -2.5))) {
+            return vacuum_state(x, y, z);
+        }
+    }
     Vec4 u_up{};
     Vec4 b_up{};
     double b2 = 0.0;
     try {
-        native = grmhd_cartesian_to_native(coords, geometry, x, y, z);
         grmhd_cartesian_four_vectors(
             coords, geometry, native[0], native[1], native[2], primitives.data(), u_up, b_up, b2
         );
@@ -852,7 +882,14 @@ FluidState GrmhdPlasma::fluid_state(double x, double y, double z) const {
         return vacuum_state(x, y, z);
     }
     const double sigma = grmhd_magnetization(rho, b2);
-    if (sigma > sigma_cut) {
+    bool allowed = !(sigma > sigma_cut);
+    if (sheath) {
+        const double u_t = dot4(metric(geometry, x, y, z)[0], u_up);
+        const double bernoulli = -(1.0 + grid.gamma * uu / rho) * u_t;
+        allowed = sheath->sigma_min < sigma && sigma < sheath->sigma_max
+            && std::isfinite(bernoulli) && bernoulli > 1.0;
+    }
+    if (!allowed) {
         FluidState cut = vacuum_state(x, y, z);
         cut.u_up = u_up;
         return cut;
@@ -873,8 +910,8 @@ FluidState GrmhdPlasma::fluid_state(double x, double y, double z) const {
     return fluid;
 }
 
-GrmhdMedium::GrmhdMedium(GrmhdPlasma plasma_)
-    : plasma(std::move(plasma_)), emission(plasma.geometry) {
+GrmhdMedium::GrmhdMedium(GrmhdPlasma plasma_, std::optional<KappaSynchrotronEmission> kappa_)
+    : plasma(std::move(plasma_)), emission(plasma.geometry), kappa_emission(std::move(kappa_)) {
     plasma.validate();
 }
 
@@ -885,6 +922,12 @@ FluidState GrmhdMedium::fluid_state(double x, double y, double z) const {
 TransferCoefficients GrmhdMedium::coefficients(
     const FluidState& fluid, const Vec4& k_cov, double nu_hz
 ) const {
+    if (plasma.sheath && (fluid.n_e <= 0.0 || fluid.theta_e <= 0.0)) {
+        return TransferCoefficients{0.0, 0.0};
+    }
+    if (kappa_emission) {
+        return kappa_emission->coefficients(fluid, k_cov, nu_hz);
+    }
     return emission.coefficients(fluid, k_cov, nu_hz);
 }
 
