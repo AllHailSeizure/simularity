@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
+#include <stdexcept>
 #include <string>
 
 namespace {
@@ -167,6 +169,146 @@ int main() {
             thermal_synchrotron_emissivity(nu, n_e, theta_e, b_gauss, 0.0) == 0.0,
             "vanishing pitch sine zeros the emissivity"
         );
+    }
+
+    {
+        const double inf = std::numeric_limits<double>::infinity();
+        const double n_e = 1.0e5;
+        const double theta_e = 20.0;
+        const double b_gauss = 30.0;
+        const double sine = 0.7;
+        const double frequencies[] = {4.3e10, 8.6e10, 2.3e11};
+        const double sines[] = {0.2, 0.5, 0.9};
+        const double kappas[] = {3.5, 4.0, 5.0, 7.0};
+        for (double nu : frequencies) {
+            check_rel(
+                kappa_synchrotron_emissivity(nu, n_e, theta_e, b_gauss, sine, inf),
+                thermal_synchrotron_emissivity(nu, n_e, theta_e, b_gauss, sine),
+                0.0,
+                "infinite kappa emissivity matches the thermal Maxwell-Juettner fit"
+            );
+            check_rel(
+                kappa_synchrotron_absorptivity(nu, n_e, theta_e, b_gauss, sine, inf),
+                thermal_synchrotron_absorptivity(nu, n_e, theta_e, b_gauss, sine),
+                0.0,
+                "infinite kappa absorptivity matches the thermal Kirchhoff value"
+            );
+        }
+        for (double kappa : kappas) {
+            for (double nu : frequencies) {
+                for (double pitch : sines) {
+                    const double j_nu = kappa_synchrotron_emissivity(
+                        nu, n_e, theta_e, b_gauss, pitch, kappa
+                    );
+                    const double alpha = kappa_synchrotron_absorptivity(
+                        nu, n_e, theta_e, b_gauss, pitch, kappa
+                    );
+                    check(j_nu > 0.0, "kappa emissivity is positive");
+                    check(alpha > 0.0, "kappa absorptivity is positive");
+                    const double kirchhoff = j_nu / planck_nu(nu, electron_temperature_k(theta_e));
+                    check(
+                        std::fabs(alpha - kirchhoff) > 1.0e-6 * std::max(alpha, kirchhoff),
+                        "kappa absorptivity is independent of j_nu / B_nu"
+                    );
+                }
+            }
+        }
+        bool rejected = false;
+        try {
+            kappa_synchrotron_emissivity(2.3e11, n_e, theta_e, b_gauss, sine, 3.0);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        check(rejected, "kappa = 3 is rejected");
+        rejected = false;
+        try {
+            kappa_synchrotron_absorptivity(2.3e11, n_e, theta_e, b_gauss, sine, 2.5);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        check(rejected, "kappa <= 3 is rejected");
+        const double kappa_small_width = 20.0;
+        const double width_small = 0.0445;
+        const double alpha_small = kappa_synchrotron_absorptivity(
+            2.3e11, n_e, theta_e, b_gauss, sine, kappa_small_width, width_small
+        );
+        check(alpha_small > 0.0, "kappa=20 width=0.0445 absorptivity is positive");
+        check(
+            std::isfinite(alpha_small),
+            "kappa=20 width=0.0445 absorptivity is finite"
+        );
+        // High-precision Pfaff evaluation of the symphony hypergeometric factor
+        // is 2.9977507672251627e-6; the unstabilized alternating series is O(10).
+        check_rel(
+            alpha_small,
+            6.627829027867119e-38,
+            1.0e-10,
+            "kappa=20 width=0.0445 absorptivity matches the stable hypergeometric value"
+        );
+        const double kappa_wide = 100.0;
+        const double width_wide = 20.0;
+        const double alpha_wide = kappa_synchrotron_absorptivity(
+            2.3e11, n_e, theta_e, b_gauss, sine, kappa_wide, width_wide
+        );
+        check(alpha_wide > 0.0, "kappa=100 width=20 absorptivity is positive");
+        check(
+            std::isfinite(alpha_wide),
+            "kappa=100 width=20 absorptivity is finite"
+        );
+        // High-precision evaluation keeps log 2F1 (~ -759.22) through the
+        // compensating power (w kappa)^{kappa - 10/3}; exponentiating first
+        // underflows to 0.
+        check_rel(
+            alpha_wide,
+            4.194073129919411e-14,
+            1.0e-10,
+            "kappa=100 width=20 absorptivity matches the log-space hypergeometric value"
+        );
+        // 100-digit independent evaluation of the original fitting formulae.
+        // Check the ratios to keep relative comparisons strict below 1e-30.
+        const double j_refs[] = {1.814851781245665e-65, 3.149118718203671e-69, 4.821383276008397e-75};
+        const double a_refs[] = {7.709428198668819e-13, 2.401905737849711e-13, 4.534396385678486e-14};
+        for (int i = 0; i < 3; ++i) {
+            const double j = kappa_synchrotron_emissivity(
+                frequencies[i], n_e, theta_e, b_gauss, sine, 150.0, 20.0
+            );
+            const double alpha = kappa_synchrotron_absorptivity(
+                frequencies[i], n_e, theta_e, b_gauss, sine, 150.0, 20.0
+            );
+            check_rel(j / j_refs[i], 1.0, 1.0e-10, "log-bridged kappa=150 emissivity");
+            check_rel(alpha / a_refs[i], 1.0, 1.0e-10, "log-bridged kappa=150 absorptivity");
+        }
+        check_rel(
+            kappa_synchrotron_emissivity(2.3e11, n_e, theta_e, b_gauss, sine, 200.0, 20.0)
+                / 1.181087148668738e-114,
+            1.0, 1.0e-10, "log-Gamma kappa=200 emissivity"
+        );
+        check_rel(
+            kappa_synchrotron_absorptivity(2.3e11, n_e, theta_e, b_gauss, sine, 200.0, 20.0)
+                / 4.679499298301270e-14,
+            1.0, 1.0e-10, "log-bridged kappa=200 absorptivity"
+        );
+        // The same independently evaluated cases exercise the stable
+        // incomplete-beta branch and avoid loss of 1-x when x rounds to 1.
+        struct EdgeCase {
+            double kappa;
+            double width;
+            double alpha;
+        };
+        const EdgeCase edge_cases[] = {
+            {500.0, 0.02, 1.314695193793486e-76},
+            {1000.0, 0.01, 9.389075616004727e-97},
+            {10000.0, 0.1, 3.852192104331334e-14},
+            {20.0, 1.0e16, 1.362828148171339e-38},
+            {3.5, 1.0e160, 5.169065679424731e-279},
+        };
+        for (const auto& edge : edge_cases) {
+            check_rel(
+                kappa_synchrotron_absorptivity(2.3e11, n_e, theta_e, b_gauss, sine, edge.kappa, edge.width)
+                    / edge.alpha,
+                1.0, 1.0e-10, "incomplete-beta kappa absorptivity"
+            );
+        }
     }
 
     if (g_failures != 0) {
