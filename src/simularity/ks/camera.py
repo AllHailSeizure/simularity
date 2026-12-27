@@ -29,6 +29,7 @@ from simularity.ks.charts import (
     BLEvent,
     KSEvent,
     bl_to_ks,
+    bl_embedding,
     jacobian_bl_to_ks,
     ks_to_bl,
     transform_vector_bl_to_ks,
@@ -182,6 +183,41 @@ def _static_zamo_velocity(geometry: Geometry, r: float, theta: float) -> tuple[n
     return np.array([1.0 / lapse, 0.0, 0.0, omega / lapse]), lapse, omega
 
 
+def _regular_infall_frame(geometry, r, theta, phi):
+    """Push the E=1, Lz=0 infalling ZAMO-boost frame into regular KS.
+
+    Write P=r²+a², D=2Mr-Q², B=√(DP), Σ=r²+a²cos²θ,
+    A=B²+ΔΣ. In ingoing KS, u^T=(A-DB)/(ΣΔ) and
+    u^ψ=a(D-B)/(ΣΔ). Cancel Δ analytically using
+    B-D=DΔ/(B+D); the same cancellation applies to e_r.
+    """
+    a = geometry.a
+    sine = math.sin(theta) if 0.0 < theta < math.pi else 0.0
+    cosine = math.cos(theta)
+    x, y, _, psi = bl_embedding(geometry, r, theta, phi)
+    cp, sp = math.cos(psi), math.sin(psi)
+    p = r*r + a*a
+    d = 2.0*geometry.M*r - geometry.charge**2
+    sigma = r*r + a*a*cosine*cosine
+    b = math.sqrt(d*p)
+    delta = geometry.delta(r)
+    w = math.sqrt(b*b + delta*sigma)
+    ratio = d / (sigma*(b+d))
+    ut = 1.0 + b*ratio
+    er = np.array([sine*cp, sine*sp, cosine])
+    ephi = np.array([-y, x, 0.0])
+    e_theta = np.array([(r*cp-a*sp)*cosine, (r*sp+a*cp)*cosine, -r*sine])
+    # Divide out sin θ analytically; this also gives the exact-axis limit.
+    e_phi_over_sin = np.array([-(r*sp+a*cp), r*cp-a*sp, 0.0])
+    frame = np.array([
+        np.r_[ut, -b/sigma*er - a*ratio*ephi],
+        np.r_[-w*ratio, w/sigma*er + a*ut/w*ephi],
+        np.r_[0.0, e_theta/math.sqrt(sigma)],
+        np.r_[0.0, e_phi_over_sin*math.sqrt(sigma)/w],
+    ])
+    return frame, np.array([-b/w, 0.0, 0.0]), math.sqrt(delta*sigma)/w
+
+
 class CartesianObserver:
     """Observer and camera triad in ingoing Cartesian Kerr–Schild coordinates.
 
@@ -332,16 +368,22 @@ class CartesianObserver:
                 self.geometry.M, self.geometry.a, bl.r, bl.theta, bl.phi, self.geometry.charge
             )
         self.bl_event = bl_event
-        source = Observer(self.bl_event, model, beta)
         jac = jacobian_bl_to_ks(
             self.geometry, self.bl_event.r, self.bl_event.theta, self.bl_event.phi
         )
         self.jacobian = jac
-        self.beta = np.array(source.beta, dtype=float)
-        self.stable = source.stable
-        self.frame = np.vstack(
-            [transform_vector_bl_to_ks(jac, source.frame[i]) for i in range(4)]
-        )
+        if model == "infall" and not self.geometry.flat:
+            self.frame, self.beta, self.lapse = _regular_infall_frame(
+                self.geometry, self.bl_event.r, self.bl_event.theta, self.bl_event.phi
+            )
+            self.stable = None
+        else:
+            source = Observer(self.bl_event, model, beta)
+            self.beta = np.array(source.beta, dtype=float)
+            self.stable = source.stable
+            self.frame = np.vstack(
+                [transform_vector_bl_to_ks(jac, source.frame[i]) for i in range(4)]
+            )
         self.on_axis = False
 
     def _init_axis(self, model: str, beta) -> None:
@@ -350,6 +392,15 @@ class CartesianObserver:
                 "prograde and retrograde circular orbits do not exist on the spin axis"
             )
         theta = 0.0 if self.event.z >= 0.0 else math.pi
+        if model == "infall" and not self.geometry.flat:
+            self.frame, self.beta, self.lapse = _regular_infall_frame(
+                self.geometry, self.r, theta, 0.0
+            )
+            self.stable = None
+            self.jacobian = None
+            self.bl_event = None
+            self.on_axis = True
+            return
         zamo_bl, lapse, omega = _static_zamo_velocity(self.geometry, self.r, theta)
         if omega != 0.0:
             raise RuntimeError("axisymmetric frame dragging must vanish on the spin axis")
@@ -366,22 +417,11 @@ class CartesianObserver:
         elif model == "infall":
             if self.geometry.flat:
                 raise ValueError("infall requires a black hole")
-            sigma = self.r * self.r + self.geometry.a * self.geometry.a
-            delta = self.geometry.delta(self.r)
-            q2 = self.geometry.charge * self.geometry.charge
-            speed2 = (
-                (2.0 * self.geometry.M * self.r - q2)
-                * (self.r * self.r + self.geometry.a * self.geometry.a)
-                / (sigma * delta)
-                * lapse ** 2
-            )
-            beta = (-math.sqrt(1.0 - lapse ** 2 if lapse < 0.5 else speed2), 0.0, 0.0)
         elif model == "boost":
             if beta is None:
                 raise ValueError("boost model requires beta")
         self.beta = np.asarray(beta, dtype=float)
-        gamma = 1.0 / lapse if model == "infall" else None
-        self.frame = boost(self.beta, _gamma=gamma) @ zamo
+        self.frame = boost(self.beta) @ zamo
         self.stable = None
         self.jacobian = None
         self.bl_event = None
