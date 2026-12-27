@@ -306,7 +306,7 @@ def _write_report(payload: dict) -> None:
         "  the turbulent GRMHD substructure that fills long-baseline EHT",
         "  visibilities after the first Bessel-like null.",
         "- Inclination is fixed at the fiducial 163° M87* value. Position",
-        "  angle is the camera default (image +x East, +y North) and is not",
+        "  angle is the camera default (inward camera +x West, +y North) and is not",
         "  fitted.",
         "- A single multiplicative compact-flux scale brings the zero-spacing",
         "  visibility to 0.50 Jy. Intra-site ALMA–APEX amplitudes near 1.2 Jy",
