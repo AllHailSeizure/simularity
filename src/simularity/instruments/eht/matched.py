@@ -144,7 +144,7 @@ def main(argv=None) -> int:
         "riaf_plasma": dict(PLASMA_KWARGS),
         "hardware": hardware_record(args.workers, "fresh matched renders"),
         "interpretation": (
-            "Fixed camera +x East/+y North, no position-angle fit. "
+            "Fixed inward camera +x West/+y North, no position-angle fit. "
             "Both 230 GHz models use the observed low-band u/v (wavelengths). "
             "Beam preview is not used in Fourier sampling; each model is "
             "independently normalized to the same compact flux only for "

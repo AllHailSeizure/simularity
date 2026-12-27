@@ -12,8 +12,9 @@ baseline is multiplied by ``10^9``.
 Orientation
 -----------
 The transfer camera stores row 0 at the maximum image ``+y`` and column
-index increasing with image ``+x``. This module treats image ``+x`` as
-sky East and image ``+y`` as sky North, matching the EHT CSV convention
+index increasing with image ``+x``. On the inward camera, ``+x`` is
+West and ``+y`` is North. Calibrated sky coordinates therefore reverse
+the x axis (not the stored flux array), matching the EHT CSV convention
 that ``u`` is the East baseline and ``v`` is the North baseline. A
 position-angle rotation of the model, if applied, rotates the sky
 coordinates before the Fourier sum; it does not rewrite the observed
@@ -60,13 +61,18 @@ def sky_coords_from_calibrated(image: CalibratedTransferImage) -> ImageGrid:
 
     Pixel centres follow :func:`simularity.transfer.camera.impact_parameter_grid`:
     column index increases with camera ``+x`` and row 0 is camera ``+y``.
-    The angular scale is ``(fov_m / size) × r_g / D``.
+    For the inward camera, ``+x`` maps to West, ``+y`` to North.
+    The angular scale is ``(fov_m / M_geom / size) × r_g / D``;
+    the stored width is in coordinate units, not gravitational radii.
     """
     flux = np.asarray(image.jy_per_pixel, dtype=float)
     if flux.ndim != 2 or flux.shape[0] != flux.shape[1]:
         raise ValueError("visibility sampling requires a square Jy/pixel map")
     size = int(flux.shape[0])
-    fov_m = float(image.image.fov_m)
+    geometric_mass = float(image.geometric_mass)
+    if not math.isfinite(geometric_mass) or geometric_mass <= 0.0:
+        raise ValueError("geometric mass must be finite and positive")
+    fov_m = float(image.image.fov_m) / geometric_mass
     if fov_m <= 0.0 or image.r_g_cm <= 0.0 or image.distance_cm <= 0.0:
         raise ValueError("field of view, r_g and distance must be positive")
     pixel_m = fov_m / size
@@ -74,7 +80,7 @@ def sky_coords_from_calibrated(image: CalibratedTransferImage) -> ImageGrid:
     half = 0.5 * fov_m
     edges = np.linspace(-half, half, size + 1)
     centres = 0.5 * (edges[:-1] + edges[1:])
-    x_rad = centres * scale
+    x_rad = -centres * scale
     y_rad = centres[::-1] * scale
     return ImageGrid(
         flux_jy=flux,
@@ -119,7 +125,7 @@ def rotate_sky(grid: ImageGrid, position_angle_rad: float) -> ImageGrid:
 
     The flux array is unchanged; only the coordinates that enter the
     Fourier kernel are rotated. ``position_angle_rad = 0`` leaves East
-    and North aligned with image ``+x`` and ``+y``.
+    and North coordinates unchanged.
     """
     if not math.isfinite(position_angle_rad):
         raise ValueError("position angle must be finite")

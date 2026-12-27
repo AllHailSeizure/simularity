@@ -341,6 +341,7 @@ class CalibratedTransferImage:
     mass_msun: float
     distance_cm: float
     r_g_cm: float
+    geometric_mass: float = 1.0
 
 
 def calibrate_transfer_image(
@@ -369,6 +370,7 @@ def calibrate_transfer_image(
         mass_msun=mass_msun,
         distance_cm=distance_cm,
         r_g_cm=r_g_cm,
+        geometric_mass=geometric_mass,
     )
 
 

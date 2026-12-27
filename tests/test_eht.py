@@ -305,3 +305,63 @@ def test_eht_diagnostic_bundle_keeps_exact_model_samples(tmp_path):
     for name in result["plotted_nontrivial_triangles"]:
         with Image.open(tmp_path / f"closure_{name}.png") as image:
             assert image.size == (1200, 800)
+
+
+def _calibrated_control(mass, intensity):
+    from simularity.transfer.camera import TransferImage, calibrate_transfer_image
+
+    return calibrate_transfer_image(
+        TransferImage(intensity, np.zeros_like(intensity), np.ones_like(intensity),
+                      0., 0., 1000. * mass, 40. * mass, 230e9),
+        r_g_cm=1e15, distance_cm=1e26, geometric_mass=mass, mass_msun=1e9,
+    )
+
+
+def test_calibrated_grid_invariant_under_geometric_mass_scaling():
+    from simularity.instruments.eht.visibility import sky_coords_from_calibrated
+    from simularity.instruments.eht.beam import gaussian_beam_sigma_pixels
+
+    intensity = np.array([[1., 2.], [3., 10.]]) * 1e-18
+    a, b = [sky_coords_from_calibrated(_calibrated_control(m, intensity))
+            for m in (1., 2.)]
+    assert a.fov_rad == pytest.approx(40. * 1e15 / 1e26, rel=1e-14, abs=0)
+    assert b.fov_rad == pytest.approx(a.fov_rad, rel=1e-14, abs=0)
+    np.testing.assert_allclose(b.x_rad, a.x_rad, atol=0, rtol=1e-14)
+    np.testing.assert_allclose(b.y_rad, a.y_rad, atol=0, rtol=1e-14)
+    np.testing.assert_allclose(a.flux_jy, b.flux_jy, atol=0, rtol=1e-14)
+    assert gaussian_beam_sigma_pixels(uas_to_radians(20), a.pixel_rad) == pytest.approx(
+        gaussian_beam_sigma_pixels(uas_to_radians(20), b.pixel_rad))
+    u, v = [1., 1., -2.], [.5, -2., 1.5]
+    np.testing.assert_allclose(sample_visibility_glambda(a, u, v),
+                               sample_visibility_glambda(b, u, v), atol=0, rtol=1e-13)
+
+
+def test_inward_camera_sky_handedness_and_asymmetric_visibility():
+    from simularity.ks.camera import pinhole_view
+    from simularity.ks.geometry import Geometry
+    from simularity.transfer.camera import far_field_observer
+    from simularity.instruments.eht.visibility import sky_coords_from_calibrated
+
+    camera = far_field_observer(Geometry(1., 0.), 10000., 90.)
+    frame = camera.frame[1:, 1:]
+    w = pinhole_view(0., 0.) @ frame
+    dx = pinhole_view(.01, 0.) @ frame - w
+    dy = pinhole_view(0., .01) @ frame - w
+    north = np.array([0., 0., 1.])
+    east = np.cross(north, w)
+    assert np.dot(dx, east) < 0 and np.dot(dy, north) > 0
+    intensity = np.array([[1., 2.], [3., 10.]]) * 1e-18
+    grid = sky_coords_from_calibrated(_calibrated_control(1., intensity))
+    # East positive on camera left; north positive on the upper row.
+    assert grid.x_rad[0] > 0 > grid.x_rad[-1]
+    assert grid.y_rad[0] > 0 > grid.y_rad[-1]
+    xy = np.array([[1, 1], [-1, 1], [1, -1], [-1, -1]]) * 1e-10
+    u, v = np.array([1., 1., -2.]), np.array([.5, -2., 1.5])
+    expected = np.exp(-2j * np.pi * 1e9 * (u[:, None] * xy[:, 0] + v[:, None] * xy[:, 1])) @ grid.flux_jy.ravel()
+    actual = sample_visibility_glambda(grid, u, v)
+    np.testing.assert_allclose(actual, expected, atol=0, rtol=1e-13)
+    assert np.angle(np.prod(actual)) == pytest.approx(np.angle(np.prod(expected)))
+    # A generic east-positive array still has increasing East with columns.
+    generic = image_grid_from_arrays(grid.flux_jy, pixel_rad=grid.pixel_rad)
+    assert generic.x_rad[0] < generic.x_rad[-1]
+    assert not np.isclose(np.angle(np.prod(actual)), np.angle(np.prod(sample_visibility_glambda(generic, u, v))))

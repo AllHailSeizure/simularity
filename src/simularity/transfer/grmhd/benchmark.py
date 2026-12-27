@@ -23,7 +23,7 @@ West–East and North–South. Simularity stores Stokes I with array row 0
 at image ``+y`` and column 0 at image ``−x``. Image ``+x`` follows the
 camera ``+e_φ`` axis and image ``+y`` follows ``−e_θ``, so at
 ``φ_cam = 0`` the ``+y`` axis points toward the projected spin axis
-(North) and ``+x`` points East. The paper spin is ``a_* = 0.9375``; the
+(North) and ``+x`` points West. The paper spin is ``a_* = 0.9375``; the
 dump filename and header round that value to ``0.94``. Geometry loaded
 from a dump uses the header spin.
 """
@@ -144,7 +144,7 @@ class IpoleSampleDumpBenchmark:
             "the black-hole spin axis. Pixels are cell-centred on a square FOV "
             "with equal West–East and North–South extent. Simularity stores "
             "Stokes I with row 0 at image +y and column 0 at image −x; image +x "
-            "follows camera +e_φ (East at φ_cam = 0) and image +y follows −e_θ "
+            "follows camera +e_φ (West at φ_cam = 0) and image +y follows −e_θ "
             "(North). Scalar/unpolarized transfer matches the §3.3 ~0.50 Jy "
             "anchor and ipole -unpol; M_unit stays frozen at 1.672e26 g."
         )
