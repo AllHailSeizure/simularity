@@ -492,7 +492,7 @@ def write_markdown(payload: dict, path: Path, root: Path) -> None:
             "",
         ]
     )
-    path.write_text("\n".join(lines) + "\n")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def _json_ready(value):
@@ -658,7 +658,7 @@ def run_suite(
     }
     json_path = report_dir / "m5_thin_disc.json"
     md_path = report_dir / "m5_thin_disc.md"
-    json_path.write_text(json.dumps(_json_ready(payload), indent=2) + "\n")
+    json_path.write_text(json.dumps(_json_ready(payload), indent=2) + "\n", encoding="utf-8")
     write_markdown(payload, md_path, root)
     payload["report_json"] = str(json_path)
     payload["report_md"] = str(md_path)

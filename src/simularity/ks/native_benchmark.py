@@ -60,7 +60,7 @@ def load_historical_cartesian_timing(path: Path | None = None) -> dict | None:
     target = HISTORICAL_M3_JSON if path is None else path
     if not target.is_file():
         return None
-    return json.loads(target.read_text())
+    return json.loads(target.read_text(encoding="utf-8"))
 
 
 def historical_cartesian_summary(payload: dict | None) -> dict:
@@ -736,8 +736,8 @@ def run_native_benchmark(
 def write_reports(payload: dict, markdown: Path, json_path: Path) -> None:
     markdown.parent.mkdir(parents=True, exist_ok=True)
     json_path.parent.mkdir(parents=True, exist_ok=True)
-    markdown.write_text(write_markdown(payload))
-    json_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    markdown.write_text(write_markdown(payload), encoding="utf-8")
+    json_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:

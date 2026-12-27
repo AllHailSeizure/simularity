@@ -345,3 +345,20 @@ def test_parse_manifest_json_round_trip():
     manifest = build_manifest(FIELD_CATALOG["geodesic"], capabilities=["geodesic"])
     parsed = parse_manifest_json(json.dumps(manifest))
     assert parsed == manifest
+
+
+def test_schema_text_uses_universal_newlines_but_bytes_remain_verbatim(tmp_path, monkeypatch):
+    import simularity.schemas as schemas
+
+    # An installed resource or alternate checkout can use CRLF. The text
+    # helper follows pathlib.read_text's newline contract while the byte
+    # helper remains useful to consumers verifying original resource bytes.
+    raw = b'{\r\n  "type": "object"\r\n}\r\n'
+    (tmp_path / schemas.MANIFEST_V1_SCHEMA_NAME).write_bytes(raw)
+    (tmp_path / schemas.SEQUENCE_V1_SCHEMA_NAME).write_bytes(raw)
+    monkeypatch.setattr(schemas, "files", lambda _: tmp_path)
+    assert schemas.manifest_schema_bytes() == raw
+    assert schemas.sequence_schema_bytes() == raw
+    expected = '{\n  "type": "object"\n}\n'
+    assert schemas.manifest_schema_text() == expected
+    assert schemas.sequence_schema_text() == expected
