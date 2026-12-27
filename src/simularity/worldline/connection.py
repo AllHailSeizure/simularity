@@ -50,12 +50,25 @@ def covariant_derivative_along(
     z: float,
     direction: np.ndarray,
     vector: np.ndarray,
+    *,
+    component_derivative: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Coordinate components of ``∇_direction vector``."""
+    """Coordinate components of ``∇_direction vector``.
+
+    Supply the directional derivative of the coordinate components
+    (X^a ∂_a V^μ) for a varying field. If omitted, the vector components
+    are assumed locally constant and only the connection term is returned.
+    """
     gamma = christoffel(geometry, x, y, z)
     direction = np.asarray(direction, dtype=float)
     vector = np.asarray(vector, dtype=float)
-    return np.einsum("mab,a,b->m", gamma, direction, vector)
+    result = np.einsum("mab,a,b->m", gamma, direction, vector)
+    if component_derivative is not None:
+        derivative = np.asarray(component_derivative, dtype=float)
+        if derivative.shape != (4,) or not np.isfinite(derivative).all():
+            raise ValueError("component derivative must have four finite components")
+        result += derivative
+    return result
 
 
 def _local_geometric_length(geometry: Geometry, x: float, y: float, z: float) -> float:
@@ -266,7 +279,11 @@ def killing_yano_covariant(geometry: Geometry, x: float, y: float, z: float) -> 
 
 
 def marck_vector(geometry: Geometry, position, four_velocity) -> np.ndarray:
-    """Parallel-transported Marck vector ``L^μ = f^μ_ν u^ν``."""
+    """Marck vector ``L^μ = f^μ_ν u^ν``.
+
+    Parallel transported on a geodesic; for accelerated motion its
+    covariant derivative is ``f^μ_ν a^ν``.
+    """
     _, x, y, z = _as_position(position)
     u = np.asarray(four_velocity, dtype=float)
     if u.shape != (4,):
@@ -276,7 +293,7 @@ def marck_vector(geometry: Geometry, position, four_velocity) -> np.ndarray:
 
 
 def carter_constant(geometry: Geometry, position, four_velocity) -> float:
-    """Carter constant ``K = f_{μα} f^α_ν u^μ u^ν = L_μ L^μ``."""
+    """Carter constant ``K = f_{αμ} f^α_ν u^μ u^ν = L_μ L^μ``."""
     _, x, y, z = _as_position(position)
     u = np.asarray(four_velocity, dtype=float)
     ginv = inverse_metric(geometry, x, y, z)

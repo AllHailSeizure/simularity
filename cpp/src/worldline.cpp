@@ -42,7 +42,7 @@ Dop853Result integrate_worldline_segment(
     if (state0.size() != kWorldlineStateSize || !std::all_of(state0.begin(), state0.end(), [](double x){return std::isfinite(x);})) {
         throw std::invalid_argument("worldline packed state must have 20 finite components");
     }
-    if (!(stop_radius > 0.0) || !std::isfinite(stop_radius)) throw std::invalid_argument("worldline stop radius must be positive and finite");
+    if ((!geometry.flat() && !(stop_radius > 0.0)) || stop_radius < 0.0 || !std::isfinite(stop_radius)) throw std::invalid_argument("worldline stop radius must be positive and finite");
     const OdeRhs rhs = [&](double tau, const double* state, double* out) {
         const Vec4 pos = vec_at(state, 0), mom = vec_at(state, 4);
         Mat4 g{}, ginv{};
@@ -74,7 +74,8 @@ Dop853Result integrate_worldline_segment(
     radius.terminal = true;
     radius.direction = -1.0;
     radius.fn = [&](double, const double* state) { return kerr_radius(state[1], state[2], state[3], geometry.a)-stop_radius; };
-    std::vector<EventSpec> events{radius};
+    std::vector<EventSpec> events;
+    if (!geometry.flat()) events.push_back(radius);
     if (watch_activation) {
         EventSpec activation;
         activation.name = "activation";
