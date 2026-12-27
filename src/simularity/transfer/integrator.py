@@ -295,7 +295,7 @@ def integrate_ray(
     """Trace one camera ray backward and accumulate ``(τ, ℐ)`` in one pass."""
     from simularity.transfer.grmhd.medium import GrmhdMedium
 
-    if type(medium) is GrmhdMedium:
+    if isinstance(medium, GrmhdMedium):
         if grmhd_custom_emission(medium) or observer is None:
             backend = BACKEND_PYTHON
         else:

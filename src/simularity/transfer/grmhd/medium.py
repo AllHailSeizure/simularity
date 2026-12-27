@@ -114,6 +114,16 @@ class GrmhdPlasma:
             self.dump.primitives, self.dump.startx, self.dump.dx, x1, x2, x3
         )
 
+    def _preflight_emission(
+        self, x1: float, x2: float, x3: float, rho: float, uu: float
+    ) -> bool:
+        return True
+
+    def _emission_allowed(
+        self, x: float, y: float, z: float, rho: float, uu: float, u_up: np.ndarray, b2: float
+    ) -> bool:
+        return magnetization(rho, b2) <= self.sigma_cut
+
     def fluid_state(self, x: float, y: float, z: float) -> FluidState:
         primitives = self.interpolated_primitives(x, y, z)
         if primitives is None:
@@ -123,6 +133,8 @@ class GrmhdPlasma:
         if rho <= 0.0 or not np.all(np.isfinite(primitives)):
             return self._vacuum(x, y, z)
         x1, x2, x3 = self.native_coordinates(x, y, z)
+        if not self._preflight_emission(x1, x2, x3, rho, uu):
+            return self._vacuum(x, y, z)
         try:
             u_up, b_up, b2 = cartesian_four_vectors(
                 self.dump.coords, self.geometry, x1, x2, x3, primitives
@@ -131,8 +143,7 @@ class GrmhdPlasma:
             b_up = _project_orthogonal(self.geometry, x, y, z, b_up, u_up)
         except (ValueError, np.linalg.LinAlgError):
             return self._vacuum(x, y, z)
-        sigma = magnetization(rho, b2)
-        if sigma > self.sigma_cut:
+        if not self._emission_allowed(x, y, z, rho, uu, u_up, b2):
             return FluidState(x, y, z, u_up, n_e=0.0, theta_e=0.0, b_up=np.zeros(4))
         n_e = self.units.electron_density(rho)
         beta = plasma_beta(uu, b2, self.dump.gamma)
