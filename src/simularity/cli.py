@@ -68,6 +68,15 @@ def _parser():
     physics.add_argument(
         "--disc", action=argparse.BooleanOptionalAction, help="enable thin-disc tracing (default: off)"
     )
+    assemble = commands.add_parser("assemble", help="export a completed sequence as PNG frames")
+    assemble.add_argument("--sequence-dir", type=Path, required=True, help="completed sequence directory")
+    assemble.add_argument("--output-dir", type=Path, default=Path.cwd() / "sequence_frames",
+                          help="new PNG output directory")
+    assemble.add_argument("--view", required=True, help="instrument or diagnostic view ID")
+    assemble.add_argument("--nd", type=float, default=0.0, help="fixed neutral density for all frames")
+    assemble.add_argument("--exposure", type=float, default=1.0, help="fixed eye exposure for all frames")
+    assemble.add_argument("--video", type=Path, help="optional new .mp4 or .webm via ffmpeg")
+    assemble.add_argument("--fps", type=float, default=24.0, help="video frames per second")
     view = commands.add_parser("view", help="open the desktop viewer")
     view.add_argument(
         "path",
@@ -189,6 +198,17 @@ def _run(config, directory):
 def main(argv=None):
     parser = _parser()
     parsed = parser.parse_args(argv)
+    if parsed.command == "assemble":
+        from simularity.viewer.sequence import assemble_sequence
+        try:
+            paths = assemble_sequence(
+                parsed.sequence_dir, parsed.output_dir, view_id=parsed.view,
+                nd=parsed.nd, exposure=parsed.exposure, video=parsed.video, fps=parsed.fps,
+            )
+        except (ValueError, OSError, RuntimeError) as exc:
+            parser.error(str(exc))
+        print(f"Exported {len(paths)} PNG frames to {paths[0].parent}")
+        return 0
     if parsed.command == "view":
         try:
             from simularity.viewer.qt import run_view
