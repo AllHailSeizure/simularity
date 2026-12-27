@@ -161,3 +161,119 @@ def test_render_and_single_ray_respect_jet_mask_under_native_alias():
         nu_obs_hz=230e9, backend="native", workers=1,
     )
     np.testing.assert_array_equal(image.intensity_nu, np.zeros((1, 1)))
+
+
+def test_reference_fluid_state_maps_native_coordinates_once(monkeypatch):
+    plasma = MadJetSheathPlasma(make_dump(system="fmks"), GEOMETRY)
+    original = plasma.native_coordinates
+    position = native_to_cartesian(plasma.dump.coords, plasma.geometry, *NATIVE_POINT)
+    expected = plasma.fluid_state(*position)
+    calls = []
+
+    def count(*xyz):
+        calls.append(xyz)
+        return original(*xyz)
+
+    monkeypatch.setattr(plasma, "native_coordinates", count)
+    observed = plasma.fluid_state(*position)
+    assert len(calls) == 1
+    assert observed.n_e == expected.n_e and observed.theta_e == expected.theta_e
+    np.testing.assert_array_equal(observed.u_up, expected.u_up)
+    np.testing.assert_array_equal(observed.b_up, expected.b_up)
+
+    # Public custom interpolation overrides must still take effect.
+    monkeypatch.setattr(plasma, "interpolated_primitives", lambda *xyz: None)
+    assert_dark(plasma.fluid_state(*position))
+
+
+def _native_mad_or_skip():
+    from simularity.ks.backend import native_module
+    try:
+        native = native_module()
+    except ImportError:
+        pytest.skip("native extension required")
+    assert hasattr(native, "GrmhdSheathCuts"), "rebuild the native extension for MAD sheath support"
+    return native
+
+
+@pytest.mark.parametrize("system", ["mks", "fmks"])
+@pytest.mark.parametrize("fields,cuts,native_point,selected", [
+    ({}, {}, NATIVE_POINT, True),
+    ({"uu": .001, "radial_u": 0.0}, {}, NATIVE_POINT, False),
+    ({"radial_b": .005}, {}, NATIVE_POINT, False),
+    ({"radial_b": 1.0}, {}, NATIVE_POINT, False),
+    ({}, {"sigma_max": 2.0}, NATIVE_POINT, False),
+    ({}, {"sigma_min": 5.0}, NATIVE_POINT, False),
+    ({"rho": .5 * V3_DENSITY_FLOOR * RADIUS**(-1.5)}, {}, NATIVE_POINT, False),
+    ({"uu": .5 * V3_ENERGY_FLOOR * RADIUS**(-2.5)}, {}, NATIVE_POINT, False),
+    ({}, {}, (math.log(RADIUS), .0001, .7), False),
+    ({}, {}, (math.log(RADIUS), .9999, .7), False),
+    ({}, {}, (math.log(2000.), .1, .7), False),
+])
+def test_native_sheath_field_and_mask_parity(system, fields, cuts, native_point, selected):
+    _native_mad_or_skip()
+    plasma = MadJetSheathPlasma(make_dump(system=system, **fields), GEOMETRY, **cuts)
+    medium = MadJetSheathMedium(plasma)
+    xyz = native_to_cartesian(plasma.dump.coords, GEOMETRY, *native_point)
+    ref = medium.fluid_state(*xyz)
+    cpp = native_grmhd_medium(medium).fluid_state(*xyz)
+    assert (ref.n_e > 0.0) == selected
+    assert (cpp["n_e"] > 0.0) == selected
+    if not selected:
+        assert cpp["n_e"] == cpp["theta_e"] == 0.0
+        np.testing.assert_array_equal(cpp["b_up"], np.zeros(4))
+    else:
+        assert cpp["n_e"] == pytest.approx(ref.n_e, rel=1e-12, abs=0.)
+        assert cpp["theta_e"] == pytest.approx(ref.theta_e, rel=1e-11, abs=0.)
+    np.testing.assert_allclose(cpp["u_up"], ref.u_up, rtol=1e-10, atol=1e-12)
+    np.testing.assert_allclose(cpp["b_up"], ref.b_up, rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.parametrize("frequency", [43e9, 86e9, 230e9])
+@pytest.mark.parametrize("kappa", [None, 3.5, math.inf])
+def test_native_sheath_frequency_image_parity(frequency, kappa):
+    _native_mad_or_skip()
+    from simularity.transfer.camera import far_field_observer, render_medium_image
+    from simularity.transfer.synchrotron import KappaSynchrotronEmission
+
+    plasma = MadJetSheathPlasma(make_dump(), GEOMETRY, m_unit_g=1e24)
+    emission = None if kappa is None else KappaSynchrotronEmission(GEOMETRY, kappa)
+    medium = MadJetSheathMedium(plasma, emission=emission)
+    assert resolve_grmhd_backend("native", medium) == "cpp"
+    observer = far_field_observer(GEOMETRY, 100., 30.)
+    kwargs = dict(size=2, fov_m=14., r_g_cm=plasma.units.r_g_cm,
+                  distance_cm=1e25, nu_obs_hz=frequency, n_sub=2, workers=1)
+    ref = render_medium_image(observer, medium, backend="python", **kwargs)
+    out = render_medium_image(observer, medium, backend="native", **kwargs)
+    assert ref.intensity_nu.max() > 0.0 and ref.optical_depth.max() > 0.0
+    np.testing.assert_allclose(out.intensity_nu, ref.intensity_nu, rtol=1e-5, atol=0.)
+    np.testing.assert_allclose(out.optical_depth, ref.optical_depth, rtol=1e-5, atol=0.)
+    assert out.flux_jy == pytest.approx(ref.flux_jy, rel=1e-5, abs=0.)
+
+
+def test_native_sheath_kappa_mask_dark_and_does_not_dispatch_subclasses():
+    _native_mad_or_skip()
+    from simularity.transfer.camera import far_field_observer, render_medium_image
+    from simularity.transfer.synchrotron import KappaSynchrotronEmission
+
+    plasma = MadJetSheathPlasma(make_dump(radial_b=20.0), GEOMETRY)
+    emission = KappaSynchrotronEmission(GEOMETRY, 3.5, 20.)
+    medium = MadJetSheathMedium(plasma, emission=emission)
+    observer = far_field_observer(GEOMETRY, 100., 30.)
+    image = render_medium_image(observer, medium, size=1, fov_m=2.,
+        r_g_cm=plasma.units.r_g_cm, distance_cm=1e25, nu_obs_hz=43e9, backend="native", workers=1)
+    np.testing.assert_array_equal(image.intensity_nu, np.zeros((1, 1)))
+    np.testing.assert_array_equal(image.optical_depth, np.zeros((1, 1)))
+
+    class CustomMedium(MadJetSheathMedium):
+        pass
+
+    class CustomPlasma(MadJetSheathPlasma):
+        pass
+
+    for custom in (CustomMedium(plasma, emission=emission),
+                   MadJetSheathMedium(CustomPlasma(make_dump(), GEOMETRY), emission=emission),
+                   GrmhdMedium(plasma, emission=emission)):
+        assert resolve_grmhd_backend("native", custom) == "python"
+        with pytest.raises(ValueError, match="requires Python transfer"):
+            native_grmhd_medium(custom)
