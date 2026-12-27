@@ -148,4 +148,14 @@ def format_inspection(inspection) -> str:
         f"energy_drift: {inspection.energy_drift}",
         f"angular_momentum_drift: {inspection.angular_momentum_drift}",
     ]
+    transfer = inspection.metadata.get("transfer_retrace")
+    if transfer is not None:
+        lines.append(f"transfer replay: {transfer['status']}")
+        if "reason" in transfer:
+            lines.append(transfer["reason"])
+        for name in ("specific_intensity_cgs", "optical_depth"):
+            if name in transfer:
+                lines.append(f"{name}: replayed {transfer[name]}, archived {inspection.archive_values.get(name)}")
+        if "history_scope" in transfer:
+            lines.append("Ray history is geometric; transfer may stop at the optical-depth cutoff.")
     return "\n".join(lines)
