@@ -57,6 +57,11 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
 
+      - name: Install offscreen Qt runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
+
       - name: Install dependencies
         run: python3 -m pip install -r requirements.txt pytest scikit-build-core pybind11
 
