@@ -33,7 +33,7 @@ from simularity.instruments.eye.cie import (
     photopic_luminous_efficiency,
     scotopic_luminous_efficiency,
 )
-from simularity.manifest import load_archive, write_archive
+from simularity.manifest import ManifestError, load_archive, write_archive
 
 
 def _config(**overrides):
@@ -377,3 +377,54 @@ def test_eye_camera_does_not_use_distant_observer_flux_bridge():
     source = open(camera.__file__, encoding="utf-8").read()
     assert "simularity.xmm" not in source
     assert "luminosity_distance" not in source
+
+
+@pytest.mark.parametrize("glare", [False, True])
+def test_combined_eye_archive_occludes_sky_before_glare(tmp_path, glare):
+    arrays = _disc_arrays()
+    arrays["hit"][:, 2:] = False
+    # A dark hit still blocks the background, even if no emission is resolved.
+    arrays["surface_radiance_xyz"] = np.full((4, 4, 3), [4., 3., 2.])
+    arrays["surface_radiance_xyz"][:, 1] = 0.
+    arrays["g"][:, 1] = 0.
+    arrays["g_sky"] = np.ones((4, 4))
+    sky = np.full((4, 4, 3), [8., 12., 5.])
+    arrays["sky_radiance_xyz"] = sky
+    path = tmp_path / "combined.npz"
+    write_archive(
+        path, arrays, _config(), capabilities=["thin_disc", "physical_sky"],
+        physical_scale={"sky_catalog": {"name": "fixture"}, "sky_map": {"name": "uniform"}},
+    )
+    loaded = load_archive(path)
+    controls = {"nd": 1, "exposure": 2., "glare": glare}
+    actual = observe_archive(loaded, **controls)
+    composite = sky.copy()
+    composite[:, 0] = [4., 3., 2.]
+    composite[:, 1] = 0.
+    expected = observe_sky(composite, fov=math.radians(60.), **controls)
+    assert actual.xyz == pytest.approx(expected.xyz)
+    assert actual.luminance_photopic == pytest.approx(expected.luminance_photopic)
+    assert actual.luminance_scotopic == pytest.approx(expected.luminance_scotopic)
+    assert actual.rgb == pytest.approx(expected.rgb)
+    assert np.all(np.isnan(actual.bolometric_radiance))
+    assert np.array_equal(loaded.arrays["sky_radiance_xyz"], sky)
+
+
+def test_loaded_combined_eye_archive_requires_geometric_mask(tmp_path):
+    arrays = _disc_arrays()
+    arrays["surface_radiance_xyz"] = np.zeros((4, 4, 3))
+    arrays["sky_radiance_xyz"] = np.ones((4, 4, 3))
+    arrays["g_sky"] = np.ones((4, 4))
+    path = tmp_path / "combined.npz"
+    write_archive(
+        path, arrays, _config(), capabilities=["thin_disc", "physical_sky"],
+        physical_scale={"sky_catalog": {"name": "fixture"}, "sky_map": {"name": "uniform"}},
+    )
+    loaded = load_archive(path)
+    # A directly supplied LoadedArchive must not silently become sky-only.
+    del loaded.arrays["hit"]
+    with pytest.raises(ManifestError, match="hit"):
+        observe_archive(loaded)
+    loaded.arrays["hit"] = np.ones((1, 4), dtype=bool)
+    with pytest.raises(ManifestError, match="hit"):
+        observe_archive(loaded)
