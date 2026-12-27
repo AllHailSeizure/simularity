@@ -680,12 +680,34 @@ def inspect_pixel(
     provenance = retrace_verification(config, current_identity)
     if is_sequence_frame(config) and config.get("provenance") != current_identity["provenance"]:
         provenance = "unverified"
-    if not _parity_ok(archive_values, inspection_values):
+    transfer = None
+    if "volumetric_synchrotron" in loaded.capabilities:
+        from simularity.viewer.volumetric import retrace_volume_pixel
+
+        size = config.get("size")
+        if type(size) is not int or image_shape(loaded) != (size, size):
+            transfer = {"status": "unverified", "reason": "archive shape differs from the saved transfer grid"}
+        else:
+            transfer = retrace_volume_pixel(config, camera, column, row_index)
+        if transfer["status"] == "replayed":
+            # Intensity and tau can be many orders of magnitude below one;
+            # an absolute 1e-10 floor would falsely certify near-zero values.
+            keys = ("specific_intensity_cgs", "optical_depth")
+            transfer["status"] = "matched" if all(
+                key in archive_values and math.isclose(
+                    transfer[key], float(archive_values[key]), rel_tol=_PARITY_RTOL, abs_tol=0.0
+                )
+                for key in keys
+            ) else "mismatch"
+    if not _parity_ok(archive_values, inspection_values) or (
+        transfer is not None and transfer["status"] == "mismatch"
+    ):
         verification = "mismatch"
-    elif "volumetric_synchrotron" in loaded.capabilities:
-        # This inspector re-traces the ray geometry, not the radiative
-        # transfer and optical-depth termination; never certify untested
-        # GRMHD intensities by matching only the camera and solver identity.
+    elif transfer is not None and transfer["status"] != "matched":
+        verification = "unverified"
+    elif "physical_sky" in loaded.capabilities:
+        # The pixel's integrated radiance depends on the finite footprint and
+        # catalogue, not just the centre ray's frequency shift and direction.
         verification = "unverified"
     else:
         verification = provenance
@@ -721,5 +743,6 @@ def inspect_pixel(
             "atol": atol,
             "disc": disc is not None,
             "image_shape": image_shape(loaded),
+            **({"transfer_retrace": transfer} if transfer is not None else {}),
         },
     )
