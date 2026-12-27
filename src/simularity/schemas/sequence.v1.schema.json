@@ -48,11 +48,18 @@
       }
     },
     "sky": {
+      "description": "Render-ready physical sky uses local SIMSKY binary catalog and linear Rec.709 ICRS equirectangular EXR paths; optional pins verify exact file SHA-256. A non-pinned-NASA EXR must explicitly declare map_star_subtracted true. The refinement settings are bounded and optional.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "catalog": { "type": "string", "minLength": 1 },
-        "map": { "type": "string", "minLength": 1 }
+        "map": { "type": "string", "minLength": 1 },
+        "catalog_sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
+        "map_sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
+        "map_star_subtracted": { "type": "boolean" },
+        "max_refinement_depth": { "type": "integer", "minimum": 0, "maximum": 12 },
+        "refinement_distortion": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
+        "refinement_ray_budget": { "type": "integer", "minimum": 1 }
       }
     },
     "grmhd": {

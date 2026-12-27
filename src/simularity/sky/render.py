@@ -337,6 +337,10 @@ def render_traced_sky(
         "lens": "traced", "corner_sky": corner_sky, "centre_sky": centre_sky,
         "ra_deg": ra, "dec_deg": dec, "g_sky": g,
         "ray_class": classes[:n].reshape(size, size),
+        # Preserve native angles from the same centre rays rather than
+        # reconstructing them from unit vectors (which loses polar azimuth).
+        "theta": np.where(valid[:n], theta[:n], np.nan).reshape(size, size),
+        "phi": np.where(valid[:n], phi[:n], np.nan).reshape(size, size),
         "corner_ray_class": classes[n:].reshape(size+1, size+1),
         "centre_valid": centre_valid, "star_valid": star_valid,
         "background_xyz": background, "star_intensity": star_intensity,

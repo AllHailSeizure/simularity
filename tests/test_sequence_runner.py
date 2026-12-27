@@ -318,7 +318,7 @@ def test_grmhd_time_mismatch_is_rejected(tmp_path):
         run_sequence(sequence, tmp_path / "out", render_settings={**TINY, "yaw": 0})
 
 
-def test_unsupported_sky_override_fails_explicitly(tmp_path):
+def test_incomplete_sky_override_fails_explicitly(tmp_path):
     sequence = spin_sweep([0.0], sky={"catalog": "example"})
     with pytest.raises(SequenceError, match="physical-sky overrides"):
         run_sequence(sequence, tmp_path, render_settings=TINY)

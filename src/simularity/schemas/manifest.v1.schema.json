@@ -105,7 +105,19 @@
     },
     "physical_sky": {
       "g_sky": { "units": "dimensionless", "color_space": null },
-      "sky_radiance_xyz": { "units": "cd m^-2", "color_space": "CIE_1931_XYZ" }
+      "sky_radiance_xyz": { "units": "cd m^-2", "color_space": "CIE_1931_XYZ" },
+      "sky_background_xyz": { "units": "cd m^-2", "color_space": "CIE_1931_XYZ", "optional": true },
+      "sky_star_xyz": { "units": "cd m^-2", "color_space": "CIE_1931_XYZ", "optional": true },
+      "sky_observed_omega": { "units": "sr", "color_space": null, "optional": true },
+      "sky_source_omega": { "units": "sr", "color_space": null, "optional": true },
+      "sky_star_coverage": { "units": "dimensionless", "color_space": null, "optional": true },
+      "sky_resolved_star_omega": { "units": "sr", "color_space": null, "optional": true },
+      "sky_captured_star_omega": { "units": "sr", "color_space": null, "optional": true },
+      "sky_unresolved_star_omega": { "units": "sr", "color_space": null, "optional": true },
+      "sky_adaptive_ray_count": { "units": "count", "color_space": null, "optional": true },
+      "sky_adaptive_leaf_count": { "units": "count", "color_space": null, "optional": true },
+      "sky_stellar_temperature_fallback_count": { "units": "count", "color_space": null, "optional": true },
+      "sky_unresolved_critical_star_indices": { "units": "index", "color_space": null, "optional": true }
     }
   },
   "x-simularity-config-keys": [

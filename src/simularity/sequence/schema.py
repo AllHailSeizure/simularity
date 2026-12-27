@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import math
+import re
+from pathlib import Path
 from typing import Any, Mapping
 
 from simularity.schemas import load_sequence_schema
@@ -20,7 +22,9 @@ TETRAD_KEYS = ("u_ks", "e1_ks", "e2_ks", "e3_ks")
 COORDINATE_KEYS = ("T", "x", "y", "z")
 SCENE_KEYS = ("M", "spin", "charge", "disc", "sky", "grmhd")
 DISC_KEYS = ("enabled", "r_out")
-SKY_KEYS = ("catalog", "map")
+SKY_KEYS = ("catalog", "map", "catalog_sha256", "map_sha256",
+            "map_star_subtracted", "max_refinement_depth",
+            "refinement_distortion", "refinement_ray_budget")
 GRMHD_CALIBRATION_KEYS = (
     "mass_msun", "distance_pc", "m_unit_g", "freq_hz",
     "r_high", "r_low", "sigma_cut",
@@ -82,13 +86,34 @@ def _validate_sky(sky: Any) -> dict[str, Any]:
     payload = _require_object(sky, "scene.sky")
     _reject_unknown(payload, SKY_KEYS, "scene.sky")
     validated: dict[str, Any] = {}
-    for key in SKY_KEYS:
-        if key not in payload:
-            continue
-        value = payload[key]
-        if not isinstance(value, str) or not value:
-            raise SequenceError(f"scene.sky.{key} must be a non-empty string")
-        validated[key] = value
+    for key in ("catalog", "map"):
+        if key in payload:
+            value = payload[key]
+            if not isinstance(value, str) or not value:
+                raise SequenceError(f"scene.sky.{key} must be a non-empty string")
+            validated[key] = value
+    for key in ("catalog_sha256", "map_sha256"):
+        if key in payload:
+            value = payload[key]
+            if not isinstance(value, str) or re.fullmatch(r"[0-9a-fA-F]{64}", value) is None:
+                raise SequenceError(f"scene.sky.{key} must be a SHA-256 hex digest")
+            validated[key] = value
+    if "map_star_subtracted" in payload:
+        if type(payload["map_star_subtracted"]) is not bool:
+            raise SequenceError("scene.sky.map_star_subtracted must be a boolean")
+        validated["map_star_subtracted"] = payload["map_star_subtracted"]
+    for key, lower, upper in (("max_refinement_depth", 0, 12),
+                              ("refinement_ray_budget", 1, None)):
+        if key in payload:
+            value = payload[key]
+            if type(value) is not int or value < lower or (upper is not None and value > upper):
+                raise SequenceError(f"scene.sky.{key} is outside its integer bounds")
+            validated[key] = value
+    if "refinement_distortion" in payload:
+        value = _finite_number(payload["refinement_distortion"], "scene.sky.refinement_distortion")
+        if not 0.0 < value < 1.0:
+            raise SequenceError("scene.sky.refinement_distortion must be in (0, 1)")
+        validated["refinement_distortion"] = value
     return validated
 
 
@@ -184,3 +209,17 @@ def parse_sequence_json(text: str) -> dict[str, Any]:
 def sequence_schema() -> dict[str, Any]:
     """Return the packaged sequence schema object."""
     return dict(_SCHEMA)
+
+
+def resolve_scene_paths(scene: Mapping[str, Any], *, base: Path) -> dict[str, Any]:
+    """Normalize local assets without reading, fetching or changing the scene."""
+    normalized = dict(scene)
+    for kind, keys in (("grmhd", ("path",)), ("sky", ("catalog", "map"))):
+        value = scene.get(kind)
+        if isinstance(value, Mapping):
+            normalized[kind] = dict(value)
+            for key in keys:
+                path = value.get(key)
+                if isinstance(path, str):
+                    normalized[kind][key] = str((base / path).resolve())
+    return normalized
