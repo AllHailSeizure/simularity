@@ -33,8 +33,8 @@ inline void sample_conservation(
         return;
     }
     try {
-        const CartesianConstants constants =
-            constants_from_ks(geometry, state.x, state.y, state.z, p);
+        const KSInvariants constants =
+            invariants_from_ks(geometry, state.x, state.y, state.z, p);
         if (std::isfinite(constants.Q)) {
             diag.q_max_abs = std::max(diag.q_max_abs, std::fabs(constants.Q - diag.q0));
         }
@@ -85,7 +85,7 @@ IntegrationResult integrate_hamiltonian(
     diag.e0 = killing_energy(p0);
     diag.l0 = axial_angular_momentum(p0, state0.x, state0.y);
     try {
-        diag.q0 = constants_from_ks(geometry, state0.x, state0.y, state0.z, p0).Q;
+        diag.q0 = invariants_from_ks(geometry, state0.x, state0.y, state0.z, p0).Q;
     } catch (const std::exception&) {
         diag.q0 = 0.0;
     }

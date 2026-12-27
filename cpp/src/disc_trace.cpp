@@ -3,6 +3,7 @@
 #include "simularity/batch.hpp"
 #include "simularity/charts.hpp"
 #include "simularity/constants.hpp"
+#include "simularity/classify.hpp"
 #include "simularity/trace.hpp"
 
 #include <algorithm>
@@ -29,7 +30,7 @@ bool on_disc(const ThinDisc& disc, double radius) {
 double max_step(const Geometry& geometry, const HamiltonianState& state) {
     const double radius = kerr_radius_of(geometry, state);
     const double mass = geometry.M;
-    const double gap = radius - geometry.outer_horizon();
+    const double gap = std::fabs(radius - geometry.outer_horizon());
     if (gap < 0.2 * mass) {
         return std::max(1.0e-4 * mass, 0.2 * gap);
     }
@@ -45,7 +46,7 @@ double max_step(const Geometry& geometry, const HamiltonianState& state) {
 double chunk_span(const Geometry& geometry, const HamiltonianState& state) {
     const double radius = kerr_radius_of(geometry, state);
     const double mass = geometry.M;
-    const double gap = radius - geometry.outer_horizon();
+    const double gap = std::fabs(radius - geometry.outer_horizon());
     if (gap < 0.2 * mass) {
         return std::max(0.02 * mass, 2.0 * gap);
     }
@@ -328,6 +329,9 @@ DiscHit equatorial_radial_hit(
         named_radius_event(geometry, r_inner, -1.0, "inner"),
         named_radius_event(geometry, r_outer, 1.0, "outer"),
     };
+    if (radius0 <= geometry.outer_horizon()) {
+        events.push_back(named_radius_event(geometry, *observer.interior_stop, -1.0, "interior"));
+    }
     if (radius0 > disc.r_out) {
         events.push_back(named_radius_event(geometry, disc.r_out, -1.0, "outer_edge"));
     } else if (radius0 < disc.r_isco()) {
@@ -400,6 +404,13 @@ DiscHit trace_disc_hit(
     HamiltonianState state = pack_state(
         observer.event.T, observer.event.x, observer.event.y, observer.event.z, p_cov
     );
+    const bool interior = observer.r <= geometry.outer_horizon();
+    if (interior) {
+        const auto inv = invariants_from_ks(geometry, state.x, state.y, state.z, p_cov);
+        if (!crosses_future_horizon(geometry, inv)) return miss(0);
+        const auto turns = exterior_roots(geometry.M, geometry.a, inv.E, inv.L, inv.Q, geometry.outer_horizon(), geometry.charge);
+        if (!turns.empty() && turns.front() < disc.r_isco()) return miss(0);
+    }
     const double z0 = state.z;
     const double pz0 = state.p_z;
     if (std::fabs(z0) <= kDiscZAtol && std::fabs(pz0) <= kDiscPzAtol) {
@@ -439,6 +450,7 @@ DiscHit trace_disc_hit(
             named_radius_event(geometry, r_inner, -1.0, "inner"),
             named_radius_event(geometry, r_outer, 1.0, "outer"),
         };
+        if (interior) events.push_back(named_radius_event(geometry, *observer.interior_stop, -1.0, "interior"));
         const SegmentResult sol =
             integrate_segment(geometry, state, lam, options.lam_max, events, options);
         if (!sol.success) {
@@ -488,7 +500,7 @@ DiscHit trace_disc_hit(
             continue;
         }
 
-        if (event_name == "inner" || event_name == "outer") {
+        if (event_name == "inner" || event_name == "outer" || event_name == "interior") {
             return miss(order);
         }
         if (lam_end >= options.lam_max - 1e-12) {

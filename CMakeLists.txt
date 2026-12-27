@@ -33,6 +33,7 @@ add_library(simularity_core STATIC
     cpp/src/numeric.cpp
     cpp/src/dop853.cpp
     cpp/src/hamiltonian.cpp
+    cpp/src/worldline.cpp
     cpp/src/classify.cpp
     cpp/src/polar.cpp
     cpp/src/tail.cpp
@@ -44,6 +45,7 @@ add_library(simularity_core STATIC
     cpp/src/synchrotron.cpp
     cpp/src/gold2020.cpp
     cpp/src/riaf.cpp
+    cpp/src/jet.cpp
     cpp/src/grmhd.cpp
     cpp/src/transfer.cpp
     cpp/src/sky.cpp
@@ -85,6 +87,9 @@ if(SIMULARITY_BUILD_TESTS)
     target_link_libraries(simularity_grmhd_tests PRIVATE simularity_core)
     add_test(NAME simularity_grmhd_tests COMMAND simularity_grmhd_tests)
 
+    add_executable(simularity_worldline_tests cpp/tests/test_worldline.cpp)
+    target_link_libraries(simularity_worldline_tests PRIVATE simularity_core)
+    add_test(NAME simularity_worldline_tests COMMAND simularity_worldline_tests)
     add_executable(simularity_sky_tests cpp/tests/test_sky.cpp)
     target_link_libraries(simularity_sky_tests PRIVATE simularity_core)
     add_test(NAME simularity_sky_tests COMMAND simularity_sky_tests)

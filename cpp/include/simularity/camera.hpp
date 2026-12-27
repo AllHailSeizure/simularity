@@ -49,7 +49,8 @@ public:
         double x,
         double y,
         double z,
-        const Mat4& frame
+        const Mat4& frame,
+        std::optional<double> interior_margin = std::nullopt
     );
 
     LocalLaunch launch(const Vec3& direction) const;
@@ -66,12 +67,13 @@ public:
     Vec4 u;
     Vec3 beta;
     bool on_axis;
+    std::optional<double> interior_stop;
     std::optional<Mat4> jacobian;
     std::optional<double> lapse;
     std::optional<BLEvent> bl_event;
 
 private:
-    CartesianObserver(Geometry geometry, KSEvent event, Mat4 frame);
+    CartesianObserver(Geometry geometry, KSEvent event, Mat4 frame, std::optional<double> interior_margin);
     void init_from_bl();
     void init_axis(const std::string& model, std::optional<Vec3> beta);
 };
