@@ -53,9 +53,11 @@ def require_backend(backend: str | None) -> str:
 def resolve_grmhd_backend(backend: str | None, medium=None) -> str:
     """Resolve GRMHD ``auto`` / ``native`` / ``python`` onto the transfer backends.
 
-    A custom Python electron distribution always stays on the Python path.
+    A custom Python plasma or electron distribution stays on the Python path.
     ``native`` and ``cpp`` both select the C++20 volumetric integrator.
     """
+    if backend is not None and backend not in GRMHD_BACKENDS:
+        raise ValueError("backend must be 'auto', 'native' or 'python'")
     if medium is not None and grmhd_custom_emission(medium):
         return BACKEND_PYTHON
     if backend is None or backend == BACKEND_AUTO:
@@ -147,16 +149,23 @@ def _native_grmhd_emission(medium) -> bool:
 
 
 def grmhd_custom_emission(medium) -> bool:
+    """Whether a Python GRMHD fluid or emission model needs reference transfer."""
     from simularity.transfer.grmhd.medium import GrmhdMedium, GrmhdPlasma
 
-    return (
-        type(medium) is GrmhdMedium
-        and type(medium.plasma) is GrmhdPlasma
-        and not _native_grmhd_emission(medium)
+    return isinstance(medium, GrmhdMedium) and (
+        type(medium) is not GrmhdMedium
+        or type(medium.plasma) is not GrmhdPlasma
+        or not _native_grmhd_emission(medium)
     )
 
 
 def native_grmhd_medium(medium):
+    from simularity.transfer.grmhd.medium import GrmhdMedium, GrmhdPlasma
+
+    if type(medium) is not GrmhdMedium or type(medium.plasma) is not GrmhdPlasma:
+        raise ValueError("custom GRMHD plasma or medium requires Python transfer")
+    if not _native_grmhd_emission(medium):
+        raise ValueError("custom GRMHD electron distribution requires Python transfer")
     native = native_module()
     plasma = medium.plasma
     dump = plasma.dump

@@ -40,6 +40,7 @@ from simularity.transfer.grmhd.manifest import (
     volumetric_field_arrays,
 )
 from simularity.transfer.grmhd.medium import GrmhdMedium, GrmhdPlasma, grmhd_medium
+from simularity.transfer.grmhd.mad import MadJetSheathMedium, MadJetSheathPlasma, mad_jet_sheath_medium
 from simularity.transfer.grmhd.pitch import (
     fluid_frame_frequency_ratio,
     fluid_pitch_angle_sine,
@@ -70,6 +71,8 @@ __all__ = [
     "GrmhdMedium",
     "GrmhdPlasma",
     "IpoleSampleDumpBenchmark",
+    "MadJetSheathMedium",
+    "MadJetSheathPlasma",
     "bind_electron_distribution",
     "cartesian_to_ks_spherical",
     "cartesian_to_native",
@@ -84,6 +87,7 @@ __all__ = [
     "ks_to_native",
     "magnetic_norm_squared",
     "manifest_json",
+    "mad_jet_sheath_medium",
     "native_to_cartesian",
     "native_to_ks",
     "pitch_angle_cosine",
