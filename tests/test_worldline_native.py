@@ -89,3 +89,17 @@ def test_worldline_startup_callback_failure_is_reported(backend):
     assert "startup acceleration sentinel" in result.message
     np.testing.assert_array_equal(result.tau, [0.])
     np.testing.assert_array_equal(result.position[0], position)
+
+
+def test_native_long_regular_worldline_not_limited_by_ray_budget():
+    result = integrate_worldline(
+        Geometry(0.), [0., 6., 0., 0.], [1., 0., 0., 0.],
+        tau_max=100., max_step=.005, sample_times=[50., 100.],
+        compute_tides=False, backend="cpp",
+    )
+    assert result.success and result.stop == "tau_max"
+    np.testing.assert_array_equal(result.tau, [0., 50., 100.])
+    np.testing.assert_allclose(result.position, [[0., 6., 0., 0.],
+                                              [50., 6., 0., 0.],
+                                              [100., 6., 0., 0.]], rtol=0, atol=1e-10)
+    assert max(s.tetrad_error for s in result.samples) < 1e-13

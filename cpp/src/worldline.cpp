@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace simularity {
@@ -90,6 +91,11 @@ Dop853Result integrate_worldline_segment(
     }
     Dop853Options opt;
     opt.rtol=rtol; opt.atol=atol; opt.t_bound=tau_max; opt.max_step=max_step;
+    // The per-ray 250k evaluation ceiling is not a worldline constraint:
+    // long, regular powered trajectories may explicitly require small steps.
+    // Leave only the representational bound of the native int counter,
+    // reserving one increment so the budget check itself cannot overflow.
+    opt.nfev_max = std::numeric_limits<int>::max() - 1;
     opt.dense_output=true;
     return integrate_dop853(rhs, tau0, state0, opt, events);
 }

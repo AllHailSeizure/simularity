@@ -40,5 +40,16 @@ int main() {
         if (ray.diagnostics->null_max>1e-11 || ray.diagnostics->q_max_abs>1e-11)
             return fail("native sky invariants drifted");
     }
+    // A long but regular stationary flat worldline exceeds the ray solver's
+    // 250k RHS ceiling with this documented maximum step. It must finish.
+    const Geometry flat(0., 0., 0.);
+    const std::vector<double> stationary{0., 6., 0., 0., -1., 0., 0., 0.,
+        0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.};
+    const auto long_run = integrate_worldline_segment(flat, stationary, 0., 100., .001,
+        {}, false, 1e-13, 1e-14, .005);
+    if (!long_run.success || long_run.t != 100. || long_run.nfev <= 250000)
+        return fail("regular worldline was capped by per-ray evaluation budget");
+    if (std::fabs(long_run.y[0]-100.)>1e-10 || std::fabs(long_run.y[1]-6.)>1e-14)
+        return fail("stationary Minkowski reference drifted");
     return 0;
 }
