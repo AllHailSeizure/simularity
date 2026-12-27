@@ -1916,8 +1916,8 @@ def _handoff_commands(backend: str) -> list[str]:
 def write_reports(payload: dict, markdown: Path, json_path: Path) -> None:
     markdown.parent.mkdir(parents=True, exist_ok=True)
     json_path.parent.mkdir(parents=True, exist_ok=True)
-    markdown.write_text(write_markdown(payload))
-    json_path.write_text(json.dumps(json_ready(payload), indent=2, sort_keys=True) + "\n")
+    markdown.write_text(write_markdown(payload), encoding="utf-8")
+    json_path.write_text(json.dumps(json_ready(payload), indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:

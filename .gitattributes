@@ -1,0 +1,4 @@
+# The EHT scan fixture has a pinned SHA-256; never translate its bytes.
+tests/fixtures/eht/april11_lo_scan.csv -text
+# Schema bytes must be canonical across source checkouts and wheels.
+src/simularity/schemas/*.json text eol=lf

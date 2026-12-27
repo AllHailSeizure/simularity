@@ -437,9 +437,9 @@ def write_reports(payload: dict, root: Path | None = None) -> None:
     reports.mkdir(parents=True, exist_ok=True)
     logs.mkdir(parents=True, exist_ok=True)
     record = configuration_record()
-    (reports / "m2_configurations.json").write_text(json.dumps(_jsonable(record), indent=2) + "\n")
-    (reports / "m2_production.json").write_text(json.dumps(_jsonable(payload), indent=2) + "\n")
-    (logs / "m2_production.json").write_text(json.dumps(_jsonable(payload), indent=2) + "\n")
+    (reports / "m2_configurations.json").write_text(json.dumps(_jsonable(record), indent=2) + "\n", encoding="utf-8")
+    (reports / "m2_production.json").write_text(json.dumps(_jsonable(payload), indent=2) + "\n", encoding="utf-8")
+    (logs / "m2_production.json").write_text(json.dumps(_jsonable(payload), indent=2) + "\n", encoding="utf-8")
 
     hardware = payload["hardware"]
     lines = [
@@ -599,7 +599,7 @@ def write_reports(payload: dict, root: Path | None = None) -> None:
             f"`renders/m2/1024/{name}_cheap_g4.png`"
         )
     lines.append("")
-    (_reports_dir(output_root) / "m2_production.md").write_text("\n".join(lines) + "\n")
+    (_reports_dir(output_root) / "m2_production.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def _load_cached_frame(size: int, name: str, rung: str, root: Path | None = None) -> dict:
@@ -638,7 +638,7 @@ def rescore_production(payload: dict | None = None, root: Path | None = None) ->
     """Recompute cheap-versus-tight comparisons from cached local archives."""
     output_root = resolve_output_root(root)
     if payload is None:
-        payload = json.loads((_reports_dir(output_root) / "m2_production.json").read_text())
+        payload = json.loads((_reports_dir(output_root) / "m2_production.json").read_text(encoding="utf-8"))
     payload["hardware"]["cpu"] = _cpu_model()
     for size_key, block in payload["passes"].items():
         size = int(size_key)

@@ -62,8 +62,8 @@ def test_fast_head_to_head_writes_measured_reports(tmp_path):
     markdown = tmp_path / "m4_native_benchmark.md"
     json_path = tmp_path / "m4_native_benchmark.json"
     write_reports(payload, markdown, json_path)
-    text = markdown.read_text()
-    data = json.loads(json_path.read_text())
+    text = markdown.read_text(encoding="utf-8")
+    data = json.loads(json_path.read_text(encoding="utf-8"))
     assert data["issue"] == 44
     assert data["cheap"] == FIXED_CHEAP
     assert data["hardware"]["logical_cores"] >= 1
@@ -76,6 +76,7 @@ def test_fast_head_to_head_writes_measured_reports(tmp_path):
     assert totals["speedup_wall"] == totals["python_wall_seconds"] / totals["cpp_wall_seconds"]
     assert totals["speedup_core"] == totals["python_core_seconds"] / totals["cpp_core_seconds"]
     assert "backend=\"cpp\"" in text or 'backend="cpp"' in text
+    assert "≤" in text
     assert "Historical #35 baseline" in text
     assert f"{totals['python_wall_seconds']:.3f}" in text
     assert "python3 -m simularity.ks.native_benchmark" in text
