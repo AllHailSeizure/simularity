@@ -172,6 +172,15 @@ double grmhd_pitch_angle_sine(
     const Vec4& b_up
 );
 
+// Optional KHARMA v3 MAD sheath selection, matching the reference plasma.
+struct GrmhdSheathCuts {
+    double sigma_min;
+    double sigma_max;
+    double polar_axis_min_rad;
+    double density_floor_factor;
+    double energy_floor_factor;
+};
+
 class GrmhdPlasma {
 public:
     GrmhdPlasma(
@@ -183,7 +192,8 @@ public:
         double r_high = kDefaultRHigh,
         double r_low = kDefaultRLow,
         double sigma_cut = kDefaultSigmaCut,
-        double gamma_electron = kGammaElectron
+        double gamma_electron = kGammaElectron,
+        std::optional<GrmhdSheathCuts> sheath = std::nullopt
     );
 
     void validate() const;
@@ -198,11 +208,13 @@ public:
     double r_low = kDefaultRLow;
     double sigma_cut = kDefaultSigmaCut;
     double gamma_electron = kGammaElectron;
+    std::optional<GrmhdSheathCuts> sheath;
 };
 
 class GrmhdMedium : public TransferMedium {
 public:
-    explicit GrmhdMedium(GrmhdPlasma plasma);
+    explicit GrmhdMedium(GrmhdPlasma plasma,
+                         std::optional<KappaSynchrotronEmission> kappa_emission = std::nullopt);
 
     FluidState fluid_state(double x, double y, double z) const override;
     TransferCoefficients coefficients(
@@ -212,6 +224,7 @@ public:
 
     GrmhdPlasma plasma;
     ThermalSynchrotronEmission emission;
+    std::optional<KappaSynchrotronEmission> kappa_emission;
 };
 
 }  // namespace simularity

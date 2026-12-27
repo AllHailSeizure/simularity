@@ -103,16 +103,21 @@ class GrmhdPlasma:
     def native_coordinates(self, x: float, y: float, z: float) -> tuple[float, float, float]:
         return cartesian_to_native(self.dump.coords, self.geometry, x, y, z)
 
-    def interpolated_primitives(self, x: float, y: float, z: float) -> np.ndarray | None:
+    def _sample_at_native(self, x: float, y: float, z: float):
+        """Return the interpolated primitives with the coordinate map used for them."""
         try:
-            x1, x2, x3 = self.native_coordinates(x, y, z)
+            native = self.native_coordinates(x, y, z)
         except (ValueError, RuntimeError):
             return None
-        if not self.dump.contains_native(x1, x2, x3):
+        if not self.dump.contains_native(*native):
             return None
-        return interpolate_primitives(
-            self.dump.primitives, self.dump.startx, self.dump.dx, x1, x2, x3
+        return native, interpolate_primitives(
+            self.dump.primitives, self.dump.startx, self.dump.dx, *native
         )
+
+    def interpolated_primitives(self, x: float, y: float, z: float) -> np.ndarray | None:
+        sample = self._sample_at_native(x, y, z)
+        return None if sample is None else sample[1]
 
     def _preflight_emission(
         self, x1: float, x2: float, x3: float, rho: float, uu: float
@@ -125,14 +130,24 @@ class GrmhdPlasma:
         return magnetization(rho, b2) <= self.sigma_cut
 
     def fluid_state(self, x: float, y: float, z: float) -> FluidState:
-        primitives = self.interpolated_primitives(x, y, z)
-        if primitives is None:
-            return self._vacuum(x, y, z)
+        # Preserve custom interpolation hooks while reusing the native map
+        # for the built-in implementation (including the MAD subclass).
+        native = None
+        interpolation = self.interpolated_primitives
+        if getattr(interpolation, "__func__", None) is _DEFAULT_INTERPOLATION:
+            sampled = self._sample_at_native(x, y, z)
+            if sampled is None:
+                return self._vacuum(x, y, z)
+            native, primitives = sampled
+        else:
+            primitives = interpolation(x, y, z)
+            if primitives is None:
+                return self._vacuum(x, y, z)
         rho = float(primitives[0])
         uu = float(primitives[1])
         if rho <= 0.0 or not np.all(np.isfinite(primitives)):
             return self._vacuum(x, y, z)
-        x1, x2, x3 = self.native_coordinates(x, y, z)
+        x1, x2, x3 = native if native is not None else self.native_coordinates(x, y, z)
         if not self._preflight_emission(x1, x2, x3, rho, uu):
             return self._vacuum(x, y, z)
         try:
@@ -153,6 +168,9 @@ class GrmhdPlasma:
         )
         b_up = b_up * self.units.b_unit
         return FluidState(x, y, z, u_up, n_e=n_e, theta_e=theta_e, b_up=b_up)
+
+
+_DEFAULT_INTERPOLATION = GrmhdPlasma.interpolated_primitives
 
 
 @dataclass(frozen=True)
