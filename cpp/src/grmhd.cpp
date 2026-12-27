@@ -768,7 +768,8 @@ GrmhdPlasma::GrmhdPlasma(
     double r_low_,
     double sigma_cut_,
     double gamma_electron_,
-    std::optional<GrmhdSheathCuts> sheath_
+    std::optional<GrmhdSheathCuts> sheath_,
+    double gamma_proton_
 )
     : coords(std::move(coords_)),
       grid(std::move(grid_)),
@@ -778,15 +779,19 @@ GrmhdPlasma::GrmhdPlasma(
       r_low(r_low_),
       sigma_cut(sigma_cut_),
       gamma_electron(gamma_electron_),
-      sheath(sheath_) {
+      sheath(sheath_),
+      gamma_proton(gamma_proton_) {
     validate();
 }
 
 void GrmhdPlasma::validate() const {
     coords.validate();
     require_finite_values(
-        {r_high, r_low, sigma_cut, gamma_electron}, "GRMHD adapter parameters must be finite"
+        {r_high, r_low, sigma_cut, gamma_electron, gamma_proton}, "GRMHD adapter parameters must be finite"
     );
+    if (gamma_electron <= 1.0 || gamma_proton <= 1.0) {
+        throw std::invalid_argument("species adiabatic indices must exceed 1");
+    }
     if (r_high <= 0.0 || r_low <= 0.0) {
         throw std::invalid_argument("R_high and R_low must be positive");
     }
@@ -902,7 +907,7 @@ FluidState GrmhdPlasma::fluid_state(double x, double y, double z) const {
     fluid.n_e = units.electron_density(rho);
     const double beta = grmhd_plasma_beta(uu, b2, grid.gamma);
     const double ratio = grmhd_temperature_ratio(beta, r_high, r_low);
-    fluid.theta_e = grmhd_electron_theta(uu, rho, ratio, grid.gamma, gamma_electron);
+    fluid.theta_e = grmhd_electron_theta(uu, rho, ratio, gamma_proton, gamma_electron);
     for (int i = 0; i < 4; ++i) {
         b_up[static_cast<size_t>(i)] *= units.b_unit;
     }

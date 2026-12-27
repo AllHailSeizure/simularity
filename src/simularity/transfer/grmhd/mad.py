@@ -112,6 +112,8 @@ class MadJetSheathPlasma(GrmhdPlasma):
             "R_high": float(self.r_high),
             "R_low": float(self.r_low),
             "gamma_electron": float(self.gamma_electron),
+            "gamma_proton": float(self.gamma_proton),
+            "gamma_bulk": float(self.dump.gamma),
         }
 
 

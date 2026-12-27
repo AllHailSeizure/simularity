@@ -18,6 +18,7 @@ inline constexpr double kDefaultSigmaCut = 1.0;
 inline constexpr double kDefaultRHigh = 10.0;
 inline constexpr double kDefaultRLow = 1.0;
 inline constexpr double kGammaElectron = 4.0 / 3.0;
+inline constexpr double kGammaProton = 5.0 / 3.0;
 inline constexpr int kGrmhdPrimitiveCount = 8;
 
 struct GrmhdCoordinateMap {
@@ -193,7 +194,8 @@ public:
         double r_low = kDefaultRLow,
         double sigma_cut = kDefaultSigmaCut,
         double gamma_electron = kGammaElectron,
-        std::optional<GrmhdSheathCuts> sheath = std::nullopt
+        std::optional<GrmhdSheathCuts> sheath = std::nullopt,
+        double gamma_proton = kGammaProton
     );
 
     void validate() const;
@@ -209,6 +211,7 @@ public:
     double sigma_cut = kDefaultSigmaCut;
     double gamma_electron = kGammaElectron;
     std::optional<GrmhdSheathCuts> sheath;
+    double gamma_proton = kGammaProton;
 };
 
 class GrmhdMedium : public TransferMedium {
