@@ -363,12 +363,17 @@ def integrate_worldline(
         final_r = kerr_radius(
             float(final_state[1]), float(final_state[2]), float(final_state[3]), geometry.a
         )
-        if final_r <= r_stop + 1.0e-12:
+        radius_tol = 1.0e-12 * max(
+            r_stop, 1.0 if geometry.flat else geometry.M
+        )
+        if final_r <= r_stop + radius_tol:
             hit_interior = True
-    times = t_eval[t_eval <= tau_end + 1.0e-15]
+    # Evaluate the dense solution only inside its actual time interval.
+    # Absolute time slack can cause severe extrapolation on small scales.
+    times = t_eval[t_eval <= tau_end]
     if times.size == 0 or times[0] != 0.0:
         times = np.concatenate([[0.0], times])
-    if times[-1] < tau_end - 1.0e-14:
+    if times[-1] < tau_end:
         times = np.concatenate([times, [tau_end]])
 
     def sample_state(tau):
@@ -390,7 +395,7 @@ def integrate_worldline(
         stop = "interior"
         success = True
         message = ""
-    elif solution.success and tau_end >= tau_max - 1.0e-14:
+    elif solution.success and tau_end >= tau_max:
         stop = "tau_max"
         success = True
         message = ""

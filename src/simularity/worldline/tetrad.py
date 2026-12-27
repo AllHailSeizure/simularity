@@ -6,7 +6,7 @@ import math
 
 import numpy as np
 
-from simularity.ks.geometry import Geometry, inverse_metric, metric
+from simularity.ks.geometry import Geometry, inverse_metric, metric, principal_null_covector
 from simularity.worldline.connection import ETA
 
 
@@ -42,7 +42,16 @@ def normalize_four_velocity(geometry: Geometry, position, four_velocity) -> np.n
     if not math.isfinite(norm2) or norm2 >= 0.0:
         raise ValueError("four-velocity must be timelike")
     u = u / math.sqrt(-norm2)
-    if u[0] <= 0.0:
+    # In the ingoing KS chart, -ell^mu is the future principal null
+    # vector, whose time component is +1 everywhere (ell_T = +1).
+    # Its metric inner product with a future timelike u is negative,
+    # hence ell_mu u^mu > 0; unlike u[0], this remains a valid test in
+    # the charged interior. Flat space has ordinary Minkowski time.
+    orientation = (
+        u[0] if geometry.flat
+        else float(principal_null_covector(geometry, *coords[1:4]) @ u)
+    )
+    if orientation <= 0.0 or not math.isfinite(orientation):
         raise ValueError("four-velocity must be future-directed")
     return u
 

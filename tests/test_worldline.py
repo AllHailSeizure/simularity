@@ -16,7 +16,7 @@ from simularity.worldline import (
     tidal_eigenvalues,
 )
 from simularity.worldline.connection import riemann_up
-from simularity.worldline.tetrad import orthonormalize_tetrad
+from simularity.worldline.tetrad import normalize_four_velocity, orthonormalize_tetrad
 
 
 RTOL = 1.0e-13
@@ -548,3 +548,39 @@ def test_vertical_curvature_stencil_stays_on_same_side_of_disk(z):
     riemann = riemann_up(geometry, 0.4, 0.0, z, step=1.0e-5)
     ricci = np.einsum("rmrn->mn", riemann)
     assert np.max(np.abs(ricci)) < 5.0e-6 * np.max(np.abs(riemann))
+
+
+def test_future_direction_inside_charged_inner_horizon():
+    geometry = Geometry(1.0, 0.0, 1.0)
+    r = (np.sqrt(5.0) - 1.0) / 4.0
+    position = np.array([0.0, r, 0.0, 0.0])
+    # Future with respect to the ingoing principal null direction, despite
+    # negative KS time derivative. It is already unit timelike.
+    velocity = np.array([-1.0, 2.0, 0.0, 0.0])
+    assert velocity @ metric(geometry, r, 0.0, 0.0) @ velocity == pytest.approx(-1.0)
+    np.testing.assert_allclose(
+        normalize_four_velocity(geometry, position, velocity), velocity, atol=1e-13
+    )
+    with pytest.raises(ValueError, match="future-directed"):
+        normalize_four_velocity(geometry, position, -velocity)
+
+    result = integrate_worldline(
+        geometry, position, velocity, tau_max=0.001, n_samples=3, compute_tides=False
+    )
+    assert result.success and result.stop == "tau_max"
+    assert result.T[-1] < result.T[0]
+
+
+def test_small_mass_stopping_reason_and_sample_bounds():
+    mass = 1.0e-15
+    geometry = Geometry(mass)
+    position = [0.0, 6.0 * mass, 0.0, 0.0]
+    velocity = [np.sqrt(1.5), 0.0, 0.0, 0.0]
+    tau_max = 1.0e-17
+    result = integrate_worldline(
+        geometry, position, velocity, tau_max=tau_max, compute_tides=False,
+        sample_times=[0.0, 0.5*tau_max, 2.0*tau_max]
+    )
+    assert result.success and result.stop == "tau_max"
+    assert result.samples[-1].radius > geometry.outer_horizon()
+    np.testing.assert_array_equal(result.tau, [0.0, 0.5*tau_max, tau_max])
