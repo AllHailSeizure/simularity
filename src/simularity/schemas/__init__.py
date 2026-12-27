@@ -14,7 +14,7 @@ def _schema_bytes(name: str) -> bytes:
 
 
 def _schema_text(name: str) -> str:
-    return _schema_bytes(name).decode("utf-8")
+    return files(__package__).joinpath(name).read_text(encoding="utf-8")
 
 
 def _load_schema(name: str, label: str) -> dict:

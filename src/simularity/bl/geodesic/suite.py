@@ -1463,8 +1463,8 @@ def _write(report: Report, images: dict):
         "",
     ])
     text = "\n".join(lines) + "\n"
-    (REPORTS / "validation_report.md").write_text(text)
-    (LOGS / "validation_rows.json").write_text(json.dumps(report.rows, indent=2))
+    (REPORTS / "validation_report.md").write_text(text, encoding="utf-8")
+    (LOGS / "validation_rows.json").write_text(json.dumps(report.rows, indent=2), encoding="utf-8")
     _ = images
 
 

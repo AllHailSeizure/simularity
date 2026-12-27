@@ -191,7 +191,7 @@ def test_installed_package_writes_outputs_outside_site_packages(tmp_path, monkey
 
     production.write_reports(_stub_production_payload())
     assert (work / "reports" / "m2_production.json").is_file()
-    assert (work / "reports" / "m2_production.md").is_file()
+    assert "φ" in (work / "reports" / "m2_production.md").read_text(encoding="utf-8")
     assert (work / "logs" / "m2_production.json").is_file()
     assert not (install / "renders").exists()
     assert not (install / "reports").exists()
