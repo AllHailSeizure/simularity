@@ -83,6 +83,43 @@ std::array<Vec4, 3> axis_limit_seeds(const Geometry& geometry, double r, double 
     }};
 }
 
+// Analytically cancel Δ in the BL→ingoing KS infall boost before
+// floating point evaluation. B-D = DΔ/(B+D), A=B²+ΔΣ.
+struct InfallFrame {
+    Mat4 frame;
+    Vec3 beta;
+    double lapse;
+};
+
+InfallFrame regular_infall_frame(const Geometry& geometry, double r, double theta, double phi) {
+    const double a = geometry.a;
+    const double sine = exact_pole(theta) ? 0.0 : std::sin(theta);
+    const double cosine = std::cos(theta);
+    const auto emb = bl_embedding(geometry, r, theta, phi);
+    const double cp = std::cos(emb.psi), sp = std::sin(emb.psi);
+    const double p = r*r+a*a, d = 2.0*geometry.M*r-geometry.charge*geometry.charge;
+    const double sigma = r*r+a*a*cosine*cosine;
+    const double b = std::sqrt(d*p), delta = geometry.delta(r);
+    const double w = std::sqrt(b*b+delta*sigma);
+    const double ratio = d/(sigma*(b+d)), ut = 1.0+b*ratio;
+    const Vec3 er{sine*cp, sine*sp, cosine};
+    const Vec3 ep{-emb.y, emb.x, 0.0};
+    const Vec3 et{(r*cp-a*sp)*cosine, (r*sp+a*cp)*cosine, -r*sine};
+    const Vec3 ep_over_sin{-(r*sp+a*cp), r*cp-a*sp, 0.0};
+    InfallFrame result{};
+    result.frame[0][0] = ut;
+    result.frame[1][0] = -w*ratio;
+    for (int i=0; i<3; ++i) {
+        result.frame[0][i+1] = -b/sigma*er[i]-a*ratio*ep[i];
+        result.frame[1][i+1] = w/sigma*er[i]+a*ut/w*ep[i];
+        result.frame[2][i+1] = et[i]/std::sqrt(sigma);
+        result.frame[3][i+1] = ep_over_sin[i]*std::sqrt(sigma)/w;
+    }
+    result.beta = {-b/w, 0.0, 0.0};
+    result.lapse = std::sqrt(delta*sigma)/w;
+    return result;
+}
+
 struct AxisVelocity {
     Vec4 u_bl;
     double lapse;
@@ -371,6 +408,15 @@ void CartesianObserver::init_from_bl() {
         bl = ks_to_bl(geometry, event);
         bl_event = bl;
     }
+    if (model == "infall" && !geometry.flat()) {
+        const auto regular = regular_infall_frame(geometry, bl.r, bl.theta, bl.phi);
+        frame = regular.frame;
+        beta = regular.beta;
+        lapse = regular.lapse;
+        jacobian = jacobian_bl_to_ks(geometry, bl.r, bl.theta, bl.phi);
+        on_axis = false;
+        return;
+    }
     const BLObserver source = make_bl_observer(
         geometry.M, geometry.a, bl.r, bl.theta, geometry.charge, model, 
         model == "boost" ? std::optional<Vec3>(beta) : std::nullopt
@@ -392,6 +438,16 @@ void CartesianObserver::init_axis(const std::string& model_name, std::optional<V
         );
     }
     const double theta = event.z >= 0.0 ? 0.0 : kPi;
+    if (model_name == "infall" && !geometry.flat()) {
+        const auto regular = regular_infall_frame(geometry, r, theta, 0.0);
+        frame = regular.frame;
+        beta = regular.beta;
+        lapse = regular.lapse;
+        jacobian = std::nullopt;
+        bl_event = std::nullopt;
+        on_axis = true;
+        return;
+    }
     const AxisVelocity zamo_bl = static_zamo_velocity(geometry, r, theta);
     if (zamo_bl.omega != 0.0) {
         throw std::runtime_error("axisymmetric frame dragging must vanish on the spin axis");
@@ -404,22 +460,12 @@ void CartesianObserver::init_axis(const std::string& model_name, std::optional<V
     zamo[2] = spatial[1];
     zamo[3] = spatial[2];
     Vec3 beta_local{0.0, 0.0, 0.0};
-    std::optional<double> gamma;
     if (model_name == "static" || model_name == "zamo") {
         beta_local = {0.0, 0.0, 0.0};
     } else if (model_name == "infall") {
         if (geometry.flat()) {
             throw std::invalid_argument("infall requires a black hole");
         }
-        const double sigma = r * r + geometry.a * geometry.a;
-        const double delta = geometry.delta(r);
-        const double q2 = geometry.charge * geometry.charge;
-        const double speed2 = (2.0 * geometry.M * r - q2) * (r * r + geometry.a * geometry.a)
-            / (sigma * delta) * zamo_bl.lapse * zamo_bl.lapse;
-        const double speed =
-            std::sqrt(zamo_bl.lapse < 0.5 ? 1.0 - zamo_bl.lapse * zamo_bl.lapse : speed2);
-        beta_local = {-speed, 0.0, 0.0};
-        gamma = 1.0 / zamo_bl.lapse;
     } else if (model_name == "boost") {
         if (!beta_in.has_value()) {
             throw std::invalid_argument("boost model requires beta");
@@ -427,7 +473,7 @@ void CartesianObserver::init_axis(const std::string& model_name, std::optional<V
         beta_local = *beta_in;
     }
     beta = beta_local;
-    frame = matmul(boost_matrix(beta, gamma), zamo);
+    frame = matmul(boost_matrix(beta), zamo);
     on_axis = true;
     jacobian = std::nullopt;
     bl_event = std::nullopt;
