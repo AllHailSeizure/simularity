@@ -24,6 +24,8 @@ from simularity.transfer.grmhd.plasma import (
     DEFAULT_R_HIGH,
     DEFAULT_R_LOW,
     DEFAULT_SIGMA_CUT,
+    GAMMA_ELECTRON,
+    GAMMA_PROTON,
     CodeUnits,
     cartesian_four_vectors,
     electron_theta,
@@ -60,7 +62,12 @@ def _project_orthogonal(
 
 @dataclass
 class GrmhdPlasma:
-    """Interpolated GRMHD plasma on Cartesian Kerr–Schild coordinates."""
+    """Interpolated GRMHD plasma on Cartesian Kerr–Schild coordinates.
+
+    Species indices default to relativistic electrons (4/3) and
+    nonrelativistic protons (5/3), independent of the dump bulk EOS.
+    Specify different species indices explicitly for other heating models.
+    """
 
     dump: GrmhdDump
     geometry: Geometry
@@ -69,7 +76,8 @@ class GrmhdPlasma:
     r_high: float = DEFAULT_R_HIGH
     r_low: float = DEFAULT_R_LOW
     sigma_cut: float = DEFAULT_SIGMA_CUT
-    gamma_electron: float = 4.0 / 3.0
+    gamma_electron: float = GAMMA_ELECTRON
+    gamma_proton: float = GAMMA_PROTON
 
     def __post_init__(self) -> None:
         _finite(
@@ -79,7 +87,10 @@ class GrmhdPlasma:
             self.r_low,
             self.sigma_cut,
             self.gamma_electron,
+            self.gamma_proton,
         )
+        if self.gamma_electron <= 1.0 or self.gamma_proton <= 1.0:
+            raise ValueError("species adiabatic indices must exceed 1")
         if self.sigma_cut <= 0.0:
             raise ValueError("sigma_cut must be positive")
         if self.geometry.flat:
@@ -164,7 +175,7 @@ class GrmhdPlasma:
         beta = plasma_beta(uu, b2, self.dump.gamma)
         ratio = temperature_ratio(beta, self.r_high, self.r_low)
         theta_e = electron_theta(
-            uu, rho, ratio, self.dump.gamma, gamma_electron=self.gamma_electron
+            uu, rho, ratio, self.gamma_proton, gamma_electron=self.gamma_electron
         )
         b_up = b_up * self.units.b_unit
         return FluidState(x, y, z, u_up, n_e=n_e, theta_e=theta_e, b_up=b_up)

@@ -28,6 +28,7 @@ from simularity.transfer.units import (
 )
 
 GAMMA_ELECTRON = 4.0 / 3.0
+GAMMA_PROTON = 5.0 / 3.0
 DEFAULT_SIGMA_CUT = 1.0
 DEFAULT_R_HIGH = 10.0
 DEFAULT_R_LOW = 1.0
