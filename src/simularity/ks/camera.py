@@ -229,6 +229,72 @@ class CartesianObserver:
         if np.max(np.abs(gram - np.diag([-1.0, 1.0, 1.0, 1.0]))) > 1e-10:
             raise RuntimeError("Cartesian camera frame is not orthonormal")
         self.u = self.frame[0]
+        self.stored_ks = False
+
+    @classmethod
+    def from_ks(
+        cls,
+        geometry: Geometry,
+        x: float,
+        y: float,
+        z: float,
+        frame,
+        T: float = 0.0,
+        *,
+        interior_margin: float | None = None,
+    ) -> CartesianObserver:
+        """Restore a camera from a pure ingoing KS event and orthonormal tetrad.
+
+        The frame rows are ``(u, e1, e2, e3)`` in Cartesian KS components,
+        for example from a parallel-transported infalling worldline. No BL
+        chart conversion or exterior observer prescription is applied. The
+        between-horizons region is supported, but the Cauchy horizon and
+        the extremal interior are outside this camera's domain.
+        """
+        observer = cls.__new__(cls)
+        observer.geometry = geometry
+        observer.model = "ks"
+        observer.roll = 0.0
+        observer.stored_ks = True
+        observer.event = KSEvent(float(T), float(x), float(y), float(z))
+        if not math.isfinite(observer.event.T):
+            raise ValueError("camera time must be finite")
+        r = kerr_radius(observer.event.x, observer.event.y, observer.event.z, geometry.a)
+        if geometry.flat:
+            if r <= 0.0:
+                raise ValueError("stored camera requires a nonzero radius")
+            observer.interior_stop = None
+        else:
+            r_plus, r_minus = geometry.horizons()
+            gap = r_plus - r_minus
+            margin = min(1e-3 * geometry.M, 0.25 * gap) if interior_margin is None else float(interior_margin)
+            if interior_margin is not None and (not math.isfinite(margin) or margin <= 0.0):
+                raise ValueError("interior margin must be positive and finite")
+            observer.interior_stop = r_minus + margin
+            if r <= r_plus and (gap <= 0.0 or not r_minus < observer.interior_stop < r_plus or r <= observer.interior_stop):
+                raise ValueError("stored camera must stay outside the inner-horizon stop radius")
+        observer.r = r
+        observer.metric = metric(geometry, observer.event.x, observer.event.y, observer.event.z)
+        observer.inverse_metric = inverse_metric(
+            geometry, observer.event.x, observer.event.y, observer.event.z
+        )
+        tetrad = np.array(frame, dtype=float, copy=True)
+        if tetrad.shape != (4, 4) or not np.isfinite(tetrad).all():
+            raise ValueError("stored Kerr-Schild tetrad must be a finite 4x4 matrix")
+        observer.frame = tetrad
+        gram = observer.frame @ observer.metric @ observer.frame.T
+        if not np.isfinite(gram).all() or np.max(np.abs(gram - np.diag([-1.0, 1.0, 1.0, 1.0]))) > 1e-10:
+            raise RuntimeError("Cartesian camera frame is not orthonormal")
+        observer.u = observer.frame[0]
+        if observer.u[0] <= 0.0:
+            raise ValueError("stored Kerr-Schild four-velocity must be future-directed")
+        observer.beta = np.zeros(3, dtype=float)
+        observer.stable = None
+        observer.jacobian = None
+        observer.bl_event = None
+        observer.on_axis = _on_axis(observer.event.x, observer.event.y)
+        observer.lapse = None
+        return observer
 
     @classmethod
     def from_bl(
@@ -319,7 +385,7 @@ class CartesianObserver:
     def launch(self, direction) -> LocalLaunch:
         """Future photon opposite the unit source direction, with ``-p·u = 1``."""
         n = np.asarray(direction, dtype=float)
-        if n.shape != (3,) or abs(n @ n - 1.0) > 1e-12:
+        if n.shape != (3,) or not np.isfinite(n).all() or abs(n @ n - 1.0) > 1e-12:
             raise ValueError("expected unit viewing direction")
         p_up = self.u - n @ self.frame[1:]
         p_cov = self.metric @ p_up

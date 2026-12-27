@@ -183,6 +183,8 @@ def render_medium_image(
         backend = require_backend("python")
     geometry = observer.geometry
     camera_radius = observer.r
+    if not geometry.flat and camera_radius <= geometry.outer_horizon():
+        raise ValueError("volumetric transfer requires an exterior camera; interior transfer is not yet supported")
     xs, ys, omega_local, _dx, _dy = impact_parameter_grid(size, fov_m, camera_radius)
     intensity = np.zeros((size, size), dtype=float)
     tau = np.zeros((size, size), dtype=float)
