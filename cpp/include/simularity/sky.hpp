@@ -48,7 +48,8 @@ void star_observed_xyz(
 double spherical_triangle_area(const double a[3], const double b[3], const double c[3]);
 double spherical_quad_area(const double corners[4][3]);
 void quad_solid_angle_grid(
-    const double* corner_sky, int height, int width, double* omega, int workers = 1
+    const double* corner_sky, int height, int width, double* omega, int workers = 1,
+    const double* valid_pixels = nullptr
 );
 
 // Flux-conserving star deposition onto source-quad pixels.
@@ -61,7 +62,8 @@ void project_stars_quads(
     int height,
     int width,
     double* intensity,
-    int workers = 1
+    int workers = 1,
+    const double* valid_pixels = nullptr
 );
 
 }  // namespace simularity

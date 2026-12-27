@@ -119,7 +119,7 @@ def impact_parameter_grid(
 
 def _trace_pixel(payload):
     """Worker entry: one camera pixel. Kept top-level so processes can pickle it."""
-    observer, medium, x, y, r_g_cm, nu_obs_hz, tau_cut, rtol, atol = payload
+    observer, medium, x, y, r_g_cm, nu_obs_hz, tau_cut, rtol, atol, n_sub = payload
     geometry = observer.geometry
     camera_radius = observer.r
     r_stop = 0.0 if geometry.flat else geometry.outer_horizon() + GOLD_HORIZON_GAP_M * geometry.M
@@ -145,6 +145,7 @@ def _trace_pixel(payload):
         rtol=rtol,
         atol=atol,
         lam_max=lam_max,
+        n_sub=n_sub,
         r_emit=r_emit,
         backend="python",
     )
@@ -169,13 +170,16 @@ def render_medium_image(
     atol: float = DEFAULT_ATOL,
     workers: int | None = None,
     backend: str | None = None,
+    n_sub: int = 1,
 ) -> TransferImage:
     """Render Stokes I and integrate ``F_ν = Σ I_ν ΔΩ``."""
     if distance_cm <= 0.0:
         raise ValueError("distance must be positive")
+    if type(n_sub) is not int or n_sub < 1:
+        raise ValueError("transfer substep count must be a positive integer")
     from simularity.transfer.grmhd.medium import GrmhdMedium
 
-    if type(medium) is GrmhdMedium:
+    if isinstance(medium, GrmhdMedium):
         backend = resolve_grmhd_backend(backend, medium)
     else:
         backend = require_backend(backend)
@@ -207,12 +211,13 @@ def render_medium_image(
             workers=workers,
             r_stop=r_stop,
             r_emit=r_emit,
+            n_sub=n_sub,
         )
         intensity = np.asarray(payload["intensity_nu"], dtype=float).reshape(size, size)
         tau = np.asarray(payload["optical_depth"], dtype=float).reshape(size, size)
     else:
         jobs = [
-            (observer, medium, float(xs[j, i]), float(ys[j, i]), r_g_cm, nu_obs_hz, tau_cut, rtol, atol)
+            (observer, medium, float(xs[j, i]), float(ys[j, i]), r_g_cm, nu_obs_hz, tau_cut, rtol, atol, n_sub)
             for j in range(size)
             for i in range(size)
         ]
