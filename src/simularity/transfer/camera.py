@@ -155,6 +155,38 @@ def _trace_pixel(payload):
     return ray.intensity_nu, ray.optical_depth
 
 
+# Each process owns a single read-only observer/medium/configuration. With spawn
+# the medium is serialized once at process startup; with fork the immutable
+# dump can stay copy-on-write. Pixel tasks contain just two scalar coordinates.
+_WORKER_TRANSFER_CONTEXT: tuple | None = None
+
+
+def _init_transfer_worker(context: tuple) -> None:
+    global _WORKER_TRANSFER_CONTEXT
+    _WORKER_TRANSFER_CONTEXT = context
+
+
+def _trace_worker_pixel(xy: tuple[float, float]):
+    """Reconstruct the serial ray arguments from this worker's run context."""
+    context = _WORKER_TRANSFER_CONTEXT
+    if context is None:
+        raise RuntimeError("transfer worker has no initialized render context")
+    return _trace_pixel((*context[:2], *xy, *context[2:]))
+
+
+def _trace_python_pixels(jobs, workers: int):
+    if workers == 1 or len(jobs) == 1:
+        return [_trace_pixel(job) for job in jobs]
+    # Every job shares the same observer, medium, and transfer options.
+    # Keep only the per-pixel coordinates in the process queue.
+    context = (*jobs[0][:2], *jobs[0][4:])
+    pixels = (job[2:4] for job in jobs)
+    with ProcessPoolExecutor(
+        max_workers=workers, initializer=_init_transfer_worker, initargs=(context,),
+    ) as pool:
+        return list(pool.map(_trace_worker_pixel, pixels, chunksize=1))
+
+
 def render_medium_image(
     observer: CartesianObserver,
     medium,
@@ -220,11 +252,7 @@ def render_medium_image(
             workers = max(1, os.cpu_count() or 1)
         if workers < 1:
             raise ValueError("workers must be positive")
-        if workers == 1 or len(jobs) == 1:
-            results = [_trace_pixel(job) for job in jobs]
-        else:
-            with ProcessPoolExecutor(max_workers=workers) as pool:
-                results = list(pool.map(_trace_pixel, jobs, chunksize=1))
+        results = _trace_python_pixels(jobs, workers)
         for index, (intensity_nu, optical_depth) in enumerate(results):
             j, i = divmod(index, size)
             intensity[j, i] = intensity_nu
