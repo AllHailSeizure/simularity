@@ -44,6 +44,7 @@ add_library(simularity_core STATIC
     cpp/src/synchrotron.cpp
     cpp/src/gold2020.cpp
     cpp/src/riaf.cpp
+    cpp/src/jet.cpp
     cpp/src/grmhd.cpp
     cpp/src/transfer.cpp
     cpp/src/sky.cpp
