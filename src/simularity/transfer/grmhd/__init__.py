@@ -28,6 +28,7 @@ from simularity.transfer.grmhd.emission import (
     CallableElectronDistribution,
     ElectronDistribution,
     bind_electron_distribution,
+    kappa_synchrotron_distribution,
     thermal_synchrotron_distribution,
 )
 from simularity.transfer.grmhd.hdf5 import GrmhdDump, read_dump
@@ -91,6 +92,7 @@ __all__ = [
     "render_grmhd_230ghz",
     "resolve_grmhd_backend",
     "sample_dump_mks_benchmark",
+    "kappa_synchrotron_distribution",
     "thermal_synchrotron_distribution",
     "volumetric_synchrotron_manifest",
     "volumetric_field_arrays",
