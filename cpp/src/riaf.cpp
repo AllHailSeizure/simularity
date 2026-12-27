@@ -49,20 +49,11 @@ std::pair<double, double> allowed_omega_interval(const BLMetric& metric_state) {
     return {omega_lo, omega_hi};
 }
 
-double zamo_omega(const BLMetric& metric_state) {
-    return -metric_state.g_tphi / metric_state.g_phph;
-}
-
 double clamp_omega(const BLMetric& metric_state, double omega) {
     const auto [omega_lo, omega_hi] = allowed_omega_interval(metric_state);
     const double span = omega_hi - omega_lo;
     const double margin = std::max(1.0e-12, 1.0e-6 * span);
     return std::min(std::max(omega, omega_lo + margin), omega_hi - margin);
-}
-
-double subkeplerian_omega(const BLMetric& metric_state, double omega_k, double kappa_k) {
-    const double omega = zamo_omega(metric_state) + kappa_k * (omega_k - zamo_omega(metric_state));
-    return clamp_omega(metric_state, omega);
 }
 
 std::pair<double, double> circular_ut_uphi(const BLMetric& metric_state, double omega) {
@@ -119,17 +110,13 @@ BLMetric metric_state_at(const Geometry& geometry, double r, double theta) {
     return metric_at(geometry.M, geometry.a, r, sin_th, cos_th, geometry.charge);
 }
 
-std::pair<double, double> keplerian_branch(const Geometry& geometry, double r, double kappa_k) {
+std::pair<double, double> keplerian_branch(const Geometry& geometry, double r) {
     const double risco = r_isco(geometry.M, geometry.a / geometry.M);
     if (r >= risco) {
-        const BLMetric state = metric_at(geometry.M, geometry.a, r, 1.0, 0.0, geometry.charge);
-        const double omega_k = keplerian_angular_velocity(geometry.M, geometry.a, r);
-        return {0.0, subkeplerian_omega(state, omega_k, kappa_k)};
+        return {0.0, keplerian_angular_velocity(geometry.M, geometry.a, r)};
     }
     const BLMetric state_isco = metric_at(geometry.M, geometry.a, risco, 1.0, 0.0, geometry.charge);
-    const double omega_isco = subkeplerian_omega(
-        state_isco, keplerian_angular_velocity(geometry.M, geometry.a, risco), kappa_k
-    );
+    const double omega_isco = keplerian_angular_velocity(geometry.M, geometry.a, risco);
     const auto [u_t_isco, u_phi_isco] = circular_ut_uphi(state_isco, omega_isco);
     const auto [energy, angular] = conserved_from_velocity(state_isco, u_t_isco, u_phi_isco);
     const BLMetric state = metric_at(geometry.M, geometry.a, r, 1.0, 0.0, geometry.charge);
@@ -150,7 +137,7 @@ std::pair<double, double> freefall_branch(const Geometry& geometry, double r, do
 Vec4 riaf_four_velocity_bl(
     const Geometry& geometry, double r, double theta, double kappa_k, double kappa_ff
 ) {
-    const auto [u_r_k, omega_k] = keplerian_branch(geometry, r, kappa_k);
+    const auto [u_r_k, omega_k] = keplerian_branch(geometry, r);
     const auto [u_r_ff, omega_ff] = freefall_branch(geometry, r, theta);
     double u_r = u_r_k + kappa_ff * (u_r_ff - u_r_k);
     double omega = omega_k + (1.0 - kappa_k) * (omega_ff - omega_k);
@@ -257,19 +244,13 @@ std::array<T, 4> mp_riaf_velocity_bl(
     T u_r_k = T(0);
     T omega_k = T(0);
     if (r >= risco) {
-        const MpMetric<T> g = mp_metric(geometry, r, static_cast<T>(kPi / 2.0));
-        const T omega_zamo = -g.g_tphi / g.g_phph;
-        const T omega_kep = std::sqrt(mass) / (r * std::sqrt(r) + spin * std::sqrt(mass));
-        omega_k = mp_clamp_omega(
-            omega_zamo + kappa_k * (omega_kep - omega_zamo), g.g_tt, g.g_tphi, g.g_phph
-        );
+        omega_k = std::sqrt(mass) / (r * std::sqrt(r) + spin * std::sqrt(mass));
     } else {
         const MpMetric<T> g_isco = mp_metric(geometry, risco, static_cast<T>(kPi / 2.0));
-        const T omega_zamo = -g_isco.g_tphi / g_isco.g_phph;
         const T omega_kep =
             std::sqrt(mass) / (risco * std::sqrt(risco) + spin * std::sqrt(mass));
         const T omega_isco = mp_clamp_omega(
-            omega_zamo + kappa_k * (omega_kep - omega_zamo),
+            omega_kep,
             g_isco.g_tt,
             g_isco.g_tphi,
             g_isco.g_phph
@@ -485,10 +466,10 @@ Vec4 magnetic_four_vector_ks(
         seed = vertical;
     } else if (geometry_name == kBFieldHelical) {
         seed = Vec4{
-            toroidal[0] + helical_pitch * vertical[0],
-            toroidal[1] + helical_pitch * vertical[1],
-            toroidal[2] + helical_pitch * vertical[2],
-            toroidal[3] + helical_pitch * vertical[3],
+            toroidal[0] / geometry.M + helical_pitch * vertical[0],
+            toroidal[1] / geometry.M + helical_pitch * vertical[1],
+            toroidal[2] / geometry.M + helical_pitch * vertical[2],
+            toroidal[3] / geometry.M + helical_pitch * vertical[3],
         };
     }
     Vec4 projected = project_orthogonal(geometry, x, y, z, seed, u_up);
@@ -600,8 +581,8 @@ double RiafPlasma::magnetic_strength(double r, double theta, double n_e) const {
     if (b_norm == kBNormDirect) {
         return b0 * std::pow(r / (r_ref * geometry.M), -b_index);
     }
-    const double theta_p = ion_temperature_ratio * theta_e(r, theta);
-    const double pressure = n_e * kMProtonG * kCCmS * kCCmS * theta_p;
+    // Ionized hydrogen: total pressure with physical temperature ratio T_i/T_e.
+    const double pressure = (1.0 + ion_temperature_ratio) * n_e * kMElectronG * kCCmS * kCCmS * theta_e(r, theta);
     return std::sqrt(std::max(0.0, 8.0 * kPi * pressure / plasma_beta));
 }
 

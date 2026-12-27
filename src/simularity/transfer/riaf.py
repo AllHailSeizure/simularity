@@ -27,7 +27,7 @@ from simularity.ks.geometry import Geometry, delta_phi, metric, time_shift_deriv
 from simularity.ks.trace import bl_colatitude
 from simularity.transfer.fluid import EmissionModel, FluidState, TransferCoefficients
 from simularity.transfer.synchrotron import ThermalSynchrotronEmission
-from simularity.transfer.units import C_CM_S, M_PROTON_G
+from simularity.transfer.units import C_CM_S, M_ELECTRON_G
 
 B_FIELD_TOROIDAL = "toroidal"
 B_FIELD_HELICAL = "helical"
@@ -81,22 +81,6 @@ def _allowed_omega_interval(metric_state) -> tuple[float, float]:
     if omega_lo > omega_hi:
         omega_lo, omega_hi = omega_hi, omega_lo
     return omega_lo, omega_hi
-
-
-def _zamo_omega(metric_state) -> float:
-    """Zero-angular-momentum angular velocity ``Ω = −g_{tφ} / g_{φφ}``."""
-    return -metric_state.g_tphi / metric_state.g_phph
-
-
-def _subkeplerian_omega(metric_state, omega_k: float, kappa_k: float) -> float:
-    """Interpolate from ZAMO to Keplerian so the orbit stays timelike.
-
-    Inside the ergosphere a raw ``κ_K Ω_K`` can fall below the minimum
-    allowed angular velocity. Mixing from the ZAMO value keeps
-    ``κ_K = 1`` Keplerian and ``κ_K < 1`` sub-Keplerian.
-    """
-    omega = _zamo_omega(metric_state) + kappa_k * (omega_k - _zamo_omega(metric_state))
-    return _clamp_omega(metric_state, omega)
 
 
 def _clamp_omega(metric_state, omega: float) -> float:
@@ -153,20 +137,14 @@ def _metric_state(geometry: Geometry, r: float, theta: float):
 
 
 def _keplerian_branch(
-    geometry: Geometry, r: float, kappa_k: float
+    geometry: Geometry, r: float
 ) -> tuple[float, float]:
     """Equatorial Keplerian ``(u^r, Ω)`` with an ISCO plunge."""
     risco = r_isco(geometry.M, geometry.a / geometry.M)
     if r >= risco:
-        state = metric_at(geometry.M, geometry.a, r, 1.0, 0.0, geometry.charge)
-        omega_k = keplerian_angular_velocity(geometry.M, geometry.a, r)
-        return 0.0, _subkeplerian_omega(state, omega_k, kappa_k)
+        return 0.0, keplerian_angular_velocity(geometry.M, geometry.a, r)
     state_isco = metric_at(geometry.M, geometry.a, risco, 1.0, 0.0, geometry.charge)
-    omega_isco = _subkeplerian_omega(
-        state_isco,
-        keplerian_angular_velocity(geometry.M, geometry.a, risco),
-        kappa_k,
-    )
+    omega_isco = keplerian_angular_velocity(geometry.M, geometry.a, risco)
     u_t_isco, u_phi_isco = _circular_ut_uphi(state_isco, omega_isco)
     energy, angular = _conserved_from_velocity(state_isco, u_t_isco, u_phi_isco)
     state = metric_at(geometry.M, geometry.a, r, 1.0, 0.0, geometry.charge)
@@ -193,8 +171,12 @@ def riaf_four_velocity_bl(
     kappa_k: float,
     kappa_ff: float,
 ) -> np.ndarray:
-    """Boyer–Lindquist ``(u^t, u^r, u^θ, u^φ)`` of the mixed RIAF flow."""
-    u_r_k, omega_k = _keplerian_branch(geometry, r, kappa_k)
+    """Mixed BL four-velocity (Pu et al. 2016, Eqs. 2–3).
+
+    Apply the radial free-fall fraction and angular Keplerian fraction
+    once to the independent, unmixed branches.
+    """
+    u_r_k, omega_k = _keplerian_branch(geometry, r)
     u_r_ff, omega_ff = _freefall_branch(geometry, r, theta)
     u_r = u_r_k + kappa_ff * (u_r_ff - u_r_k)
     omega = omega_k + (1.0 - kappa_k) * (omega_ff - omega_k)
@@ -306,19 +288,12 @@ def _mp_riaf_velocity_bl(geometry: Geometry, r, theta, kappa_k, kappa_ff):
     kappa_ff = mp.mpf(kappa_ff)
     # Keplerian branch, evaluated on the equator.
     if r >= risco:
-        g_tt, g_tphi, g_rr, g_phph, _, _ = _mp_metric(geometry, r, mp.pi / 2)
-        omega_zamo = -g_tphi / g_phph
-        omega_kep = _mp_kepler_omega(mass, spin, r)
-        omega_k = _mp_clamp_omega(
-            omega_zamo + kappa_k * (omega_kep - omega_zamo), g_tt, g_tphi, g_phph
-        )
+        omega_k = _mp_kepler_omega(mass, spin, r)
         u_r_k = mp.mpf('0')
     else:
         g_tt, g_tphi, g_rr, g_phph, _, _ = _mp_metric(geometry, risco, mp.pi / 2)
-        omega_zamo = -g_tphi / g_phph
-        omega_kep = _mp_kepler_omega(mass, spin, risco)
         omega_isco = _mp_clamp_omega(
-            omega_zamo + kappa_k * (omega_kep - omega_zamo), g_tt, g_tphi, g_phph
+            _mp_kepler_omega(mass, spin, risco), g_tt, g_tphi, g_phph
         )
         quad = g_tt + 2 * omega_isco * g_tphi + omega_isco * omega_isco * g_phph
         u_t_isco = 1 / mp.sqrt(-quad)
@@ -478,7 +453,7 @@ def magnetic_four_vector_ks(
     elif geometry_name == B_FIELD_VERTICAL:
         seed = vertical
     else:
-        seed = toroidal + helical_pitch * vertical
+        seed = toroidal / geometry.M + helical_pitch * vertical
     projected = _project_orthogonal(geometry, x, y, z, seed, u_up)
     # A second projection removes residual u·b from near-horizon roundoff.
     projected = _project_orthogonal(geometry, x, y, z, projected, u_up)
@@ -492,7 +467,13 @@ def magnetic_four_vector_ks(
 
 @dataclass(frozen=True)
 class RiafPlasma:
-    """Smooth analytic RIAF supplying :class:`FluidState` samples only."""
+    """Smooth analytic RIAF supplying :class:`FluidState` samples only.
+
+    Beta mode assumes ionized hydrogen, with total gas pressure and
+    ``ion_temperature_ratio = T_i/T_e``. Helical pitch is a length in
+    gravitational radii multiplying the vertical coordinate seed, not
+    a local fluid-frame pitch angle.
+    """
 
     geometry: Geometry
     n_e0: float = 1.0e5
@@ -595,9 +576,8 @@ class RiafPlasma:
             return 0.0
         if self.b_norm == B_NORM_DIRECT:
             return self.b0 * (r / (self.r_ref * self.geometry.M)) ** (-self.b_index)
-        # β = P_gas / P_mag with P_mag = B²/8π and ion pressure n_e m_p c² Θ_p.
-        theta_p = self.ion_temperature_ratio * self.theta_e(r, theta)
-        pressure = n_e * M_PROTON_G * C_CM_S * C_CM_S * theta_p
+        # β = P_gas / P_mag; for ionized hydrogen, P_i/P_e = T_i/T_e.
+        pressure = (1.0 + self.ion_temperature_ratio) * n_e * M_ELECTRON_G * C_CM_S**2 * self.theta_e(r, theta)
         return math.sqrt(max(0.0, 8.0 * math.pi * pressure / self.plasma_beta))
 
     def fluid_state(self, x: float, y: float, z: float) -> FluidState:
