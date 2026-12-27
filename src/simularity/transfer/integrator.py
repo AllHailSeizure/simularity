@@ -34,7 +34,7 @@ from simularity.transfer.backend import (
     require_backend,
     resolve_grmhd_backend,
 )
-from simularity.transfer.fluid import TransferMedium
+from simularity.transfer.fluid import TransferMedium, require_transfer_geometry
 from simularity.transfer.units import affine_step_cgs
 
 DEFAULT_TAU_CUT = 25.0
@@ -272,6 +272,7 @@ def integrate_ray(
     observer=None,
 ) -> RayTransferResult:
     """Trace one camera ray backward and accumulate ``(τ, ℐ)`` in one pass."""
+    require_transfer_geometry(geometry, medium, observer)
     from simularity.transfer.grmhd.medium import GrmhdMedium
 
     if isinstance(medium, GrmhdMedium):
