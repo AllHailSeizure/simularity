@@ -110,7 +110,12 @@ def pinhole_corner_directions(size: int, fov: float) -> np.ndarray:
 
 
 def weak_field_source_direction(image_direction, mass: float, distance: float) -> np.ndarray:
-    """Map an observed direction to the source plane with weak-field deflection."""
+    """Sample the weak-field angular map for diffuse background visualization.
+
+    At its nonzero-mass singular axis the returned axis is only a sampling
+    placeholder, not a physical image. Use :func:`project_weak_field_stars`
+    for point sources rather than interpolating this map across the singularity.
+    """
     image = np.asarray(image_direction, dtype=float)
     image = image / np.linalg.norm(image)
     theta_e = einstein_radius(mass, distance)
@@ -128,6 +133,60 @@ def weak_field_source_direction(image_direction, mass: float, distance: float) -
     return source / np.linalg.norm(source)
 
 
+def project_weak_field_stars(star_vectors, star_flux, observed_omega, fov: float,
+                             mass: float, distance: float) -> np.ndarray:
+    """Project the two physical point-lens image branches, in camera coordinates.
+
+    This is the weak-field angular lens equation beta=theta-theta_E**2/theta,
+    not a strong-field geodesic solver. Sources lie in the forward hemisphere
+    of its local source plane (+x optical axis); directions behind that plane
+    are outside this approximation. Each visible image is deposited into the
+    finite pinhole pixel containing its root with solid-angle magnification
+    |sin(theta)/sin(beta) * dtheta/dbeta|. An exactly aligned nonzero point
+    source has divergent magnification and needs a finite-source model.
+    """
+    theta_e = einstein_radius(mass, distance)
+    omega = np.asarray(observed_omega, dtype=float)
+    if (omega.ndim != 2 or omega.shape[0] != omega.shape[1] or not omega.size
+            or np.any(~np.isfinite(omega)) or np.any(omega <= 0.)
+            or not 0. < fov < math.pi):
+        raise ValueError("positive square pixel areas and fov in (0, pi) required")
+    size = omega.shape[0]
+    vectors = np.asarray(star_vectors, dtype=float).reshape(-1, 3)
+    flux = np.asarray(star_flux, dtype=float).reshape(-1)
+    norms = np.linalg.norm(vectors, axis=1)
+    if (len(vectors) != len(flux) or np.any(~np.isfinite(norms)) or np.any(norms <= 0.)
+            or np.any(~np.isfinite(flux)) or np.any(flux < 0.)):
+        raise ValueError("star vectors and nonnegative flux must match and be finite")
+    vectors = vectors / norms[:, None]
+    if theta_e == 0.:
+        return project_stars_quads(vectors, flux, pinhole_corner_directions(size, fov), omega)
+    forward = (vectors[:, 0] > 0.) & (flux > 0.)
+    vectors, flux = vectors[forward], flux[forward]
+    rho = np.linalg.norm(vectors[:, 1:], axis=1)
+    if np.any(rho <= 8. * np.finfo(float).eps):
+        raise ValueError("aligned Einstein-ring point source has divergent magnification; finite source required")
+    beta = np.arctan2(rho, vectors[:, 0])
+    radial = vectors[:, 1:] / rho[:, None]
+    discriminant = np.hypot(beta, 2. * theta_e)
+    positive = (beta + discriminant) / 2.
+    # Avoid cancellation in the faint secondary root at large beta/theta_E.
+    negative = -(theta_e * theta_e) / positive
+    half = math.tan(fov / 2.)
+    edges = np.linspace(-half, half, size + 1)
+    integrated = np.zeros_like(omega)
+    for theta in (positive, negative):
+        visible = np.abs(theta) < math.pi / 2.
+        t = theta[visible]
+        tangent = np.tan(t)[:, None] * radial[visible]
+        col = np.searchsorted(edges, -tangent[:, 0], side="right") - 1
+        row = np.searchsorted(edges, tangent[:, 1], side="right") - 1
+        inside = (col >= 0) & (col < size) & (row >= 0) & (row < size)
+        magnification = np.abs(np.sin(t) * t / (rho[visible] * discriminant[visible]))
+        np.add.at(integrated, (row[inside], col[inside]), flux[visible][inside] * magnification[inside])
+    return integrated / omega
+
+
 def _valid_pixel_mask(valid_pixels, shape):
     if valid_pixels is None:
         return None
@@ -135,6 +194,10 @@ def _valid_pixel_mask(valid_pixels, shape):
     if mask.shape != shape or not np.all((mask == 0) | (mask == 1)):
         raise ValueError("valid_pixels must be a boolean or 0/1 pixel-grid mask")
     return np.ascontiguousarray(mask, dtype=bool)
+
+
+class _SingularWeakFieldCornerGrid(np.ndarray):
+    """Array marker: diffuse map crossing the weak-field optical singularity."""
 
 
 def project_stars_quads(
@@ -152,8 +215,12 @@ def project_stars_quads(
     ``corner_sky`` has shape ``(H+1, W+1, 3)`` and stores the asymptotic
     sky direction of each pixel corner. A star inside a pixel's source
     quad contributes ``flux / dΩ_src`` to that pixel's intensity, so the
-    observed pixel flux is ``μ * flux``.
+    observed pixel flux is ``μ * flux``. This generic interpolation assumes
+    valid continuous source quads; weak-field point-lens maps have a singular
+    axis and require :func:`project_weak_field_stars` instead.
     """
+    if isinstance(corner_sky, _SingularWeakFieldCornerGrid):
+        raise ValueError("singular weak-field corner grid cannot project point stars; use project_weak_field_stars")
     star_vectors = np.asarray(star_vectors, dtype=float)
     star_flux = np.asarray(star_flux, dtype=float)
     corner_sky = np.asarray(corner_sky, dtype=float)
@@ -395,7 +462,15 @@ def integrate_intensity(intensity, omega) -> float:
 def weak_field_corner_sky(
     size: int, fov: float, mass: float, distance: float, optical_axis=None
 ) -> np.ndarray:
-    """Source-plane sky directions for a weak-field Schwarzschild camera."""
+    """Sample source-plane directions for the weak-field diffuse sky map.
+
+    The corner map crosses a singular optical axis for nonzero mass; it is
+    not a continuous source tessellation for point-star deposition. Use
+    :func:`project_weak_field_stars` with local camera-frame source vectors.
+    Nonzero-mass grids carry an ndarray subclass marker so direct calls to
+    :func:`project_stars_quads` reject this unsupported combination. Coercing
+    to a plain array loses that marker; it does not make the map continuous.
+    """
     axis = np.array([1.0, 0.0, 0.0] if optical_axis is None else optical_axis, dtype=float)
     axis = axis / np.linalg.norm(axis)
     camera = pinhole_corner_directions(size, fov)
@@ -417,7 +492,7 @@ def weak_field_corner_sky(
             )
             rot = np.eye(3) + vx + vx @ vx * (1.0 / (1.0 + c))
         corners = corners @ rot.T
-    return corners
+    return corners.view(_SingularWeakFieldCornerGrid) if mass != 0. else corners
 
 
 def image_plane_angles(size: int, fov: float) -> tuple[np.ndarray, np.ndarray]:

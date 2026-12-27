@@ -15,6 +15,7 @@ from simularity.sky.project import (
     integrate_intensity,
     observed_omega_grid,
     project_stars_quads,
+    project_weak_field_stars,
     quad_solid_angle_grid,
     unlensed_corner_sky,
     weak_field_corner_sky,
@@ -73,7 +74,9 @@ def render_physical_sky(
     """Sample the Milky Way, apply the sky shift, and project catalog stars.
 
     ``lens="unlensed"`` uses flat-spacetime outer-boundary directions.
-    ``lens="weak-field"`` uses the Schwarzschild source-plane map.
+    ``lens="weak-field"`` uses the Schwarzschild angular lens map, with
+    explicit two-branch stellar image roots in the forward source hemisphere.
+    Exactly aligned nonzero point sources require a finite-source model.
     """
     if size < 1:
         raise ValueError("size must be positive")
@@ -103,14 +106,15 @@ def render_physical_sky(
     )
     omega_obs = observed_omega_grid(size, fov, backend=backend, workers=workers)
     omega_src = quad_solid_angle_grid(corners, backend=backend, workers=workers)
-    star_intensity = project_stars_quads(
-        star_vectors,
-        star_flux,
-        corners,
-        omega_obs,
-        backend=backend,
-        workers=workers,
-    )
+    if lens == "weak-field" and mass != 0.:
+        # Transform the source catalog into the local +x optical-axis frame.
+        # Point roots are independent of any sampled corner-map singularity.
+        local_stars = np.asarray(star_vectors, dtype=float).reshape(-1, 3) @ _weak_field_observer_basis(theta_o, phi_o).T
+        star_intensity = project_weak_field_stars(local_stars, star_flux, omega_obs, fov, mass, distance)
+    else:
+        star_intensity = project_stars_quads(
+            star_vectors, star_flux, corners, omega_obs, backend=backend, workers=workers,
+        )
     star_xyz = np.zeros((size, size, 3), dtype=float)
     teff = np.broadcast_to(np.asarray(star_teff_k, dtype=float), (size, size))
     g_arr = np.broadcast_to(np.asarray(g_sky, dtype=float), (size, size))
