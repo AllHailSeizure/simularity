@@ -1,6 +1,7 @@
 #include "simularity/synchrotron.hpp"
 
 #include "simularity/transfer_units.hpp"
+#include "simularity/thermal_table.hpp"
 
 #include <algorithm>
 #include <array>
@@ -8,6 +9,8 @@
 #include <initializer_list>
 #include <limits>
 #include <stdexcept>
+#include <sstream>
+#include <iomanip>
 
 namespace simularity {
 namespace {
@@ -288,7 +291,7 @@ double pitch_angle_sine(
     return std::max(0.0, std::min(1.0, sine));
 }
 
-double thermal_synchrotron_emissivity(
+double leung_thermal_fit_emissivity(
     double nu_hz, double n_e, double theta_e, double b_gauss, double sin_theta_b
 ) {
     require_finite_values({nu_hz, n_e, theta_e, b_gauss, sin_theta_b}, "synchrotron parameters must be finite");
@@ -337,10 +340,10 @@ double thermal_synchrotron_emissivity(
     return j_nu;
 }
 
-double thermal_synchrotron_absorptivity(
+double leung_thermal_fit_absorptivity(
     double nu_hz, double n_e, double theta_e, double b_gauss, double sin_theta_b
 ) {
-    const double j_nu = thermal_synchrotron_emissivity(nu_hz, n_e, theta_e, b_gauss, sin_theta_b);
+    const double j_nu = leung_thermal_fit_emissivity(nu_hz, n_e, theta_e, b_gauss, sin_theta_b);
     if (j_nu <= 0.0) {
         return 0.0;
     }
@@ -353,6 +356,43 @@ double thermal_synchrotron_absorptivity(
         return 0.0;
     }
     return alpha;
+}
+
+std::pair<double, double> thermal_synchrotron_coefficients(
+    double nu_hz, double n_e, double theta_e, double b_gauss, double sin_theta_b
+) {
+    require_finite_values({nu_hz, n_e, theta_e, b_gauss, sin_theta_b}, "synchrotron parameters must be finite");
+    if (nu_hz <= 0 || n_e <= 0 || theta_e <= 0 || b_gauss <= 0) return {0., 0.};
+    const double sine = std::clamp(sin_theta_b, 0., 1.);
+    if (sine == 0.) return {0., 0.};
+    const double ratio = nu_hz / cyclotron_frequency_hz(b_gauss);
+    const auto status = thermal_fit_status(theta_e, ratio, sine);
+    if (status == "table") return thermal_table_coefficients(nu_hz, n_e, theta_e, b_gauss, sine);
+    if (status == "cold_risk") {
+        std::ostringstream diagnostic;
+        diagnostic << std::setprecision(17)
+                   << "unsupported cold thermal synchrotron regime: theta_e=" << theta_e
+                   << ", nu/nu_c=" << ratio << ", folded pitch=" << std::asin(sine)*180./kPi
+                   << " deg; outside validated table, Leung fit risks order-unity error";
+        throw std::invalid_argument(diagnostic.str());
+    }
+    const double j_nu = leung_thermal_fit_emissivity(nu_hz, n_e, theta_e, b_gauss, sine);
+    if (j_nu <= 0.) return {0., 0.};
+    const double brightness = planck_nu(nu_hz, electron_temperature_k(theta_e));
+    const double alpha = brightness > 0. ? j_nu / brightness : 0.;
+    return {j_nu, std::isfinite(alpha) && alpha >= 0. ? alpha : 0.};
+}
+
+double thermal_synchrotron_emissivity(
+    double nu_hz, double n_e, double theta_e, double b_gauss, double sin_theta_b
+) {
+    return thermal_synchrotron_coefficients(nu_hz, n_e, theta_e, b_gauss, sin_theta_b).first;
+}
+
+double thermal_synchrotron_absorptivity(
+    double nu_hz, double n_e, double theta_e, double b_gauss, double sin_theta_b
+) {
+    return thermal_synchrotron_coefficients(nu_hz, n_e, theta_e, b_gauss, sin_theta_b).second;
 }
 
 ThermalSynchrotronEmission::ThermalSynchrotronEmission(Geometry geometry_)
@@ -368,20 +408,9 @@ TransferCoefficients ThermalSynchrotronEmission::coefficients(
     const double sine = pitch_angle_sine(
         geometry, fluid.x, fluid.y, fluid.z, k_cov, fluid.u_up, fluid.b_up
     );
-    const double j_nu = thermal_synchrotron_emissivity(
+    const auto [j_nu, alpha_nu] = thermal_synchrotron_coefficients(
         nu_hz, fluid.n_e, fluid.theta_e, b_gauss, sine
     );
-    if (j_nu <= 0.0) {
-        return TransferCoefficients{0.0, 0.0};
-    }
-    const double brightness = planck_nu(nu_hz, electron_temperature_k(fluid.theta_e));
-    if (brightness <= 0.0) {
-        return TransferCoefficients{j_nu, 0.0};
-    }
-    const double alpha_nu = j_nu / brightness;
-    if (!std::isfinite(alpha_nu) || alpha_nu < 0.0) {
-        return TransferCoefficients{j_nu, 0.0};
-    }
     return TransferCoefficients{j_nu, alpha_nu};
 }
 

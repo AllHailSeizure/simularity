@@ -25,6 +25,8 @@ from simularity.transfer.synchrotron import (
     electron_temperature_k,
     pitch_angle_sine,
     planck_nu,
+    leung_thermal_fit_emissivity,
+    leung_thermal_fit_absorptivity,
     thermal_synchrotron_absorptivity,
     thermal_synchrotron_emissivity,
 )
@@ -175,7 +177,7 @@ def test_synchrotron_high_frequency_exponential_cutoff():
     assert j_ext < 1.0e-12 * j_mid
     # Extreme frequencies stay finite.
     assert thermal_synchrotron_emissivity(1.0e30, n_e, theta_e, b_gauss, sine) == 0.0
-    assert isfinite(thermal_synchrotron_emissivity(1.0e-20, n_e, theta_e, b_gauss, sine))
+    assert isfinite(leung_thermal_fit_emissivity(1.0e-20, n_e, theta_e, b_gauss, sine))
 
 
 def test_synchrotron_vanishes_when_pitch_sine_vanishes():
@@ -226,14 +228,14 @@ def test_synchrotron_absolute_emissivity_matches_direct_bessel(theta_e):
 
 
 def test_synchrotron_cold_maxwellian_stays_finite():
-    """Small Θ_e makes 1/K₂ huge; log-space assembly must stay finite."""
+    """Explicit legacy fit stress: small Θ_e makes 1/K₂ huge; log-space assembly must stay finite."""
     n_e, theta_e, b_gauss, sine = 1.0e4, 0.05, 20.0, 0.8
     nu_c = cyclotron_frequency_hz(b_gauss)
     nu_s = (2.0 / 9.0) * nu_c * theta_e * theta_e * sine
     nu = 20.0 * nu_s
     expected = _direct_leung_emissivity(nu, n_e, theta_e, b_gauss, sine)
-    j_nu = thermal_synchrotron_emissivity(nu, n_e, theta_e, b_gauss, sine)
-    alpha = thermal_synchrotron_absorptivity(nu, n_e, theta_e, b_gauss, sine)
+    j_nu = leung_thermal_fit_emissivity(nu, n_e, theta_e, b_gauss, sine)
+    alpha = leung_thermal_fit_absorptivity(nu, n_e, theta_e, b_gauss, sine)
     brightness = planck_nu(nu, electron_temperature_k(theta_e))
     assert expected > 0.0
     assert isfinite(j_nu) and j_nu > 0.0
@@ -242,7 +244,7 @@ def test_synchrotron_cold_maxwellian_stays_finite():
     # Colder still: kn(2, 1/Θ_e) underflows, but j_ν must remain finite.
     cold_theta = 0.002
     cold_nu = 20.0 * (2.0 / 9.0) * nu_c * cold_theta * cold_theta * sine
-    cold_j = thermal_synchrotron_emissivity(cold_nu, n_e, cold_theta, b_gauss, sine)
+    cold_j = leung_thermal_fit_emissivity(cold_nu, n_e, cold_theta, b_gauss, sine)
     assert isfinite(cold_j) and cold_j > 0.0
 
 

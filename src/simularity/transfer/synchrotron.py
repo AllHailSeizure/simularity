@@ -5,7 +5,7 @@ wavevector and a comoving frequency. It never inspects the plasma model that
 produced the sample, so a later polarized Stokes solver can reuse the same
 ``u^μ`` and ``b^μ``.
 
-Thermal Stokes-I emissivity follows Leung, Gammie & Noble (2011, ApJ 737, 21,
+The explicitly approximate thermal Stokes-I fit follows Leung, Gammie & Noble (2011, ApJ 737, 21,
 Eq. 72; also Eq. 78 of the preprint) as restated by Pandya et al. (2016,
 ApJ 822, 34, Eq. 24):
 
@@ -156,14 +156,16 @@ def pitch_angle_sine(
     return max(0.0, min(1.0, sine))
 
 
-def thermal_synchrotron_emissivity(
+def leung_thermal_fit_emissivity(
     nu_hz: float,
     n_e: float,
     theta_e: float,
     b_gauss: float,
     sin_theta_b: float,
 ) -> float:
-    """Leung / Pandya thermal Stokes-I emissivity ``j_ν`` in cgs.
+    """Approximate Leung / Pandya thermal Stokes-I emissivity in cgs.
+
+    Explicit legacy fit, including cold extrapolation; not a physical reference.
 
     Returns zero for vanishing density, field, temperature or pitch-angle
     sine, and for frequencies so far above ``ν_s`` that the fitting formula
@@ -229,15 +231,15 @@ def _log_leung_shape(log_x: float) -> float:
     return log_sixth + math.log(inner)
 
 
-def thermal_synchrotron_absorptivity(
+def leung_thermal_fit_absorptivity(
     nu_hz: float,
     n_e: float,
     theta_e: float,
     b_gauss: float,
     sin_theta_b: float,
 ) -> float:
-    """Kirchhoff absorptivity ``α_ν = j_ν / B_ν(T_e)``."""
-    j_nu = thermal_synchrotron_emissivity(nu_hz, n_e, theta_e, b_gauss, sin_theta_b)
+    """Kirchhoff absorption using the explicit approximate Leung fit."""
+    j_nu = leung_thermal_fit_emissivity(nu_hz, n_e, theta_e, b_gauss, sin_theta_b)
     if j_nu <= 0.0:
         return 0.0
     brightness = planck_nu(nu_hz, electron_temperature_k(theta_e))
@@ -247,6 +249,57 @@ def thermal_synchrotron_absorptivity(
     if not math.isfinite(alpha) or alpha < 0.0:
         return 0.0
     return alpha
+
+
+def thermal_synchrotron_coefficients(
+    nu_hz: float, n_e: float, theta_e: float, b_gauss: float, sin_theta_b: float
+) -> tuple[float, float]:
+    """Strict thermal Stokes-I pair, using the validated table when available.
+
+    Outside the table, reject the Leung frequency-dependent cold-risk
+    region; the remaining Leung approximation is not an accuracy guarantee.
+    The historical zero-density/field/temperature/frequency and exact-parallel
+    conventions are retained. See the explicit legacy fit for extrapolation.
+    """
+    from simularity.transfer.thermal_table import thermal_fit_status, thermal_table_coefficients
+
+    if not all(math.isfinite(v) for v in (nu_hz, n_e, theta_e, b_gauss, sin_theta_b)):
+        raise ValueError("synchrotron parameters must be finite")
+    if nu_hz <= 0 or n_e <= 0 or theta_e <= 0 or b_gauss <= 0:
+        return 0.0, 0.0
+    sine = max(0.0, min(1.0, sin_theta_b))
+    if sine == 0:
+        return 0.0, 0.0
+    ratio = nu_hz / cyclotron_frequency_hz(b_gauss)
+    status = thermal_fit_status(theta_e, ratio, sine)
+    if status == "table":
+        return thermal_table_coefficients(nu_hz, n_e, theta_e, b_gauss, sine)
+    if status == "cold_risk":
+        raise ValueError(
+            f"unsupported cold thermal synchrotron regime: theta_e={theta_e:.17g}, "
+            f"nu/nu_c={ratio:.17g}, folded pitch={math.degrees(math.asin(sine)):.17g} deg; "
+            "outside validated table, Leung fit risks order-unity error"
+        )
+    j_nu = leung_thermal_fit_emissivity(nu_hz, n_e, theta_e, b_gauss, sine)
+    if j_nu <= 0:
+        return 0.0, 0.0
+    brightness = planck_nu(nu_hz, electron_temperature_k(theta_e))
+    alpha = j_nu / brightness if brightness > 0 else 0.0
+    return j_nu, alpha if math.isfinite(alpha) and alpha >= 0 else 0.0
+
+
+def thermal_synchrotron_emissivity(
+    nu_hz: float, n_e: float, theta_e: float, b_gauss: float, sin_theta_b: float
+) -> float:
+    """Thermal Stokes-I emissivity with strict cold-regime routing."""
+    return thermal_synchrotron_coefficients(nu_hz, n_e, theta_e, b_gauss, sin_theta_b)[0]
+
+
+def thermal_synchrotron_absorptivity(
+    nu_hz: float, n_e: float, theta_e: float, b_gauss: float, sin_theta_b: float
+) -> float:
+    """Thermal Kirchhoff absorption with strict cold-regime routing."""
+    return thermal_synchrotron_coefficients(nu_hz, n_e, theta_e, b_gauss, sin_theta_b)[1]
 
 
 class ThermalSynchrotronEmission:
@@ -271,17 +324,9 @@ class ThermalSynchrotronEmission:
         sine = pitch_angle_sine(
             self.geometry, fluid.x, fluid.y, fluid.z, k_cov, fluid.u_up, fluid.b_up
         )
-        j_nu = thermal_synchrotron_emissivity(
+        j_nu, alpha_nu = thermal_synchrotron_coefficients(
             nu_hz, fluid.n_e, fluid.theta_e, b_gauss, sine
         )
-        if j_nu <= 0.0:
-            return TransferCoefficients(0.0, 0.0)
-        brightness = planck_nu(nu_hz, electron_temperature_k(fluid.theta_e))
-        if brightness <= 0.0:
-            return TransferCoefficients(j_nu, 0.0)
-        alpha_nu = j_nu / brightness
-        if not math.isfinite(alpha_nu) or alpha_nu < 0.0:
-            return TransferCoefficients(j_nu, 0.0)
         return TransferCoefficients(j_nu, alpha_nu)
 
 

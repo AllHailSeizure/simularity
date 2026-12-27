@@ -1,10 +1,10 @@
 # Bounded numerical thermal synchrotron table (issue #179)
 
 The legacy Leung thermal fit can diverge in cold plasma, where it lies
-outside its controlled approximation. This table is an **explicit opt-in
-coefficient evaluator**, not a change to the default renderer or a claim
-that the old fit is accurate outside the table. Issue #179 remains open
-for integration and wider domain/error policy.
+outside its controlled approximation. The strict default coefficient evaluator uses this table within its
+validated domain and rejects unsupported cold-risk samples outside it.
+The remaining hot-fit regime is approximate, not certified to the table
+accuracy. Wider numerical coverage remains future work.
 
 ## Physics and provenance
 
@@ -109,10 +109,41 @@ comoving ν/ν_c ranged 2,464–1.65e8 across the bands. No samples were in
 this numerical table or below the Leung risk estimate. This limited
 actual-ray sample is not a full production validation; it illustrates
 why a narrow colder table cannot replace the current hot RIAF evaluator.
-The previous pinned MAD snapshot was no longer available in the scratch
-environment; no claim of MAD table coverage is made. A robust wider
-table, especially at high frequency ratios, requires additional reference
-convergence and coverage work before changing production coefficients.
+A subsequent sample of the exact pinned MAD snapshot (SHA256
+e0b94f018994edd884550cb92d45a9949b3fdeac333af87c2c8c070073df9be7)
+also found zero cold-risk samples: 21,810 coefficient evaluation events
+per band for 11 finite-κ rays and 6,734 per band for two thermal-only
+rays at 43/86/230 GHz. Finite κ=3.5 uses independent nonthermal fits,
+not the thermal fit. These are sparse unweighted evaluations, including
+possible adaptive repeats, not a guarantee of complete frame coverage.
+See [issue #179's sampling evidence](https://github.com/AllHailSeizure/simularity/issues/179#issuecomment-8117375642).
+
+## Default routing and migration
+
+The public `thermal_synchrotron_emissivity`, `thermal_synchrotron_absorptivity`
+and paired `thermal_synchrotron_coefficients` functions, as well as the
+thermal renderer and κ=+∞ limit, implement identical routing in Python
+and native C++. The validated domain is Θ=.002–.2, ν/ν_c=13–20 and
+folded pitch 45–62.5°. Within it, both coefficients come from the
+numerical table and exact Kirchhoff relation. Outside, a strictly
+positive sample below the estimated cold-risk threshold raises
+`ValueError` with Θ, ν/ν_c and folded pitch; a frame encountering it
+halts rather than treating it as vacuum. No model blending or
+extrapolation is performed. Other samples use the legacy approximate
+fit, not a guaranteed error bound; the threshold is a heuristic and
+there is no claim of controlled accuracy at low harmonics or extreme
+pitch angles. The exact-parallel zero is a retained historical model
+limit, not an independently validated physical zero. Vanishing density
+or magnetic field is separate.
+
+Existing tests intentionally measuring arithmetic properties of the
+approximation (including cold extrapolation and extreme frequency
+stress) now call the explicitly named `leung_thermal_fit_emissivity`
+and `leung_thermal_fit_absorptivity` functions. These opt-in functions
+preserve the old fit and may produce unphysical cold values; no default
+renderer selects them in a cold-risk region. No changes to finite κ
+coefficients were made. A robust wider table requires independent
+reference convergence and coverage work.
 
 Actual public Python and compiled C++ evaluators reproduced all 3,108
 held-out log values to within 5.7e-14 absolute versus the independent

@@ -116,8 +116,10 @@ def test_native_synchrotron_matches_python_reference():
     a_py = thermal_synchrotron_absorptivity(NU_230GHZ_HZ, 1.0e5, 20.0, 30.0, 0.7)
     assert cpp_j(NU_230GHZ_HZ, 1.0e5, 20.0, 30.0, 0.7) == pytest.approx(j_py, rel=1.0e-10)
     assert cpp_alpha(NU_230GHZ_HZ, 1.0e5, 20.0, 30.0, 0.7) == pytest.approx(a_py, rel=1.0e-10)
-    cold = thermal_synchrotron_emissivity(1.0e11, 1.0e4, 0.05, 20.0, 0.8)
-    assert cpp_j(1.0e11, 1.0e4, 0.05, 20.0, 0.8) == pytest.approx(cold, rel=1.0e-8)
+    from simularity.transfer.synchrotron import leung_thermal_fit_emissivity
+    from simularity.ks._native import leung_thermal_fit_emissivity as cpp_fit_j
+    cold = leung_thermal_fit_emissivity(1.0e11, 1.0e4, 0.05, 20.0, 0.8)
+    assert cpp_fit_j(1.0e11, 1.0e4, 0.05, 20.0, 0.8) == pytest.approx(cold, rel=1.0e-8)
 
 
 @pytest.mark.parametrize("kappa", [3.5, 4.0, 5.0, 7.0, float("inf")])

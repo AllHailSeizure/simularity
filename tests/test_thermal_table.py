@@ -1,4 +1,4 @@
-"""Independent numerical and dimensionless controls for the opt-in table."""
+"""Independent numerical and dimensionless controls for the thermal table and strict routing."""
 import math
 import hashlib
 import struct
@@ -110,3 +110,95 @@ def test_interpolation_continuity_at_resolution_transition():
     below = thermal_table_log_coefficient(theta_knot * (1-1e-9), *args)
     above = thermal_table_log_coefficient(theta_knot * (1+1e-9), *args)
     assert abs(below-above) < 1e-6
+
+
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+def test_strict_default_cold_audit(backend):
+    from simularity.transfer import synchrotron as py
+    if backend == "cpp" and not native_available():
+        pytest.skip("native extension required")
+    impl = native_module() if backend == "cpp" else py
+    args = (43e9, 1e5, .002, 1000., SINE)
+    # Independent harmonic-sum reference; abs=0 is essential for tiny j.
+    expected = (1.06419125643483e-36, 1.57955162788194e-28)
+    assert impl.thermal_synchrotron_coefficients(*args) == pytest.approx(expected, rel=.05, abs=0)
+    assert impl.thermal_synchrotron_emissivity(*args) == pytest.approx(expected[0], rel=.05, abs=0)
+    assert impl.thermal_synchrotron_absorptivity(*args) == pytest.approx(expected[1], rel=.05, abs=0)
+    assert impl.kappa_synchrotron_emissivity(*args, float("inf")) == pytest.approx(expected[0], rel=.05, abs=0)
+    assert impl.kappa_synchrotron_absorptivity(*args, float("inf")) == pytest.approx(expected[1], rel=.05, abs=0)
+    assert impl.leung_thermal_fit_emissivity(*args) > 1e80
+
+
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+@pytest.mark.parametrize("theta,ratio,angle", [
+    (.001, 15., 60.), (.05, 100., 60.), (.05, 1., 60.), (.05, 15., 90.),
+    (.05, 15., 30.), (.201, 15., 60.),
+])
+def test_strict_default_rejects_unsupported_cold_not_vacuum(backend, theta, ratio, angle):
+    from simularity.transfer import synchrotron as py
+    if backend == "cpp" and not native_available():
+        pytest.skip("native extension required")
+    impl = native_module() if backend == "cpp" else py
+    nu = ratio * cyclotron_frequency_hz(1000.)
+    args = (nu, 1e5, theta, 1000., math.sin(math.radians(angle)))
+    for name in ("thermal_synchrotron_coefficients", "thermal_synchrotron_emissivity",
+                 "thermal_synchrotron_absorptivity", "kappa_synchrotron_emissivity",
+                 "kappa_synchrotron_absorptivity"):
+        extra = (float("inf"),) if name.startswith("kappa") else ()
+        with pytest.raises(ValueError, match=r"unsupported cold.*theta_e=.*nu/nu_c=.*folded pitch="):
+            getattr(impl, name)(*args, *extra)
+
+
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+def test_hot_route_and_exact_parallel_convention(backend):
+    from simularity.transfer import synchrotron as py
+    if backend == "cpp" and not native_available():
+        pytest.skip("native extension required")
+    impl = native_module() if backend == "cpp" else py
+    args = (230e9, 1e5, 20., 30., .7)
+    assert impl.thermal_synchrotron_emissivity(*args) == impl.leung_thermal_fit_emissivity(*args)
+    assert impl.thermal_synchrotron_absorptivity(*args) == impl.leung_thermal_fit_absorptivity(*args)
+    # Historical model limit, not a claimed exact harmonic reference. Separate
+    # from true absence of density/field, which is physically vacuum here.
+    assert impl.thermal_synchrotron_coefficients(43e9, 1e5, .002, 1000., 0.) == (0., 0.)
+    assert impl.thermal_synchrotron_coefficients(43e9, 0., .002, 1000., SINE) == (0., 0.)
+    assert impl.thermal_synchrotron_coefficients(43e9, 1e5, .002, 0., SINE) == (0., 0.)
+
+
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+def test_cold_riaf_frame_halts_with_diagnostic(backend):
+    from simularity.transfer.camera import render_riaf_230ghz
+    if backend == "cpp" and not native_available():
+        pytest.skip("native extension required")
+    with pytest.raises(ValueError, match=r"unsupported cold.*theta_e=.*nu/nu_c=.*folded pitch="):
+        render_riaf_230ghz(
+            size=3, workers=2, backend=backend, spin=.5, inclination_deg=60.,
+            camera_radius=100., fov_m=18.,
+            plasma_kwargs={"n_e0": 1e5, "theta_e0": .002, "b0": 1000.},
+        )
+
+
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+def test_infinite_kappa_cold_frame_halts_with_diagnostic(backend):
+    from simularity.ks.geometry import Geometry
+    from simularity.transfer.camera import far_field_observer, render_medium_image
+    from simularity.transfer.riaf import RiafMedium, RiafPlasma
+    from simularity.transfer.synchrotron import KappaSynchrotronEmission
+    from simularity.transfer.units import (
+        M87_DISTANCE_CM, M87_MASS_MSUN, NU_230GHZ_HZ, gravitational_radius_cm_from_msun,
+    )
+    if backend == "cpp" and not native_available():
+        pytest.skip("native extension required")
+    geometry = Geometry(1., .5, 0.)
+    observer = far_field_observer(geometry, 100., 60., model="static")
+    medium = RiafMedium(
+        RiafPlasma(geometry, n_e0=1e5, theta_e0=.002, b0=1000.),
+        emission=KappaSynchrotronEmission(geometry, float("inf")),
+    )
+    with pytest.raises(ValueError, match=r"unsupported cold.*theta_e=.*nu/nu_c=.*folded pitch="):
+        render_medium_image(
+            observer, medium, size=3, fov_m=18., workers=2, backend=backend,
+            nu_obs_hz=NU_230GHZ_HZ,
+            r_g_cm=gravitational_radius_cm_from_msun(M87_MASS_MSUN),
+            distance_cm=M87_DISTANCE_CM,
+        )

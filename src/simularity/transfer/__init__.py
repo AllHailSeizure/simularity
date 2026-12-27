@@ -60,6 +60,9 @@ from simularity.transfer.synchrotron import (
     pitch_angle_sine,
     planck_nu,
     synchrotron_emission,
+    leung_thermal_fit_emissivity,
+    leung_thermal_fit_absorptivity,
+    thermal_synchrotron_coefficients,
     thermal_synchrotron_absorptivity,
     thermal_synchrotron_emissivity,
 )
@@ -128,6 +131,9 @@ __all__ = [
     "save_jet_archive",
     "volumetric_synchrotron_manifest",
     "synchrotron_emission",
+    "leung_thermal_fit_emissivity",
+    "leung_thermal_fit_absorptivity",
+    "thermal_synchrotron_coefficients",
     "thermal_synchrotron_absorptivity",
     "thermal_synchrotron_emissivity",
 ]

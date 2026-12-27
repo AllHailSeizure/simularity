@@ -1246,6 +1246,12 @@ PYBIND11_MODULE(_native, m) {
     m.def("thermal_table_coefficients", &thermal_table_coefficients,
           py::arg("nu_hz"), py::arg("n_e"), py::arg("theta_e"), py::arg("b_gauss"), py::arg("sin_theta_b"));
     m.def("scaled_bessel_k2", &scaled_bessel_k2, py::arg("x"));
+    m.def("thermal_synchrotron_coefficients", &thermal_synchrotron_coefficients,
+          py::arg("nu_hz"), py::arg("n_e"), py::arg("theta_e"), py::arg("b_gauss"), py::arg("sin_theta_b"));
+    m.def("leung_thermal_fit_emissivity", &leung_thermal_fit_emissivity,
+          py::arg("nu_hz"), py::arg("n_e"), py::arg("theta_e"), py::arg("b_gauss"), py::arg("sin_theta_b"));
+    m.def("leung_thermal_fit_absorptivity", &leung_thermal_fit_absorptivity,
+          py::arg("nu_hz"), py::arg("n_e"), py::arg("theta_e"), py::arg("b_gauss"), py::arg("sin_theta_b"));
     m.def(
         "thermal_synchrotron_emissivity",
         &thermal_synchrotron_emissivity,
