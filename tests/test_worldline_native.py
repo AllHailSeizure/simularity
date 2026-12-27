@@ -73,20 +73,22 @@ def test_worldline_sequence_crosses_horizon(tmp_path):
 
 
 @pytest.mark.parametrize("backend", ["python", "cpp"])
-def test_worldline_startup_callback_failure_is_reported(backend):
+@pytest.mark.parametrize("fail_after", [0., .5])
+def test_worldline_callback_failure_is_reported(backend, fail_after):
     geometry, source, position = _initial()
 
     def acceleration(tau):
-        if tau > 0.0:
-            raise ValueError("startup acceleration sentinel")
+        if tau > fail_after:
+            raise ValueError("acceleration callback sentinel")
         return np.zeros(4)
 
     result = integrate_worldline(
         geometry, position, source.u, tetrad=source.frame[1:],
         tau_max=1., acceleration=acceleration, compute_tides=False, backend=backend,
+        max_step=.1,
     )
     assert not result.success and result.stop == "failure"
-    assert "startup acceleration sentinel" in result.message
+    assert result.message == "acceleration callback sentinel"
     np.testing.assert_array_equal(result.tau, [0.])
     np.testing.assert_array_equal(result.position[0], position)
 

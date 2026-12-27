@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -785,12 +786,18 @@ PYBIND11_MODULE(_native, m) {
             const double* ptr = static_cast<const double*>(info.ptr);
             std::vector<double> initial(ptr, ptr+kWorldlineStateSize);
             ProperAcceleration callback;
+            std::exception_ptr callback_error;
             if (!acceleration.is_none()) {
                 if (py::isinstance<py::function>(acceleration)) {
-                    callback = [&acceleration](double tau, const Vec4& pos, const Vec4& u) {
+                    callback = [&acceleration, &callback_error](double tau, const Vec4& pos, const Vec4& u) {
                         py::gil_scoped_acquire acquire;
-                        const auto value = acceleration(tau, vec4_to_numpy(pos), vec4_to_numpy(u));
-                        return numpy_to_vec4(py::cast<py::array>(value));
+                        try {
+                            const auto value = acceleration(tau, vec4_to_numpy(pos), vec4_to_numpy(u));
+                            return numpy_to_vec4(py::cast<py::array>(value));
+                        } catch (...) {
+                            callback_error = std::current_exception();
+                            throw;
+                        }
                     };
                 } else {
                     const auto constant = numpy_to_vec4(py::cast<py::array>(acceleration));
@@ -803,6 +810,10 @@ PYBIND11_MODULE(_native, m) {
                 result = integrate_worldline_segment(geometry, initial, tau0, tau_max, stop_radius,
                     callback, watch_activation, rtol, atol, max_step);
             }
+            // The numerical solver reports integration failures as results.
+            // A user callback exception is different: restore it under the
+            // GIL so Python and SciPy share the same failure/exception path.
+            if (callback_error) std::rethrow_exception(callback_error);
             return result;
         }, py::arg("geometry"), py::arg("state"), py::arg("tau0"), py::arg("tau_max"),
         py::arg("stop_radius"), py::arg("acceleration"), py::arg("watch_activation"),
