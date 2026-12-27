@@ -5,14 +5,15 @@ Components:
 - Relativistic thin-disc Fe Kα line from M5 + M6.1: per-hit photons are
   binned exactly at their observed energy (never sampled at bin
   midpoints), with absorption applied per hit.
-- Hard X-ray power-law continuum ``N_cont(E) = K E^{-Γ}`` with exact
-  analytic bin integrals.
+- Hard X-ray power-law continuum ``N_cont(E) = K E^{-Γ}`` with
+  analytic unabsorbed bin integrals and absorbed quadrature split at edges.
 - Neutral photoelectric absorption ``exp(-N_H σ(E))`` with the
   Morrison & McCammon (1983) cross-section on ``0.03–10 keV`` and a
   documented high-energy continuation above ``10 keV``.
 - Optional narrow 6.4 keV Gaussian for the distant-torus core, so the
   broad-line parameters ``(a_*, θ_o, q)`` are not biased trying to absorb
-  the narrow core; binned exactly via the error function.
+  the narrow core; unabsorbed bins use the error function, absorbed bins
+  integrate the energy-dependent transmission through the line.
 - Optional partial-covering absorber ``(1 - f) + f exp(-N_H σ(E))`` for
   the absorption-vs-broadening degeneracy tests of M6.4.
 
@@ -69,7 +70,8 @@ _MM83_HIGH_C0 = 701.2
 _MM83_HIGH_C1 = 25.2
 _MM83_HIGH_C2 = 0.0
 
-_GAUSS_LEGENDRE_X, _GAUSS_LEGENDRE_W = np.polynomial.legendre.leggauss(6)
+_GAUSS_LEGENDRE_X, _GAUSS_LEGENDRE_W = np.polynomial.legendre.leggauss(16)
+_MM83_BOUNDARIES = np.array([row[1] for row in _MM83_RANGES])
 
 
 def _finite(*values: float) -> None:
@@ -159,15 +161,57 @@ def gaussian_line_binned(energy_edges, centre: float, sigma: float, norm: float)
     return norm * np.diff(cdf)
 
 
+def _split_quadrature(edges, breakpoints, integrand, *, domain=None) -> np.ndarray:
+    """Integrate smooth pieces then sum them back into the caller's bins."""
+    lo = edges[0] if domain is None else max(edges[0], domain[0])
+    hi = edges[-1] if domain is None else min(edges[-1], domain[1])
+    if hi <= lo:
+        return np.zeros(edges.size - 1)
+    pieces = np.unique(np.concatenate((
+        [lo, hi], edges[(edges > lo) & (edges < hi)],
+        breakpoints[(breakpoints > lo) & (breakpoints < hi)],
+    )))
+    left, right = pieces[:-1], pieces[1:]
+    half = (right - left) / 2.0
+    samples = (left + half)[:, None] + half[:, None] * _GAUSS_LEGENDRE_X
+    values = half * (integrand(samples) @ _GAUSS_LEGENDRE_W)
+    bins = np.searchsorted(edges, left, side="right") - 1
+    return np.bincount(bins, weights=values, minlength=edges.size - 1)
+
+
 def _absorbed_power_law_binned(energy_edges, gamma, k_cont, transmission_fn) -> np.ndarray:
-    """``∫ K E^{-Γ} T(E) dE`` per bin by Gauss–Legendre quadrature."""
+    """Integrate ``K E^{-Γ} T(E)`` split at every MM83 boundary."""
     edges = _energy_edges(energy_edges)
-    lo, hi = edges[:-1], edges[1:]
-    mid = 0.5 * (hi + lo)
-    half = 0.5 * (hi - lo)
-    samples = mid[:, None] + half[:, None] * _GAUSS_LEGENDRE_X[None, :]
-    integrand = k_cont * np.power(samples, -gamma) * transmission_fn(samples)
-    return half * (integrand @ _GAUSS_LEGENDRE_W)
+    if edges[0] < _MM83_E_MIN_KEV:
+        raise ValueError("photoelectric energy below the MM83 table minimum")
+    return _split_quadrature(
+        edges, _MM83_BOUNDARIES,
+        lambda e: k_cont * np.power(e, -gamma) * transmission_fn(e),
+    )
+
+
+def _absorbed_gaussian_binned(energy_edges, centre, sigma, norm, transmission_fn):
+    """Integrate Gaussian times transmission in standardized coordinates.
+
+    Unit-width subdivisions resolve the Gaussian even if the entire line
+    falls in a single wide energy bin. Beyond 39 standard deviations the
+    Gaussian density underflows to zero in double precision.
+    """
+    edges = _energy_edges(energy_edges)
+    _finite(centre, sigma, norm)
+    if sigma <= 0.0 or norm < 0.0:
+        raise ValueError("require sigma > 0 and norm >= 0")
+    if norm == 0.0:
+        return np.zeros(edges.size - 1)
+    with np.errstate(over="ignore"):
+        z_edges = (edges - centre) / sigma
+        z_boundaries = (_MM83_BOUNDARIES - centre) / sigma
+    return _split_quadrature(
+        z_edges, np.concatenate((z_boundaries, np.arange(-38.0, 39.0))),
+        lambda z: norm / math.sqrt(2.0 * math.pi) * np.exp(-0.5 * z * z)
+        * transmission_fn(centre + sigma * z),
+        domain=(-39.0, 39.0),
+    )
 
 
 @dataclass(frozen=True)
@@ -264,11 +308,13 @@ class SourceModel:
         narrow = np.zeros(edges.size - 1, dtype=float)
         if self.use_narrow and params.k_narrow > 0.0:
             mu = self.rest_energy / (1.0 + self.bridge.redshift)
-            narrow = gaussian_line_binned(edges, mu, params.sigma_narrow, params.k_narrow)
-            narrow = narrow * neutral_transmission(mu, params.n_h)
-            if self.use_partial_covering:
-                narrow = narrow * partial_covering_transmission(
-                    mu, params.n_h_pc, params.f_cover
+            if params.n_h == 0.0 and (
+                not self.use_partial_covering or params.n_h_pc == 0.0 or params.f_cover == 0.0
+            ):
+                narrow = gaussian_line_binned(edges, mu, params.sigma_narrow, params.k_narrow)
+            else:
+                narrow = _absorbed_gaussian_binned(
+                    edges, mu, params.sigma_narrow, params.k_narrow, continuum_transmission
                 )
 
         return {"line": line, "continuum": continuum, "narrow": narrow}
