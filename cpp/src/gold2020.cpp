@@ -85,8 +85,12 @@ double gold_angular_momentum(double r, double theta, double ell0) {
 Vec4 gold_four_velocity_ks(
     const Geometry& geometry, double x, double y, double z, double ell0
 ) {
+    if (geometry.flat()) {
+        throw std::invalid_argument("Gold velocity requires positive geometric mass");
+    }
     const BLColatitude bl = bl_colatitude(geometry, x, y, z);
-    const double ell = gold_angular_momentum(bl.r, bl.theta, ell0);
+    // Eq. 6 uses mass units; Eq. 8 contracts coordinate angular momentum.
+    const double ell = geometry.M * gold_angular_momentum(bl.r / geometry.M, bl.theta, ell0);
     const BlContravariant g = bl_contravariant_metric(geometry.M, geometry.a, bl.r, bl.theta);
     double u_t = 0.0;
     double u_phi = 0.0;

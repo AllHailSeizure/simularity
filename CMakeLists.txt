@@ -83,6 +83,10 @@ if(SIMULARITY_BUILD_TESTS)
     target_link_libraries(simularity_transfer_tests PRIVATE simularity_core)
     add_test(NAME simularity_transfer_tests COMMAND simularity_transfer_tests)
 
+    add_executable(simularity_gold_velocity_tests cpp/tests/test_gold_velocity.cpp)
+    target_link_libraries(simularity_gold_velocity_tests PRIVATE simularity_core)
+    add_test(NAME simularity_gold_velocity_tests COMMAND simularity_gold_velocity_tests)
+
     add_executable(simularity_grmhd_tests cpp/tests/test_grmhd.cpp)
     target_link_libraries(simularity_grmhd_tests PRIVATE simularity_core)
     add_test(NAME simularity_grmhd_tests COMMAND simularity_grmhd_tests)
