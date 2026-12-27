@@ -727,6 +727,23 @@ PYBIND11_MODULE(_native, m) {
             py::arg("t") = 0.0,
             py::arg("roll") = 0.0
         )
+        .def_static(
+            "from_ks",
+            [](const Geometry& geometry,
+               double T,
+               double x,
+               double y,
+               double z,
+               const py::array& frame) {
+                return CartesianObserver::from_ks(geometry, T, x, y, z, numpy_to_mat4(frame));
+            },
+            py::arg("geometry"),
+            py::arg("T"),
+            py::arg("x"),
+            py::arg("y"),
+            py::arg("z"),
+            py::arg("frame")
+        )
         .def_readonly("geometry", &CartesianObserver::geometry)
         .def_readonly("model", &CartesianObserver::model)
         .def_readonly("roll", &CartesianObserver::roll)
@@ -1679,7 +1696,8 @@ PYBIND11_MODULE(_native, m) {
            double atol,
            int workers,
            double r_stop,
-           const py::object& r_emit) {
+           const py::object& r_emit,
+           int n_sub) {
             const ContiguousArray xarr = as_contiguous(xs);
             const ContiguousArray yarr = as_contiguous(ys);
             auto xbuf = xarr.request();
@@ -1703,6 +1721,7 @@ PYBIND11_MODULE(_native, m) {
             options.rtol = rtol;
             options.atol = atol;
             options.lam_max = std::max(2.0e4, 4.0 * observer.r);
+            options.n_sub = n_sub;
             if (!r_emit.is_none()) {
                 options.r_emit = py::cast<double>(r_emit);
             }
@@ -1735,7 +1754,8 @@ PYBIND11_MODULE(_native, m) {
         py::arg("atol") = kDefaultTransferAtol,
         py::arg("workers") = 1,
         py::arg("r_stop") = 0.0,
-        py::arg("r_emit") = py::none()
+        py::arg("r_emit") = py::none(),
+        py::arg("n_sub") = 1
     );
 
     m.def(
@@ -1882,7 +1902,7 @@ PYBIND11_MODULE(_native, m) {
 
     m.def(
         "quad_solid_angle_grid",
-        [](const py::array& corner_sky, int workers) {
+        [](const py::array& corner_sky, int workers, const py::object& valid_pixels) {
             const ContiguousArray corners = as_contiguous(corner_sky);
             auto corner_buf = corners.request();
             if (corner_buf.ndim != 3 || corner_buf.shape[2] != 3) {
@@ -1893,6 +1913,21 @@ PYBIND11_MODULE(_native, m) {
             if (height < 1 || width < 1) {
                 throw std::invalid_argument("corner directions must describe at least one pixel");
             }
+            ContiguousArray mask;
+            const double* mask_ptr = nullptr;
+            if (!valid_pixels.is_none()) {
+                mask = as_contiguous(py::cast<py::array>(valid_pixels));
+                const auto mask_buf = mask.request();
+                if (mask_buf.ndim != 2 || mask_buf.shape[0] != height || mask_buf.shape[1] != width) {
+                    throw std::invalid_argument("valid_pixels must match the pixel grid");
+                }
+                mask_ptr = static_cast<const double*>(mask_buf.ptr);
+                for (int i = 0; i < height * width; ++i) {
+                    if (mask_ptr[i] != 0.0 && mask_ptr[i] != 1.0) {
+                        throw std::invalid_argument("valid_pixels must contain only zeros and ones");
+                    }
+                }
+            }
             py::array_t<double> omega({height, width});
             auto out_buf = omega.request();
             {
@@ -1902,13 +1937,13 @@ PYBIND11_MODULE(_native, m) {
                     height,
                     width,
                     static_cast<double*>(out_buf.ptr),
-                    workers
+                    workers, mask_ptr
                 );
             }
             return omega;
         },
         py::arg("corner_sky"),
-        py::arg("workers") = 1
+        py::arg("workers") = 1, py::arg("valid_pixels") = py::none()
     );
 
     m.def(
@@ -1916,7 +1951,7 @@ PYBIND11_MODULE(_native, m) {
         [](const py::array& star_vectors,
            const py::array& star_flux,
            const py::array& corner_sky,
-           int workers) {
+           int workers, const py::object& valid_pixels) {
             const ContiguousArray stars = as_contiguous(star_vectors);
             const ContiguousArray flux = as_contiguous(star_flux);
             const ContiguousArray corners = as_contiguous(corner_sky);
@@ -1937,6 +1972,21 @@ PYBIND11_MODULE(_native, m) {
             if (height < 1 || width < 1) {
                 throw std::invalid_argument("corner_sky must describe at least one pixel");
             }
+            ContiguousArray mask;
+            const double* mask_ptr = nullptr;
+            if (!valid_pixels.is_none()) {
+                mask = as_contiguous(py::cast<py::array>(valid_pixels));
+                const auto mask_buf = mask.request();
+                if (mask_buf.ndim != 2 || mask_buf.shape[0] != height || mask_buf.shape[1] != width) {
+                    throw std::invalid_argument("valid_pixels must match the pixel grid");
+                }
+                mask_ptr = static_cast<const double*>(mask_buf.ptr);
+                for (int i = 0; i < height * width; ++i) {
+                    if (mask_ptr[i] != 0.0 && mask_ptr[i] != 1.0) {
+                        throw std::invalid_argument("valid_pixels must contain only zeros and ones");
+                    }
+                }
+            }
             py::array_t<double> intensity({height, width});
             auto out_buf = intensity.request();
             {
@@ -1949,7 +1999,7 @@ PYBIND11_MODULE(_native, m) {
                     height,
                     width,
                     static_cast<double*>(out_buf.ptr),
-                    workers
+                    workers, mask_ptr
                 );
             }
             return intensity;
@@ -1957,7 +2007,7 @@ PYBIND11_MODULE(_native, m) {
         py::arg("star_vectors"),
         py::arg("star_flux"),
         py::arg("corner_sky"),
-        py::arg("workers") = 1
+        py::arg("workers") = 1, py::arg("valid_pixels") = py::none()
     );
 
     m.def(

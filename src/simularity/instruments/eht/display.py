@@ -51,6 +51,7 @@ def visibility_amplitude_figure(
     model_uv_glambda,
     model_amp_jy,
     title: str,
+    intra_site_mask=None,
 ) -> None:
     """Observed versus model visibility amplitude against baseline length."""
     width, height = 1200, 800
@@ -70,16 +71,31 @@ def visibility_amplitude_figure(
         float(np.max(obs_amp)) * 1.1 if obs_amp.size else 1.3,
         float(np.max(model_amp)) * 1.1 if model_amp.size else 1.3,
     )
-    for uv, amp in zip(obs_uv, obs_amp):
-        px, py = _panel_map(draw, panel, float(uv), float(amp), 0.0, x_hi, 0.0, y_hi)
-        draw.ellipse((px - 2, py - 2, px + 2, py + 2), fill=(20, 20, 20))
-    order = np.argsort(model_uv)
-    points = [
-        _panel_map(draw, panel, float(model_uv[i]), float(model_amp[i]), 0.0, x_hi, 0.0, y_hi)
-        for i in order
-    ]
-    if len(points) >= 2:
-        draw.line(points, fill=(200, 40, 40), width=2)
+    if intra_site_mask is None:
+        for uv, amp in zip(obs_uv, obs_amp):
+            px, py = _panel_map(draw, panel, float(uv), float(amp), 0.0, x_hi, 0.0, y_hi)
+            draw.ellipse((px - 2, py - 2, px + 2, py + 2), fill=(20, 20, 20))
+        order = np.argsort(model_uv)
+        points = [
+            _panel_map(draw, panel, float(model_uv[i]), float(model_amp[i]), 0.0, x_hi, 0.0, y_hi)
+            for i in order
+        ]
+        if len(points) >= 2:
+            draw.line(points, fill=(200, 40, 40), width=2)
+        legend = "observed 2017 EHT (black) vs model (red)"
+    else:
+        intra = np.asarray(intra_site_mask, dtype=bool)
+        if intra.shape != obs_amp.shape or obs_uv.shape != obs_amp.shape or model_amp.shape != obs_amp.shape or model_uv.shape != obs_amp.shape:
+            raise ValueError("population plot requires matched observed and model rows")
+        for uv, amp, is_intra in zip(obs_uv, obs_amp, intra):
+            px, py = _panel_map(draw, panel, float(uv), float(amp), 0.0, x_hi, 0.0, y_hi)
+            draw.ellipse((px - 2, py - 2, px + 2, py + 2), fill=(30, 90, 200) if is_intra else (20, 20, 20))
+        # Scatter rather than a single radial line: model visibility also
+        # depends on baseline direction, not just its length.
+        for uv, amp, is_intra in zip(model_uv, model_amp, intra):
+            px, py = _panel_map(draw, panel, float(uv), float(amp), 0.0, x_hi, 0.0, y_hi)
+            draw.rectangle((px - 2, py - 2, px + 2, py + 2), outline=(230, 135, 20) if is_intra else (200, 40, 40))
+        legend = "intra-site: obs blue / model orange; inter-site: obs black / model red"
     for tick in range(0, int(math.floor(x_hi)) + 1):
         px, _ = _panel_map(draw, panel, float(tick), 0.0, 0.0, x_hi, 0.0, y_hi)
         draw.line([(px, panel[3]), (px, panel[3] + 6)], fill=(0, 0, 0))
@@ -89,7 +105,7 @@ def visibility_amplitude_figure(
         draw.text((28, py - 6), label, fill=(0, 0, 0))
     draw.text((width // 2 - 90, height - 36), "baseline length (Gλ)", fill=(0, 0, 0))
     draw.text((12, 40), "|V| (Jy)", fill=(0, 0, 0))
-    draw.text((panel[0] + 12, panel[1] + 10), "observed 2017 EHT (black) vs model (red)", fill=(0, 0, 0))
+    draw.text((panel[0] + 12, panel[1] + 10), legend, fill=(0, 0, 0))
     save_png(path, np.asarray(image))
 
 
@@ -133,4 +149,52 @@ def closure_phase_figure(
         "observed 2017 EHT (black) vs model (red)",
         fill=(0, 0, 0),
     )
+    save_png(path, np.asarray(image))
+
+
+def closure_time_figure(path, *, rows, stations: str) -> None:
+    """Plot a named triangle over UTC, flagging weak baseline samples.
+
+    Thermal error bars are high-S/N approximations, not independent confidence
+    intervals. Split wrapped error bars at the ±180-degree boundaries.
+    """
+    width, height = 1200, 800
+    panel = (90, 70, width - 50, height - 80)
+    image = Image.new("RGB", (width, height), (255, 255, 255))
+    draw = ImageDraw.Draw(image)
+    draw.text((90, 24), f"Closure phase: {stations} (exact timestamps)", fill=(0, 0, 0))
+    draw.rectangle(panel, outline=(0, 0, 0))
+    timestamps = [float(row["time_utc"]) for row in rows]
+    x_lo, x_hi = min(timestamps), max(timestamps)
+    if x_lo == x_hi:
+        x_lo -= 0.01
+        x_hi += 0.01
+    for timestamp, row in zip(timestamps, rows):
+        def point(phase):
+            return _panel_map(draw, panel, timestamp, phase, x_lo, x_hi, -180.0, 180.0)
+        obs = row["observed_closure_phase_deg"]
+        model = row["model_closure_phase_deg"]
+        sigma = row["thermal_sigma_deg_approx"]
+        if obs is not None:
+            px, py = point(obs)
+            color = (30, 90, 200) if row["contains_weak_baseline"] else (20, 20, 20)
+            if sigma is not None:
+                for turn in (-360, 0, 360):
+                    lo, hi = max(-180.0, obs - sigma + turn), min(180.0, obs + sigma + turn)
+                    if lo <= hi:
+                        draw.line([point(lo), point(hi)], fill=color)
+            draw.ellipse((px - 2, py - 2, px + 2, py + 2), fill=color)
+        if model is not None:
+            px, py = point(model)
+            draw.rectangle((px - 2, py - 2, px + 2, py + 2), outline=(200, 40, 40))
+    for phase in (-180, -90, 0, 90, 180):
+        _, py = _panel_map(draw, panel, x_lo, phase, x_lo, x_hi, -180.0, 180.0)
+        draw.text((28, py - 6), str(phase), fill=(0, 0, 0))
+    for frac in (0, 0.25, 0.5, 0.75, 1):
+        x = x_lo + frac * (x_hi - x_lo)
+        px, _ = _panel_map(draw, panel, x, 0, x_lo, x_hi, -180., 180.)
+        draw.text((px - 18, panel[3] + 10), f"{x:.2f}", fill=(0, 0, 0))
+    draw.text((500, height - 36), "UTC hour", fill=(0, 0, 0))
+    draw.text((12, 40), "closure phase (deg)", fill=(0, 0, 0))
+    draw.text((panel[0] + 12, panel[1] + 10), "observed black (+ approx thermal error), weak blue, model red", fill=(0, 0, 0))
     save_png(path, np.asarray(image))

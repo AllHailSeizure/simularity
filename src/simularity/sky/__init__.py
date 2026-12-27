@@ -50,7 +50,7 @@ from simularity.sky.milkyway import (
     sky_map_from_array,
     synthetic_marker_map,
 )
-from simularity.sky.render import render_physical_sky
+from simularity.sky.render import render_physical_sky, render_traced_sky
 from simularity.sky.photometry import (
     ballesteros_teff,
     flux_from_magnitude,
@@ -124,6 +124,7 @@ __all__ = [
     "point_source_magnification",
     "project_stars_quads",
     "render_physical_sky",
+    "render_traced_sky",
     "require_allowed_sky_map_license",
     "sky_map_from_array",
     "synthetic_marker_map",
