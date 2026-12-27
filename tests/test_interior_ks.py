@@ -223,3 +223,26 @@ def test_camera_rejects_invalid_domain_and_cache_preserves_tetrad(crossing):
     rotated = CartesianObserver.from_ks(geometry, *xyz, frame, T=camera.event.T)
     kw = dict(chart="kerr-schild", outward=True, rtol=RTOL, atol=ATOL, handoff_r=25.0)
     assert render_identity(camera, 1, 0.2, **kw) != render_identity(rotated, 1, 0.2, **kw)
+
+
+def test_stored_camera_charged_between_horizons_uses_principal_orientation():
+    geometry = Geometry(1.0, 0.5, 0.3)
+    r_plus, r_minus = geometry.horizons()
+    radius = (r_plus + r_minus) / 2.0
+    pos = np.array([0.0, radius, geometry.a, 0.0])
+    g = metric(geometry, *pos[1:])
+    values, vectors = np.linalg.eigh(g)
+    u = vectors[:, 0] / math.sqrt(-values[0])
+    ell = principal_null_covector(geometry, *pos[1:])
+    if ell @ u < 0:
+        u = -u
+    frame = np.vstack([u, orthonormalize_tetrad(geometry, pos, u)])
+    camera = CartesianObserver.from_ks(geometry, *pos[1:], frame)
+    assert r_minus < camera.r < r_plus
+    p = -ell / (-(-ell) @ camera.u)
+    traced = trace_launch(camera, p, handoff_r=25.0, rtol=RTOL, atol=ATOL)
+    assert traced.ray_class == "escaped" and traced.failure is None
+    with pytest.raises(ValueError, match="future-directed"):
+        reversed_frame = frame.copy()
+        reversed_frame[0] *= -1
+        CartesianObserver.from_ks(geometry, *pos[1:], reversed_frame)

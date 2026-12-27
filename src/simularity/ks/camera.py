@@ -41,6 +41,7 @@ from simularity.ks.geometry import (
     kerr_radius,
     killing_energy,
     metric,
+    principal_null_covector,
     time_shift,
 )
 
@@ -286,7 +287,12 @@ class CartesianObserver:
         if not np.isfinite(gram).all() or np.max(np.abs(gram - np.diag([-1.0, 1.0, 1.0, 1.0]))) > 1e-10:
             raise RuntimeError("Cartesian camera frame is not orthonormal")
         observer.u = observer.frame[0]
-        if observer.u[0] <= 0.0:
+        orientation = (
+            observer.u[0] if geometry.flat else float(
+                principal_null_covector(geometry, observer.event.x, observer.event.y, observer.event.z) @ observer.u
+            )
+        )
+        if not math.isfinite(orientation) or orientation <= 0.0:
             raise ValueError("stored Kerr-Schild four-velocity must be future-directed")
         observer.beta = np.zeros(3, dtype=float)
         observer.stable = None
