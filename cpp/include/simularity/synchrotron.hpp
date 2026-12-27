@@ -4,6 +4,7 @@
 #include "simularity/geometry.hpp"
 
 #include <limits>
+#include <utility>
 
 namespace simularity {
 
@@ -22,6 +23,15 @@ double pitch_angle_sine(
     const Vec4& k_cov,
     const Vec4& u_up,
     const Vec4& b_up
+);
+std::pair<double, double> thermal_synchrotron_coefficients(
+    double nu_hz, double n_e, double theta_e, double b_gauss, double sin_theta_b
+);
+double leung_thermal_fit_emissivity(
+    double nu_hz, double n_e, double theta_e, double b_gauss, double sin_theta_b
+);
+double leung_thermal_fit_absorptivity(
+    double nu_hz, double n_e, double theta_e, double b_gauss, double sin_theta_b
 );
 double thermal_synchrotron_emissivity(
     double nu_hz, double n_e, double theta_e, double b_gauss, double sin_theta_b

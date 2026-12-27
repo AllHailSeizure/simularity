@@ -157,7 +157,7 @@ int main() {
         check_rel(scaled_bessel_k2(0.05), 840.4925105049377, 1e-12, "scaled K2 matches the Theta_e = 20 series regime");
         check_rel(scaled_bessel_k2(20.0), 0.30708742635125486, 1e-12, "scaled K2 matches the cold Theta_e = 0.05 quadrature regime");
         check_rel(scaled_bessel_k2(500.0), 0.05626028311071674, 1e-12, "scaled K2 stays finite and accurate in the cold tail");
-        const double cold_j = thermal_synchrotron_emissivity(
+        const double cold_j = leung_thermal_fit_emissivity(
             20.0 * (2.0 / 9.0) * cyclotron_frequency_hz(20.0) * 0.002 * 0.002 * 0.8,
             1.0e4,
             0.002,

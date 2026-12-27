@@ -1,7 +1,7 @@
 """Strict, bounded thermal Stokes-I coefficient table.
 
-The independent numerical harmonic-sum table is deliberately opt-in. It is
-not routed implicitly through the approximate Leung fit or the ray renderer.
+The independent numerical harmonic-sum table is used by the strict thermal
+coefficient evaluator inside its validated domain.
 Use :func:`thermal_fit_status` to distinguish the numerical table's domain
 and the approximate fit's frequency-dependent cold-risk region. Neither
 status certifies the hot fit to a specified accuracy.
