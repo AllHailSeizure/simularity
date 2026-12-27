@@ -223,3 +223,82 @@ def test_validation_rejects_incomplete_or_nonphysical_setup(tmp_path):
     (tmp_path / "config.json").write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="sidecar"):
         save_jet_archive(config, tmp_path / "fields.npz")
+
+
+@pytest.mark.skipif(not native_available(), reason="requires native transfer engine")
+@pytest.mark.parametrize("mass,spin", [(1., .9375), (2., -.94), (0.1, 0.)])
+def test_exact_native_jet_fields_across_masks_and_hemispheres(mass, spin):
+    plasma = ParabolicJetPlasma(Geometry(mass, spin*mass), r_max=100.)
+    medium = ParabolicJetMedium(plasma, kappa=4.1)
+    cpp = native_medium(medium)
+    assert type(cpp).__name__ == "ParabolicJetMedium"
+    points = [
+        ((0., 0., 20.*mass), False),
+        ((1.5*mass, 0., 0.), False),
+    ]
+    for h, f, selected in ((3., .75, False), (6.2, .75, True),
+                            (20., .2, False), (20., .75, True), (20., 1.1, False),
+                            (-20., .75, True), (92., .75, True), (110., .75, False)):
+        x, y, z = _point_on_surface(plasma, h, f)
+        # Exercise nonzero y and rotation rather than testing one meridional plane only.
+        points.append(((x*math.cos(.7), x*math.sin(.7), z), selected))
+    for xyz, selected in points:
+        ref = medium.fluid_state(*xyz)
+        out = cpp.fluid_state(*xyz)
+        assert (ref.n_e > 0) == selected == (out["n_e"] > 0)
+        if selected:
+            assert out["n_e"] == pytest.approx(ref.n_e, rel=1e-11, abs=0.)
+            assert out["theta_e"] == pytest.approx(ref.theta_e, rel=1e-11, abs=0.)
+        else:
+            assert out["n_e"] == out["theta_e"] == 0.0
+            np.testing.assert_array_equal(out["b_up"], np.zeros(4))
+        np.testing.assert_allclose(out["u_up"], ref.u_up, rtol=1e-11, atol=1e-12)
+        np.testing.assert_allclose(out["b_up"], ref.b_up, rtol=1e-11, atol=1e-12)
+        g = metric(plasma.geometry, *xyz)
+        assert float(out["u_up"] @ g @ out["u_up"]) == pytest.approx(-1.0, abs=1e-10)
+        assert float(out["u_up"] @ g @ out["b_up"]) == pytest.approx(0.0, abs=1e-9)
+
+
+@pytest.mark.skipif(not native_available(), reason="requires native transfer engine")
+@pytest.mark.parametrize("frequency", RADIO_FREQUENCIES_HZ)
+def test_native_jet_three_frequency_reference_image_and_workers(frequency):
+    from simularity.transfer.camera import render_medium_image
+    plasma = ParabolicJetPlasma(Geometry(1.0, .9375), r_max=100., n_e0=1300., b0=25.,
+                                n_index=1.4, theta_e0=18., parallel_beta=.3)
+    medium = ParabolicJetMedium(plasma, kappa=3.7)
+    observer = far_field_observer(plasma.geometry, 120., 163.)
+    kwargs = dict(size=2, fov_m=30., r_g_cm=gravitational_radius_cm_from_msun(M87_MASS_MSUN),
+                  distance_cm=1e25, nu_obs_hz=frequency, n_sub=4)
+    ref = render_medium_image(observer, medium, workers=1, backend="python", **kwargs)
+    first = render_medium_image(observer, medium, workers=1, backend="cpp", **kwargs)
+    parallel = render_medium_image(observer, medium, workers=2, backend="cpp", **kwargs)
+    assert ref.intensity_nu.max() > 0. and ref.optical_depth.max() > 0.
+    np.testing.assert_allclose(first.intensity_nu, ref.intensity_nu, rtol=1e-6, atol=0.)
+    np.testing.assert_allclose(first.optical_depth, ref.optical_depth, rtol=1e-6, atol=0.)
+    np.testing.assert_array_equal(first.intensity_nu, parallel.intensity_nu)
+    np.testing.assert_array_equal(first.optical_depth, parallel.optical_depth)
+    assert first.flux_jy == parallel.flux_jy
+
+
+@pytest.mark.skipif(not native_available(), reason="requires native transfer engine")
+def test_native_jet_preserves_custom_python_medium_and_plasma():
+    class CustomPlasma(ParabolicJetPlasma):
+        pass
+
+    class CustomMedium(ParabolicJetMedium):
+        pass
+
+    geom = Geometry(1., .94)
+    for medium in (CustomMedium(ParabolicJetPlasma(geom)), ParabolicJetMedium(CustomPlasma(geom))):
+        assert type(native_medium(medium)).__name__ == "PyTransferMedium"
+    medium = ParabolicJetMedium(ParabolicJetPlasma(geom))
+    medium._emission.kappa_width = 22.0
+    assert type(native_medium(medium)).__name__ == "PyTransferMedium"
+    medium = ParabolicJetMedium(ParabolicJetPlasma(geom))
+    object.__setattr__(medium.plasma, "electron_density", lambda *xyz: 0.0)
+    assert type(native_medium(medium)).__name__ == "PyTransferMedium"
+    native = native_module()
+    native_plasma = native.ParabolicJetPlasma(native.Geometry(1., .94, 0.))
+    native_plasma.parallel_beta = 1.0
+    with pytest.raises(ValueError):
+        native.ParabolicJetMedium(native_plasma, 3.5)
