@@ -1678,7 +1678,8 @@ PYBIND11_MODULE(_native, m) {
            double atol,
            int workers,
            double r_stop,
-           const py::object& r_emit) {
+           const py::object& r_emit,
+           int n_sub) {
             const ContiguousArray xarr = as_contiguous(xs);
             const ContiguousArray yarr = as_contiguous(ys);
             auto xbuf = xarr.request();
@@ -1702,6 +1703,7 @@ PYBIND11_MODULE(_native, m) {
             options.rtol = rtol;
             options.atol = atol;
             options.lam_max = std::max(2.0e4, 4.0 * observer.r);
+            options.n_sub = n_sub;
             if (!r_emit.is_none()) {
                 options.r_emit = py::cast<double>(r_emit);
             }
@@ -1734,6 +1736,7 @@ PYBIND11_MODULE(_native, m) {
         py::arg("atol") = kDefaultTransferAtol,
         py::arg("workers") = 1,
         py::arg("r_stop") = 0.0,
-        py::arg("r_emit") = py::none()
+        py::arg("r_emit") = py::none(),
+        py::arg("n_sub") = 1
     );
 }
