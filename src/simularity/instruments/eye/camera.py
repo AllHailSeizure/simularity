@@ -377,12 +377,22 @@ def observe_archive(
     """Observe a loaded thin-disc and/or physical-sky archive.
 
     ``manifest_json`` and ``config_json`` are read, never rewritten.
-    ND, exposure and glare remain caller-side controls.
+    ND, exposure and glare remain caller-side controls. In a combined
+    archive, geometric thin-disc hits occult the background sky, even
+    when the disc emits no resolved light.
     """
     loaded = archive if isinstance(archive, LoadedArchive) else load_archive(archive)
     capabilities = set(loaded.capabilities)
     has_disc = "thin_disc" in capabilities and {"g", "hit"} <= set(loaded.arrays)
     has_sky = "physical_sky" in capabilities and "sky_radiance_xyz" in loaded.arrays
+    disc_hit = None
+    if {"thin_disc", "physical_sky"} <= capabilities:
+        if not has_disc or not has_sky:
+            raise ManifestError("combined eye archive requires g, hit and sky_radiance_xyz fields")
+        hit = np.asarray(loaded.arrays["hit"])
+        if hit.shape != np.shape(loaded.arrays["g"]) or not np.all(np.isin(hit, (0, 1))):
+            raise ManifestError("combined eye archive hit mask must match the g image and be binary")
+        disc_hit = hit.astype(bool)
     if not has_disc and not has_sky:
         raise ManifestError("eye camera requires thin_disc and/or physical_sky fields")
 
@@ -426,9 +436,15 @@ def observe_archive(
     if disc_obs is not None and sky_obs is not None:
         if disc_obs.xyz.shape != sky_obs.xyz.shape:
             raise ManifestError("thin_disc and physical_sky images must share one shape")
-        xyz = disc_obs.xyz + sky_obs.xyz
-        photopic = disc_obs.luminance_photopic + sky_obs.luminance_photopic
-        scotopic = disc_obs.luminance_scotopic + sky_obs.luminance_scotopic
+        # A geometric hit blocks the sky independently of emitted radiance.
+        # Occult before _finalise applies the ocular PSF and exposure.
+        xyz = disc_obs.xyz + np.where(disc_hit[..., None], 0.0, sky_obs.xyz)
+        photopic = disc_obs.luminance_photopic + np.where(
+            disc_hit, 0.0, sky_obs.luminance_photopic
+        )
+        scotopic = disc_obs.luminance_scotopic + np.where(
+            disc_hit, 0.0, sky_obs.luminance_scotopic
+        )
         bolometric = _unavailable_bolometric(photopic.shape)
         source = "thin_disc+physical_sky"
     elif disc_obs is not None:
