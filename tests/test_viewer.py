@@ -546,7 +546,7 @@ def test_list_views_covers_every_registered_id(geodesic_archive):
     assert listed == set(VIEW_IDS)
 
 
-def test_sequence_geodesic_pixel_inspection_uses_stored_ks_tetrad(tmp_path):
+def test_sequence_geodesic_pixel_inspection_uses_stored_ks_tetrad(tmp_path, monkeypatch):
     from simularity.sequence import frame_from_bl, run_sequence
     from simularity.sequence.runner import frame_directory
     frame = frame_from_bl(M=2, spin=0.8, r=24, theta=np.pi/3, roll=0.4)
@@ -562,6 +562,9 @@ def test_sequence_geodesic_pixel_inspection_uses_stored_ks_tetrad(tmp_path):
     inspection = inspect_pixel(archive, (0, 0))
     assert inspection.ray_class == archive.arrays["ray_class"][0, 0] == "escaped"
     assert inspection.g == pytest.approx(archive.arrays["g"][0, 0])
+    from simularity.sequence import runner as runner_mod
+    monkeypatch.setattr(runner_mod, "code_identity", lambda **_: "changed-renderer")
+    assert inspect_pixel(archive, (0, 0)).verification == "unverified"
 
 
 def test_sequence_thin_disc_inspection_and_live_eye(tmp_path):

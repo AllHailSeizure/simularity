@@ -51,6 +51,7 @@ from simularity.ks.trace import constants_from_ks
 from simularity.ks.render import trace
 from simularity.ks.trace import capture_stop_radius
 from simularity.manifest import LoadedArchive, ManifestError, retrace_verification
+from simularity.sequence.runner import renderer_provenance
 from simularity.viewer.archive import (
     as_archive,
     camera_from_config,
@@ -115,11 +116,15 @@ def current_retrace_identity(config: dict[str, Any]) -> dict[str, Any]:
         "backend": config.get("backend"),
         "rtol": config.get("rtol"),
         "atol": config.get("atol"),
-        "provenance": {
-            "package": "simularity",
-            "version": package_version(),
-            "commit": source_commit(),
-        },
+        "provenance": (
+            renderer_provenance(str(config.get("backend", "python")))
+            if is_sequence_frame(config)
+            else {
+                "package": "simularity",
+                "version": package_version(),
+                "commit": source_commit(),
+            }
+        ),
     }
 
 
@@ -671,7 +676,10 @@ def inspect_pixel(
         "mu_em": mu_em,
         "g_inf": g_inf,
     }
-    provenance = retrace_verification(config, current_retrace_identity(config))
+    current_identity = current_retrace_identity(config)
+    provenance = retrace_verification(config, current_identity)
+    if is_sequence_frame(config) and config.get("provenance") != current_identity["provenance"]:
+        provenance = "unverified"
     if not _parity_ok(archive_values, inspection_values):
         verification = "mismatch"
     elif "volumetric_synchrotron" in loaded.capabilities:

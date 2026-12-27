@@ -393,3 +393,37 @@ def test_stored_ks_tetrad_changes_export_cache_identity(tmp_path):
         second_identity = archive["identity"].item()
     assert first_identity != second_identity
     assert first["ray_class"][0, 0] != second["ray_class"][0, 0]
+
+
+def test_renderer_source_change_at_same_commit_invalidates_frame(tmp_path, monkeypatch):
+    from simularity.sequence import runner as runner_mod
+    sequence = _sequence(1)
+    run_sequence(sequence, tmp_path, render_settings=TINY)
+    first = load_archive(frame_directory(tmp_path, 0)).config["provenance"]
+    assert first["code"] and first["scipy"]
+    monkeypatch.setattr(runner_mod, "code_identity", lambda **_: "new-source-digest")
+    rendered = []
+    original = runner_mod.render_frame_fields
+
+    def rerender(frame, settings):
+        rendered.append(frame)
+        return original(frame, settings)
+
+    monkeypatch.setattr(runner_mod, "render_frame_fields", rerender)
+    status = run_sequence(sequence, tmp_path, render_settings=TINY)
+    assert status["state"] == "completed" and len(rendered) == 1
+    second = load_archive(frame_directory(tmp_path, 0)).config["provenance"]
+    assert first["commit"] == second["commit"]
+    assert first["code"] != second["code"] == "new-source-digest"
+
+
+def test_native_rebuild_changes_sequence_frame_identity(monkeypatch):
+    from simularity.sequence import runner as runner_mod
+    frame = _sequence(1)["frames"][0]
+    settings = {**TINY, "backend": "cpp"}
+    monkeypatch.setattr(runner_mod, "_native_engine_identity", lambda: "native-hash-a")
+    first = frame_config(frame, index=0, settings=settings)["provenance"]
+    monkeypatch.setattr(runner_mod, "_native_engine_identity", lambda: "native-hash-b")
+    second = frame_config(frame, index=0, settings=settings)["provenance"]
+    assert first["commit"] == second["commit"]
+    assert first["native"] != second["native"]

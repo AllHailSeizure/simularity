@@ -21,11 +21,12 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from simularity.bl.geodesic.render_identity import package_version, source_commit
+from simularity.bl.geodesic.render_identity import code_identity, package_version, source_commit
 from simularity.bl.geodesic.settings import VALIDATION_ATOL, VALIDATION_RTOL
-from simularity.ks.backend import BACKENDS
+from simularity.ks.backend import BACKENDS, BACKEND_CPP
 from simularity.ks.camera import CartesianObserver
-from simularity.ks.render import render
+from simularity.ks.integrator import SCIPY_VERSION
+from simularity.ks.render import _native_engine_identity, render
 from simularity.launcher import _atomic_write_json, _replace_with_retry, notify_commit
 from simularity.manifest import (
     CONFIG_SIDECAR_NAME,
@@ -146,11 +147,27 @@ def camera_from_frame(frame: Mapping[str, Any]) -> CartesianObserver:
     )
 
 
+def renderer_provenance(backend: str) -> dict[str, Any]:
+    """Identify the actual renderer, including dirty source and native builds."""
+    provenance = {
+        "package": "simularity",
+        "version": package_version(),
+        "commit": source_commit(),
+        "code": code_identity(domains=("bl", "ks", "disc", "transfer", "reference", "sequence")),
+        "scipy": SCIPY_VERSION,
+        "numpy": np.__version__,
+    }
+    if backend == BACKEND_CPP:
+        provenance["native"] = _native_engine_identity()
+    return provenance
+
+
 def frame_config(
     frame: Mapping[str, Any],
     *,
     index: int,
     settings: Mapping[str, Any],
+    provenance: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the embedded ``config_json`` for one sequence frame."""
     config = {
@@ -172,11 +189,9 @@ def frame_config(
         "rtol": settings["rtol"],
         "atol": settings["atol"],
         "workers": settings["workers"],
-        "provenance": {
-            "package": "simularity",
-            "version": package_version(),
-            "commit": source_commit(),
-        },
+        "provenance": (
+            renderer_provenance(settings["backend"]) if provenance is None else dict(provenance)
+        ),
     }
     if "grmhd" in frame["scene"]:
         config["grmhd_sha256"] = _dump_sha256(Path(frame["scene"]["grmhd"]["path"]))
@@ -491,9 +506,12 @@ def run_sequence(
     )
 
     try:
+        # The common identity is computed once for this execution, rather
+        # than hashing the installed native binary anew for each frame.
+        provenance = renderer_provenance(settings["backend"])
         for index, frame in enumerate(frames):
             _require_renderable_scene(frame["scene"])
-            expected = frame_config(frame, index=index, settings=settings)
+            expected = frame_config(frame, index=index, settings=settings, provenance=provenance)
             target = frame_directory(directory, index)
             _status_payload(
                 directory,
