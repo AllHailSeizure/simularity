@@ -291,3 +291,20 @@ def test_schema_accepts_interior_ks_coordinates_without_bl_keys():
     sequence = validate_sequence({"schema_version": 1, "frames": [frame]})
     assert_schema_valid(sequence, load_sequence_schema())
     assert "r" not in sequence["frames"][0]
+
+
+def test_grmhd_calibration_schema_roundtrip():
+    calibration = {
+        "mass_msun": 6.2e9, "distance_pc": 16.9e6, "m_unit_g": 1.672e26,
+        "freq_hz": 230e9, "r_high": 3, "r_low": 3, "sigma_cut": 1,
+    }
+    sequence = grmhd_fast_light_sequence(
+        ["sample.h5"], times=[0], spin=0.94, r=1000, calibration=calibration,
+    )
+    assert_schema_valid(sequence, load_sequence_schema())
+    assert parse_sequence_json(dumps_sequence(sequence)) == sequence
+    invalid = sequence["frames"][0]["scene"]["grmhd"]
+    invalid["freq_hz"] = 0
+    assert_schema_invalid(sequence, load_sequence_schema())
+    with pytest.raises(SequenceError, match="positive"):
+        validate_sequence(sequence)

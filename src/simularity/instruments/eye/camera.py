@@ -338,12 +338,22 @@ def _archive_temperature(loaded: LoadedArchive, T_eff, M_solar, mdot_eddington):
         return None
     if "r" not in arrays:
         raise ManifestError("live T_eff requires a saved radius field")
-    spin = loaded.config.get("spin")
-    if spin is None:
-        raise ManifestError("live T_eff requires config spin")
-    geometric_mass = 1.0
-    if "geometric_mass" in arrays:
-        geometric_mass = float(np.asarray(arrays["geometric_mass"]).reshape(-1)[0])
+    scene = loaded.config.get("scene")
+    if "frame_index" in loaded.config or isinstance(scene, Mapping) and "u_ks" in loaded.config:
+        from simularity.sequence.state import scene_geometry
+
+        geometry = scene_geometry(scene)
+        geometric_mass = _require_positive("geometric_mass", geometry.M)
+        # Sequence scene spin is the geometric Kerr length, whereas
+        # effective_temperature_k expects signed dimensionless a/M.
+        spin = geometry.a / geometric_mass
+    else:
+        spin = loaded.config.get("spin")
+        if spin is None:
+            raise ManifestError("live T_eff requires config spin")
+        geometric_mass = 1.0
+        if "geometric_mass" in arrays:
+            geometric_mass = float(np.asarray(arrays["geometric_mass"]).reshape(-1)[0])
     return effective_temperature_k(
         arrays["r"],
         spin=float(spin),
@@ -387,6 +397,11 @@ def observe_archive(
                 "thin-disc eye observation requires T_eff or live M_solar and mdot_eddington"
             )
         camera_radius = loaded.arrays.get("camera_radius", loaded.config.get("r"))
+        if camera_radius is None and "scene" in loaded.config and "u_ks" in loaded.config:
+            from simularity.sequence.schema import FRAME_KEYS
+            from simularity.sequence.state import frame_kerr_radius
+
+            camera_radius = frame_kerr_radius({key: loaded.config[key] for key in FRAME_KEYS})
         disc_obs = observe_thin_disc(
             loaded.arrays["g"],
             T_eff=temperature,

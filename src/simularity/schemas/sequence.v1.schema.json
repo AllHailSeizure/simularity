@@ -56,13 +56,20 @@
       }
     },
     "grmhd": {
-      "description": "Time-indexed GRMHD dump used by a fast-light movie frame.",
+      "description": "Time-indexed GRMHD dump. A renderable frame must supply the physical mass, distance, normalization, observing frequency and thermal electron prescription explicitly; path/time-only frame states can still be generated and stored.",
       "type": "object",
       "additionalProperties": false,
       "required": ["path"],
       "properties": {
         "path": { "type": "string", "minLength": 1 },
-        "time": { "$ref": "#/$defs/finite_number" }
+        "time": { "$ref": "#/$defs/finite_number" },
+        "mass_msun": { "$ref": "#/$defs/positive_number" },
+        "distance_pc": { "$ref": "#/$defs/positive_number" },
+        "m_unit_g": { "$ref": "#/$defs/positive_number" },
+        "freq_hz": { "$ref": "#/$defs/positive_number" },
+        "r_high": { "$ref": "#/$defs/positive_number" },
+        "r_low": { "$ref": "#/$defs/positive_number" },
+        "sigma_cut": { "$ref": "#/$defs/positive_number" }
       }
     },
     "scene": {
