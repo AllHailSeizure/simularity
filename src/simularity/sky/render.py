@@ -164,6 +164,10 @@ def render_traced_sky(
     yaw: float = 0.0,
     background_teff_k=None,
     star_teff_k=5772.0,
+    star_temperatures_k=None,
+    max_refinement_depth: int = 0,
+    refinement_distortion: float = .15,
+    refinement_ray_budget: int = 2000000,
     rtol: float | None = None,
     atol: float | None = None,
     backend: str | None = None,
@@ -178,7 +182,15 @@ def render_traced_sky(
     solid-angle Jacobians. Mixed, folded, and underresolved quads are exposed
     by `star_valid`; they need further spatial refinement, not an invented
     direction or a background sample. Stellar colour uses the supplied scalar
-    or pixel-temperature model (not per-star spectral composition).
+    or pixel-temperature model by default. Supply star_temperatures_k (one
+    entry per catalog star) for independent spectral composition, and
+    max_refinement_depth > 0 to adaptively subdivide mixed/distorted cells.
+    The adaptive path reports resolved, captured and unresolved subpixel
+    solid angles; unresolved area is not silently counted as zero flux.
+    In adaptive mode star_valid marks wholly resolved escaped parent pixels;
+    partially resolved pixels can carry stellar radiance. Background remains
+    a centre-ray sample, and the reconstructed Planck stellar spectra use
+    5772 K for invalid or absent catalog temperatures.
     """
     from simularity.bl.geodesic.settings import VALIDATION_ATOL, VALIDATION_RTOL
     from simularity.ks.backend import trace_batch
@@ -188,6 +200,25 @@ def render_traced_sky(
 
     if isinstance(size, bool) or not isinstance(size, (int, np.integer)) or size < 1 or not 0 < fov < math.pi:
         raise ValueError("expected positive integer size and 0 < fov < pi")
+    if (isinstance(max_refinement_depth, bool) or not isinstance(max_refinement_depth, (int, np.integer))
+            or not 0 <= max_refinement_depth <= 12):
+        raise ValueError("max_refinement_depth must be an integer in [0, 12]")
+    if not np.isfinite(refinement_distortion) or not 0 < refinement_distortion < 1:
+        raise ValueError("refinement_distortion must be in (0, 1)")
+    adaptive = max_refinement_depth > 0 or star_temperatures_k is not None
+    if adaptive and (isinstance(refinement_ray_budget, bool) or not isinstance(refinement_ray_budget, (int, np.integer))
+            or refinement_ray_budget < size*size+(size+1)**2):
+        raise ValueError("refinement_ray_budget must accommodate the base ray grid")
+    if adaptive:
+        flux_shape = np.asarray(star_flux).shape
+        if star_temperatures_k is None:
+            if np.ndim(star_teff_k) != 0:
+                raise ValueError("adaptive projection requires scalar star_teff_k or per-star star_temperatures_k")
+            temperatures = np.full(np.asarray(star_flux).size, star_teff_k, dtype=float)
+        else:
+            temperatures = np.asarray(star_temperatures_k, dtype=float)
+            if temperatures.shape != flux_shape or temperatures.ndim != 1:
+                raise ValueError("star_temperatures_k must match the 1-D star_flux array")
     backend = require_backend(backend)
     workers = default_workers(workers)
     half = math.tan(0.5 * fov)
@@ -241,7 +272,7 @@ def render_traced_sky(
                                      valid_pixels=star_valid)
     star_valid &= np.isfinite(omega_src) & (omega_src > 0)
     omega_src[~star_valid] = 0.0
-    star_intensity = project_stars_quads(
+    star_intensity = np.zeros((size,size)) if adaptive else project_stars_quads(
         star_vectors, star_flux, corner_sky, omega_obs,
         backend=backend, workers=workers, valid_pixels=star_valid,
     )
@@ -255,13 +286,51 @@ def render_traced_sky(
             backend=backend, workers=workers,
         )
     star_xyz = np.zeros((size, size, 3))
-    teff = np.broadcast_to(np.asarray(star_teff_k, dtype=float), (size, size))
+    teff = np.broadcast_to(np.asarray(star_teff_k, dtype=float), (size, size)) if not adaptive else None
     for j, i in zip(*np.nonzero(star_valid & (star_intensity > 0))):
         star_xyz[j, i] = star_observed_xyz(
             float(teff[j, i]), float(g[j, i]),
             flux=float(star_intensity[j, i] * omega_obs[j, i]),
             delta_omega_sr=float(omega_obs[j, i]), backend=backend,
         )
+    adaptive_result = {}
+    if adaptive:
+        from simularity.sky.adaptive import Ray, adaptive_stars
+
+        scale = 2**(max_refinement_depth+1)
+        base_keys = [(i*scale+scale//2,j*scale+scale//2) for j in range(size) for i in range(size)]
+        base_keys += [(i*scale,j*scale) for j in range(size+1) for i in range(size+1)]
+        base = {key: Ray(directions[k], sky[k], shift[k], classes[k]) for k,key in enumerate(base_keys)}
+
+        def trace_extra(keys, lattice_scale):
+            result = {key:base[key] for key in keys if key in base}
+            missing = [key for key in keys if key not in base]
+            if missing:
+                local = np.array([pinhole_view(-half+2*half*x/(size*lattice_scale),
+                                               half-2*half*y/(size*lattice_scale),
+                                               outward=outward,yaw=yaw) for x,y in missing])
+                data = trace_batch(observer, local, backend=backend, workers=workers,
+                                   rtol=VALIDATION_RTOL if rtol is None else rtol,
+                                   atol=VALIDATION_ATOL if atol is None else atol)
+                failures = data.get("failure",[None]*len(missing))
+                for k,key in enumerate(missing):
+                    kind = str(data["ray_class"][k])
+                    t,p,e = data["theta"][k],data["phi"][k],data["E"][k]
+                    valid_ray = (kind == "escaped" and not failures[k] and np.isfinite([t,p,e]).all() and e>0)
+                    if kind=="escaped" and not valid_ray:
+                        kind="unresolved"
+                    source = bl_sky_to_icrs(t,p) if valid_ray else np.full(3,np.nan)
+                    result[key]=Ray(local[k],source,1/e if valid_ray else np.nan,kind)
+            return result
+
+        adaptive_result = adaptive_stars(size,max_refinement_depth,trace_extra,
+                                         star_vectors,star_flux,temperatures,omega_obs,
+                                         distortion=refinement_distortion,backend=backend,
+                                         ray_budget=refinement_ray_budget)
+        star_intensity=adaptive_result["star_intensity"]
+        star_xyz=adaptive_result["star_xyz"]
+        omega_src=adaptive_result["source_omega"]
+        star_valid=adaptive_result["star_coverage"] >= 1-1e-10
     ra, dec = radec_from_unit_vectors(centre_sky)
     return {
         "size": int(size), "fov": float(fov), "backend": backend,
@@ -275,4 +344,5 @@ def render_traced_sky(
         "observed_omega": omega_obs, "source_omega": omega_src,
         "integrated_star_flux": integrate_intensity(star_intensity, omega_obs),
         "unresolved_star_omega": float(np.sum(omega_obs[centre_valid & ~star_valid])),
+        **adaptive_result,
     }
