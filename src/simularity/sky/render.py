@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from numbers import Real
 
 import numpy as np
 
@@ -169,6 +170,9 @@ def render_traced_sky(
     refinement_distortion: float = .15,
     refinement_jacobian_rtol: float | None = None,
     refinement_ray_budget: int = 2000000,
+    image_root_ray_budget: int = 0,
+    image_root_residual_tol: float = 1e-8,
+    image_root_jacobian_rtol: float = .005,
     rtol: float | None = None,
     atol: float | None = None,
     backend: str | None = None,
@@ -191,6 +195,13 @@ def render_traced_sky(
     This estimates variation, not a guaranteed point-source error bound.
     The adaptive result exposes raw per-catalog-star flux/image count;
     compare these against independent references and successive refinements.
+    A positive image_root_ray_budget additionally verifies selected image
+    roots by actual rays and centered local Jacobians. The separate budget
+    is reserved up front, ordered by an estimated flux-variation proxy.
+    Unattempted images retain the geometric approximation; attempted
+    failures are omitted and explicitly reported, never called verified.
+    Refinement is confined to local seeds from geometrically accepted
+    triangles, with actual residual, parity and two-scale Jacobian checks.
     The adaptive path reports resolved, captured and unresolved subpixel
     solid angles; unresolved area is not silently counted as zero flux.
     In adaptive mode star_valid marks wholly resolved escaped parent pixels;
@@ -212,10 +223,18 @@ def render_traced_sky(
     if not np.isfinite(refinement_distortion) or not 0 < refinement_distortion < 1:
         raise ValueError("refinement_distortion must be in (0, 1)")
     if refinement_jacobian_rtol is not None and (
-            not np.isfinite(refinement_jacobian_rtol) or refinement_jacobian_rtol<=0):
+            isinstance(refinement_jacobian_rtol,(bool,np.bool_)) or not isinstance(refinement_jacobian_rtol,Real)
+            or not np.isfinite(refinement_jacobian_rtol) or refinement_jacobian_rtol<=0):
         raise ValueError("refinement_jacobian_rtol must be positive and finite or None")
+    if (isinstance(image_root_ray_budget,(bool,np.bool_)) or not isinstance(image_root_ray_budget,(int,np.integer))
+            or image_root_ray_budget<0):
+        raise ValueError("image_root_ray_budget must be a nonnegative integer")
+    for name,value in (("image_root_residual_tol",image_root_residual_tol),
+                       ("image_root_jacobian_rtol",image_root_jacobian_rtol)):
+        if isinstance(value,(bool,np.bool_)) or not isinstance(value,Real) or not np.isfinite(value) or value<=0:
+            raise ValueError(f"{name} must be positive and finite")
     adaptive = (max_refinement_depth > 0 or star_temperatures_k is not None
-                or refinement_jacobian_rtol is not None)
+                or refinement_jacobian_rtol is not None or image_root_ray_budget>0)
     if adaptive and (isinstance(refinement_ray_budget, bool) or not isinstance(refinement_ray_budget, (int, np.integer))
             or refinement_ray_budget < size*size+(size+1)**2):
         raise ValueError("refinement_ray_budget must accommodate the base ray grid")
@@ -336,7 +355,9 @@ def render_traced_sky(
         adaptive_result = adaptive_stars(size,max_refinement_depth,trace_extra,
                                          star_vectors,star_flux,temperatures,omega_obs,
                                          distortion=refinement_distortion,jacobian_rtol=refinement_jacobian_rtol,backend=backend,
-                                         ray_budget=refinement_ray_budget)
+                                         ray_budget=refinement_ray_budget,root_ray_budget=image_root_ray_budget,
+                                         root_residual_tol=image_root_residual_tol,
+                                         root_jacobian_rtol=image_root_jacobian_rtol)
         star_intensity=adaptive_result["star_intensity"]
         star_xyz=adaptive_result["star_xyz"]
         omega_src=adaptive_result["source_omega"]

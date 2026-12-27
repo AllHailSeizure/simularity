@@ -9,10 +9,12 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
+from numbers import Integral, Real
 import numpy as np
 from scipy.spatial import cKDTree
 
 from simularity.sky.shift import star_observed_xyz
+from simularity.sky.roots import ImageSeed, refine_image_roots
 
 
 @dataclass(frozen=True)
@@ -163,7 +165,8 @@ def _triangle_hits(tree, vectors, rays, keys):
 
 
 def adaptive_stars(size, depth, trace, star_vectors, star_flux, temperatures, omega, *,
-                   distortion=.15, jacobian_rtol=None, backend="python", ray_budget=2000000):
+                   distortion=.15, jacobian_rtol=None, backend="python", ray_budget=2000000,
+                   root_ray_budget=0, root_residual_tol=1e-8, root_jacobian_rtol=.005):
     """Return adaptive stellar flux/radiance and explicit resolved areas.
 
     trace(keys, scale) returns a dict of Ray values for requested dyadic
@@ -172,8 +175,13 @@ def adaptive_stars(size, depth, trace, star_vectors, star_flux, temperatures, om
     image; opposite-winding folds remain distinct. A depth or ray-budget
     limit never converts an unresolved leaf to a valid one.
     """
-    if jacobian_rtol is not None and (not np.isfinite(jacobian_rtol) or jacobian_rtol<=0):
+    if jacobian_rtol is not None and (isinstance(jacobian_rtol,(bool,np.bool_))
+            or not isinstance(jacobian_rtol,Real) or not np.isfinite(jacobian_rtol) or jacobian_rtol<=0):
         raise ValueError("jacobian_rtol must be positive and finite or None")
+    if (isinstance(root_ray_budget,(bool,np.bool_)) or not isinstance(root_ray_budget,Integral)
+            or root_ray_budget<0):
+        raise ValueError("root_ray_budget must be a nonnegative integer")
+    root_enabled=root_ray_budget>0
     scale = 2**(depth+1)
     cache = {}
     pending = [(i*scale,j*scale,scale) for j in range(size) for i in range(size)]
@@ -286,7 +294,8 @@ def adaptive_stars(size, depth, trace, star_vectors, star_flux, temperatures, om
             or any(np.min(np.array([r.source for r in r3]) @ r3[0].source)<=.5 for r3 in rays)):
             unresolved[pj,pi] += area
             continue
-        if jacobian_rtol is not None and _jacobian_spread(source_areas,obs_areas)>jacobian_rtol:
+        spread=_jacobian_spread(source_areas,obs_areas) if jacobian_rtol is not None or root_enabled else 0.
+        if jacobian_rtol is not None and spread>jacobian_rtol:
             unresolved[pj,pi]+=area
             jacobian_unresolved[pj,pi]+=area
             continue
@@ -296,43 +305,154 @@ def adaptive_stars(size, depth, trace, star_vectors, star_flux, temperatures, om
             continue
         for keys,r3,oa,sa,sign in zip(triangles,rays,obs_areas,source_areas,signs):
             for idx,pos,g in _triangle_hits(tree,vectors,r3,keys):
-                hits[int(idx)].append((pj,pi,pos,g,oa/sa,sign>0))
+                hits[int(idx)].append((pj,pi,pos,g,oa/sa,sign>0,cell,spread))
 
     # A shared edge/vertex can produce several identical image locations.
     # Average their one-sided Jacobians; distinct image coordinates remain
     # independent even within one parent pixel.
-    critical_stars = set()
+    critical_stars=set()
     per_star_flux=np.zeros(len(flux))
     per_star_images=np.zeros(len(flux),dtype=int)
-    for idx, images in hits.items():
+    image_groups={}
+    seeds=[]
+    for idx,images in hits.items():
         groups=[]
         for image in images:
             for group in groups:
-                if image[-1]==group[0][-1] and np.linalg.norm(image[2]-group[0][2]) <= 1e-7:
+                if image[5]==group[0][5] and np.linalg.norm(image[2]-group[0][2])<=1e-7:
                     group.append(image)
                     break
             else:
                 groups.append([image])
-        # If opposite parities coalesce at a sampled image location the
-        # point-source magnification is singular/underresolved. Report that
-        # star rather than inventing a finite flux at the critical image.
-        critical = set()
-        for i, group in enumerate(groups):
+        critical=set()
+        for i,group in enumerate(groups):
             for j in range(i):
-                other = groups[j]
-                if group[0][-1] != other[0][-1] and np.linalg.norm(group[0][2]-other[0][2]) <= 1e-7:
+                other=groups[j]
+                if group[0][5]!=other[0][5] and np.linalg.norm(group[0][2]-other[0][2])<=1e-7:
                     critical.update((i,j))
         if critical:
             critical_stars.add(idx)
-        for index, group in enumerate(groups):
-            if index in critical:
+        for i,group in enumerate(groups):
+            if i in critical:
                 continue
+            key=(idx,i)
+            image_groups[key]=group
+            if root_enabled:
+                cells=[h[6] for h in group]
+                width=max(c[2] for c in cells)
+                # A small local trust margin allows actual Newton rays
+                # to cross an approximated triangle/leaf edge, without
+                # jumping to a distant image branch. All accepted roots
+                # and both derivative stencils are directly traced.
+                margin=.25*width
+                bounds=(max(0,min(c[0] for c in cells)-margin),
+                        max(0,min(c[1] for c in cells)-margin),
+                        min(size*scale,max(c[0]+c[2] for c in cells)+margin),
+                        min(size*scale,max(c[1]+c[2] for c in cells)+margin))
+                mu=np.mean([h[4] for h in group])
+                spread=max(h[7] for h in group)
+                # Rank by potentially important local flux error; capped
+                # uncertainty proxy is only used for scheduling, never
+                # reported as a verified error bound.
+                priority=float(flux[idx]*mu*min(1.,max(.01,spread)))
+                seeds.append(ImageSeed(key,np.mean([h[2] for h in group],axis=0),vectors[idx],
+                                       bounds,width,group[0][5],priority))
+
+    roots={}
+    failures={}
+    root_rays=0
+    if root_enabled:
+        roots,failures,root_rays=refine_image_roots(
+            trace,scale,seeds,ray_budget=root_ray_budget,residual_tol=root_residual_tol,
+            jacobian_rtol=root_jacobian_rtol)
+    # Deduplicate verified roots by actual image positions, not coarse
+    # seed positions. Opposite parities coalescing at the same numerical
+    # root are singular/ambiguous and not assigned finite flux.
+    roots_by_star=defaultdict(list)
+    for key,root in roots.items():
+        roots_by_star[key[0]].append((key,root))
+    duplicates=set()
+    ambiguous=set()
+    position_tol=max(1e-7,scale*1e-5)
+    for idx,items in roots_by_star.items():
+        items.sort(key=lambda pair:(pair[1].residual_rad,pair[1].jacobian_relative_error,pair[0]))
+        for i,(key,root) in enumerate(items):
+            for oldkey,old in items[:i]:
+                if np.linalg.norm(root.position-old.position)>position_tol:
+                    continue
+                if root.positive_parity==old.positive_parity:
+                    duplicates.add(key)
+                else:
+                    ambiguous.update((key,oldkey))
+                    critical_stars.add(idx)
+    root_verified_count=0
+    root_verified_flux=0.
+    verified_flux_by_star=np.zeros(len(flux))
+    verified_count_by_star=np.zeros(len(flux),dtype=int)
+    failed_count_by_star=np.zeros(len(flux),dtype=int)
+    root_residual_max=0.
+    root_jacobian_error_max=0.
+    root_failed_omitted_estimate=0.
+    approximate_count=0
+    root_failure_counts=defaultdict(int)
+    for key,group in image_groups.items():
+        idx=key[0]
+        if key in duplicates:
+            root_failure_counts["duplicate_verified_root"]+=1
+            continue
+        if key in ambiguous:
+            root_failure_counts["coalescing_opposite_parity"]+=1
+            failed_count_by_star[idx]+=1
+            root_failed_omitted_estimate+=float(flux[idx]*np.mean([h[4] for h in group]))
+            continue
+        root=roots.get(key)
+        if root is not None:
+            pj=min(size-1,max(0,int(root.position[1]//scale)))
+            pi=min(size-1,max(0,int(root.position[0]//scale)))
+            contribution=float(flux[idx]*root.magnification)
             per_star_images[idx]+=1
-            for pj,pi,pos,g,mu,sign in group:
-                contribution = flux[idx]*mu/len(group)
-                per_star_flux[idx]+=contribution
-                integrated[pj,pi] += contribution
-                xyz[pj,pi] += star_observed_xyz(temps[idx],g,contribution,omega[pj,pi],backend=backend)
+            per_star_flux[idx]+=contribution
+            integrated[pj,pi]+=contribution
+            xyz[pj,pi]+=star_observed_xyz(temps[idx],root.shift,contribution,omega[pj,pi],backend=backend)
+            root_verified_count+=1
+            root_verified_flux+=contribution
+            verified_count_by_star[idx]+=1
+            verified_flux_by_star[idx]+=contribution
+            root_residual_max=max(root_residual_max,root.residual_rad)
+            root_jacobian_error_max=max(root_jacobian_error_max,root.jacobian_relative_error)
+            continue
+        # Unattempted budget-limited images retain the existing geometric
+        # approximation; attempted but unverified images are reported
+        # and omitted rather than silently treated as actual roots.
+        failure=failures.get(key)
+        if failure is not None and failure!="budget":
+            root_failure_counts[failure]+=1
+            failed_count_by_star[idx]+=1
+            root_failed_omitted_estimate+=float(flux[idx]*np.mean([h[4] for h in group]))
+            continue
+        # A verified root can shift toward another, unattempted seed.
+        # Do not assign a second approximate image inside its nearby
+        # same-parity sampled leaf: multiplicity is ambiguous there.
+        overlap=False
+        if root_enabled:
+            for otherkey,other in roots_by_star.get(idx,[]):
+                if otherkey in duplicates or otherkey in ambiguous or other.positive_parity!=group[0][5]:
+                    continue
+                if any(np.linalg.norm(other.position-h[2])<=.1*h[6][2] for h in group):
+                    overlap=True
+                    break
+        if overlap:
+            root_failure_counts["unverified_overlap"]+=1
+            failed_count_by_star[idx]+=1
+            root_failed_omitted_estimate+=float(flux[idx]*np.mean([h[4] for h in group]))
+            continue
+        approximate_count+=1
+        per_star_images[idx]+=1
+        for pj,pi,pos,g,mu,sign,cell,spread in group:
+            contribution=flux[idx]*mu/len(group)
+            per_star_flux[idx]+=contribution
+            integrated[pj,pi]+=contribution
+            xyz[pj,pi]+=star_observed_xyz(temps[idx],g,contribution,omega[pj,pi],backend=backend)
     return {"star_flux_by_catalog_index":per_star_flux,"star_image_count_by_catalog_index":per_star_images,
             "star_intensity":integrated/omega,"star_xyz":xyz,"source_omega":source_omega,
             "star_coverage":np.clip(resolved/omega,0,1),
@@ -342,6 +462,18 @@ def adaptive_stars(size, depth, trace, star_vectors, star_flux, temperatures, om
             "adaptive_leaf_count":len(leaves),
             "adaptive_max_depth":depth,"adaptive_distortion":distortion,
             "adaptive_jacobian_rtol":jacobian_rtol,
+            "image_root_ray_count":root_rays,"image_root_ray_budget":root_ray_budget,
+            "image_root_verified_count":root_verified_count,
+            "image_root_verified_flux":root_verified_flux,
+            "image_root_verified_flux_by_catalog_index":verified_flux_by_star,
+            "image_root_verified_count_by_catalog_index":verified_count_by_star,
+            "image_root_failure_count_by_catalog_index":failed_count_by_star,
+            "image_root_approximate_count":approximate_count,
+            "image_root_unattempted_count":sum(v=="budget" for v in failures.values()),
+            "image_root_failure_counts":dict(root_failure_counts),
+            "image_root_failed_coarse_flux_estimate":root_failed_omitted_estimate,
+            "image_root_max_residual_rad":root_residual_max if root_verified_count else None,
+            "image_root_max_jacobian_relative_error":root_jacobian_error_max if root_verified_count else None,
             "jacobian_unresolved_omega":float(jacobian_unresolved.sum()),
             "jacobian_unresolved_omega_grid":jacobian_unresolved,
             "unresolved_critical_star_indices":np.array(sorted(critical_stars),dtype=int),

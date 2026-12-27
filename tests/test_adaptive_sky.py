@@ -39,6 +39,11 @@ def test_hanging_edges_flux_and_subpixel_mask():
     assert np.sum(fine["star_intensity"]*omega)==pytest.approx(6.,abs=1e-11)
     assert np.sum(coarse["star_intensity"]*omega)<6.
     np.testing.assert_allclose(fine["resolved_star_omega_grid"]+fine["captured_star_omega_grid"]+fine["unresolved_star_omega_grid"],omega,atol=1e-13)
+    rooted=adaptive_stars(size,3,trace,stars,flux,temps,omega,root_ray_budget=300)
+    assert rooted["image_root_verified_count"]==3
+    np.testing.assert_array_equal(rooted["star_image_count_by_catalog_index"],[1,1,1,0])
+    np.testing.assert_allclose(rooted["star_flux_by_catalog_index"],[1.,2.,3.,0.],atol=1e-9)
+
 
 
 def test_per_star_temperature_not_flux_averaged():
@@ -149,3 +154,100 @@ def test_tiny_spherical_triangle_area_and_containment():
     hits=_triangle_hits(cKDTree([s]),np.array([s]),rays,[(0,0),(1,0),(0,1)])
     assert len(hits)==1
     np.testing.assert_allclose(hits[0][1],[.3,.2],atol=1e-7,rtol=0)
+
+
+def test_verified_root_recovers_smooth_lens_jacobian_and_budget():
+    size=4
+    omega=quad_solid_angle_grid(pinhole_corner_directions(size,2*np.arctan(.5)),backend="python")
+    x,y=-.23,.12;u=x+.7*x*x
+    expected=(1+u*u+y*y)**1.5/((1+x*x+y*y)**1.5*(1+1.4*x))
+    def trace(keys,scale):
+        result={}
+        for k in keys:
+            a,b=np.asarray(k)/(size*scale)-.5
+            result[k]=Ray(_unit(a,b),_unit(a+.7*a*a,b),1.,"escaped")
+        return result
+    kw=dict(size=size,depth=0,trace=trace,star_vectors=[_unit(u,y)],star_flux=[1.],
+            temperatures=[5772.],omega=omega)
+    original=adaptive_stars(**kw)
+    limited=adaptive_stars(**kw,root_ray_budget=47)
+    verified=adaptive_stars(**kw,root_ray_budget=100)
+    assert limited["image_root_ray_count"]==0
+    assert limited["image_root_unattempted_count"]==1
+    np.testing.assert_array_equal(limited["star_intensity"],original["star_intensity"])
+    assert verified["image_root_verified_count"]==1
+    assert verified["image_root_approximate_count"]==0
+    assert verified["image_root_ray_count"]<=100
+    assert verified["image_root_max_residual_rad"]<=1e-8
+    assert verified["image_root_max_jacobian_relative_error"]<.005
+    assert verified["star_flux_by_catalog_index"][0]==pytest.approx(expected,rel=1e-6)
+    assert verified["image_root_verified_flux_by_catalog_index"][0]==pytest.approx(expected,rel=1e-6)
+    assert verified["image_root_verified_count_by_catalog_index"][0]==1
+    assert verified["image_root_failure_count_by_catalog_index"][0]==0
+
+
+def test_verified_fold_keeps_distinct_opposite_parity_images():
+    size=8
+    omega=quad_solid_angle_grid(pinhole_corner_directions(size,2*np.arctan(.5)),backend="python")
+    x,y=.2,.027
+    expected=(1+x**4+y*y)**1.5/(1+x*x+y*y)**1.5/x
+    def trace(keys,scale):
+        out={}
+        for k in keys:
+            a,b=np.asarray(k)/(size*scale)-.5
+            out[k]=Ray(_unit(a,b),_unit(a*a,b),1.,"escaped")
+        return out
+    result=adaptive_stars(size,1,trace,[_unit(x*x,y)],[1.],[5772.],omega,root_ray_budget=200)
+    assert result["image_root_verified_count"]==2
+    assert result["image_root_approximate_count"]==0
+    assert result["star_image_count_by_catalog_index"][0]==2
+    assert result["star_flux_by_catalog_index"][0]==pytest.approx(expected,rel=1e-6)
+
+
+def test_root_singular_fold_not_reported_as_finite_magnification():
+    from simularity.sky.roots import ImageSeed,refine_image_roots
+    def trace(keys,scale):
+        return {k:Ray(_unit(k[0],k[1]),_unit(k[0]**2,k[1]),1.,"escaped") for k in keys}
+    seed=ImageSeed((0,0),np.array([0.,.1]),_unit(0.,.1),(-.2,0.,.2,.2),.2,True,1.)
+    roots,failures,count=refine_image_roots(trace,1,[seed],ray_budget=100)
+    assert not roots
+    assert failures[(0,0)]=="singular_jacobian"
+    assert count<=100
+
+
+def test_invalid_actual_root_rays_do_not_invent_flux():
+    size=4
+    omega=quad_solid_angle_grid(pinhole_corner_directions(size,2*np.arctan(.5)),backend="python")
+    x,y=.17,.12
+    def trace(keys,scale):
+        result={}
+        for k in keys:
+            a,b=np.asarray(k)/(size*scale)-.5
+            source=_unit(a,b)
+            # A tiny unobserved hole inside an otherwise regular cell.
+            kind="captured" if (a-x)**2+(b-y)**2<1e-4 else "escaped"
+            result[k]=Ray(source,source,1.,kind)
+        return result
+    result=adaptive_stars(size,0,trace,[_unit(x,y)],[1.],[5772.],omega,root_ray_budget=100)
+    assert result["image_root_verified_count"]==0
+    assert result["image_root_failure_counts"]
+    assert result["star_flux_by_catalog_index"][0]==0
+    assert result["image_root_failed_coarse_flux_estimate"]>0
+
+
+def test_actual_schwarzschild_probe_root_jacobian():
+    pytest.importorskip("simularity.ks._native")
+    observer=CartesianObserver(Geometry(1.,0.),20.,0.,0.,"static")
+    sky=SkyMap(np.zeros((4,8,3)))
+    beta=.1
+    star=[[-np.cos(beta),np.sin(beta)/np.sqrt(2),np.sin(beta)/np.sqrt(2)]]
+    # Independent finite-observer radial quadrature, principal pair
+    # alpha=.563601168858671 and .483101532472957 rad; total includes
+    # higher windings, contributing only ~0.03% of raw point flux.
+    reference=4.07577143064545
+    result=render_traced_sky(observer,16,.9,sky,star,[1.],backend="cpp",workers=2,
+                             star_temperatures_k=[5772.],max_refinement_depth=2,
+                             image_root_ray_budget=1000)
+    assert result["image_root_verified_count"]>=2
+    assert result["image_root_max_residual_rad"]<=1e-8
+    assert result["star_flux_by_catalog_index"][0]==pytest.approx(reference,rel=.01)
