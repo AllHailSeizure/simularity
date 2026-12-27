@@ -157,6 +157,8 @@ def _pixel_coordinates(
 def _bilinear_sample(image: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
     height, width = image.shape[:2]
     x = np.mod(x, width)
+    # A tiny negative x may wrap to exactly width through rounding.
+    x = np.where(x >= width, 0.0, x)
     y = np.clip(y, 0.0, height - 1.0)
     x0 = np.floor(x).astype(int)
     y0 = np.floor(y).astype(int)
@@ -201,16 +203,38 @@ class SkyMap:
     def width(self) -> int:
         return int(self.pixels.shape[1])
 
-    def sample_xyz(self, ra_deg, dec_deg) -> np.ndarray:
+    def sample_xyz(self, ra_deg, dec_deg, *, backend: str | None = None, workers: int | None = None) -> np.ndarray:
         """Bilinear CIE XYZ sample at ICRS RA/Dec in degrees."""
-        x, y = _pixel_coordinates(
-            ra_deg,
-            dec_deg,
-            self.width,
-            self.height,
-            ra_increases_left=self.ra_increases_left,
-        )
-        sampled = _bilinear_sample(self.pixels, np.asarray(x), np.asarray(y))
+        from simularity.sky.backend import BACKEND_CPP, default_workers, require_backend
+
+        ra = np.asarray(ra_deg, dtype=float)
+        dec = np.asarray(dec_deg, dtype=float)
+        ra, dec = np.broadcast_arrays(ra, dec)
+        if not np.all(np.isfinite(ra)) or not np.all(np.isfinite(dec)):
+            raise ValueError("sky RA and Dec must be finite")
+        backend = require_backend(backend)
+        if backend == BACKEND_CPP:
+            from simularity.ks.backend import native_module
+
+            sampled = native_module().sample_sky_xyz(
+                self.pixels,
+                np.ascontiguousarray(ra.reshape(-1), dtype=float),
+                np.ascontiguousarray(dec.reshape(-1), dtype=float),
+                ra_increases_left=self.ra_increases_left,
+                workers=default_workers(workers),
+            )
+            sampled = np.asarray(sampled, dtype=float).reshape(ra.shape + (3,))
+        else:
+            x, y = _pixel_coordinates(
+                ra,
+                dec,
+                self.width,
+                self.height,
+                ra_increases_left=self.ra_increases_left,
+            )
+            sampled = _bilinear_sample(self.pixels, np.asarray(x), np.asarray(y))
+        if ra.shape == ():
+            sampled = np.asarray(sampled, dtype=float).reshape(3)
         if self.color_space == "CIE_1931_XYZ":
             return sampled
         if self.color_space == "linear_rgb":
@@ -220,10 +244,33 @@ class SkyMap:
             return linear_rgb_to_xyz(sampled, luminance_scale_cd_m2=scale)
         raise ValueError(f"unsupported sky map color space {self.color_space!r}")
 
-    def sample_xyz_vectors(self, vectors) -> np.ndarray:
+    def sample_xyz_vectors(self, vectors, *, backend: str | None = None, workers: int | None = None) -> np.ndarray:
         """Bilinear CIE XYZ sample at ICRS unit vectors."""
+        from simularity.sky.backend import BACKEND_CPP, default_workers, require_backend
+
+        vectors = np.asarray(vectors, dtype=float)
+        backend = require_backend(backend)
+        if backend == BACKEND_CPP:
+            from simularity.ks.backend import native_module
+
+            leading = vectors.shape[:-1]
+            sampled = native_module().sample_sky_vectors(
+                self.pixels,
+                np.ascontiguousarray(vectors.reshape(-1, 3), dtype=float),
+                ra_increases_left=self.ra_increases_left,
+                workers=default_workers(workers),
+            )
+            sampled = np.asarray(sampled, dtype=float).reshape(leading + (3,))
+            if self.color_space == "CIE_1931_XYZ":
+                return sampled if leading != () else sampled.reshape(3)
+            if self.color_space == "linear_rgb":
+                scale = float(
+                    self.provenance.get("radiometry", {}).get("luminance_scale_cd_m2", 1.0)
+                )
+                return linear_rgb_to_xyz(sampled, luminance_scale_cd_m2=scale)
+            raise ValueError(f"unsupported sky map color space {self.color_space!r}")
         ra, dec = radec_from_unit_vectors(vectors)
-        return self.sample_xyz(ra, dec)
+        return self.sample_xyz(ra, dec, backend=backend, workers=workers)
 
     def total_flux_xyz(self) -> np.ndarray:
         """Integrate the equirectangular map over the sphere."""
