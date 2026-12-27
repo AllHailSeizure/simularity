@@ -127,6 +127,9 @@ def project_stars_quads(
     star_flux,
     corner_sky,
     observed_omega,
+    *,
+    backend: str | None = None,
+    workers: int | None = None,
 ) -> np.ndarray:
     """Deposit catalog flux onto pixels with source-quad Jacobians.
 
@@ -145,6 +148,25 @@ def project_stars_quads(
     width = corner_sky.shape[1] - 1
     if observed_omega.shape != (height, width):
         raise ValueError("observed_omega must match the pixel grid")
+    from simularity.sky.backend import BACKEND_CPP, default_workers, require_backend
+
+    backend = require_backend(backend)
+    if backend == BACKEND_CPP:
+        from simularity.ks.backend import native_module
+
+        stars = np.ascontiguousarray(star_vectors.reshape(-1, 3), dtype=float)
+        flux = np.ascontiguousarray(star_flux.reshape(-1), dtype=float)
+        if stars.shape[0] != flux.shape[0]:
+            raise ValueError("star_vectors and star_flux must have the same length")
+        return np.asarray(
+            native_module().project_stars_quads(
+                stars,
+                flux,
+                np.ascontiguousarray(corner_sky, dtype=float),
+                workers=default_workers(workers),
+            ),
+            dtype=float,
+        )
     intensity = np.zeros((height, width), dtype=float)
     omega_src = np.zeros((height, width), dtype=float)
     quads = np.empty((height, width, 4, 3), dtype=float)
@@ -297,11 +319,24 @@ def unlensed_corner_sky(size: int, fov: float, theta_o: float, phi_o: float = 0.
     return corners
 
 
-def quad_solid_angle_grid(corner_directions) -> np.ndarray:
+def quad_solid_angle_grid(corner_directions, *, backend: str | None = None, workers: int | None = None) -> np.ndarray:
     """Observed or source solid angles from a corner-direction grid."""
     corners = np.asarray(corner_directions, dtype=float)
     if corners.ndim != 3 or corners.shape[2] != 3:
         raise ValueError("corner directions must have shape (H+1, W+1, 3)")
+    from simularity.sky.backend import BACKEND_CPP, default_workers, require_backend
+
+    backend = require_backend(backend)
+    if backend == BACKEND_CPP:
+        from simularity.ks.backend import native_module
+
+        return np.asarray(
+            native_module().quad_solid_angle_grid(
+                np.ascontiguousarray(corners, dtype=float),
+                workers=default_workers(workers),
+            ),
+            dtype=float,
+        )
     height = corners.shape[0] - 1
     width = corners.shape[1] - 1
     omega = np.empty((height, width), dtype=float)
