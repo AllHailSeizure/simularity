@@ -1,6 +1,8 @@
 #include "simularity/constants.hpp"
 
 #include "simularity/charts.hpp"
+#include "simularity/classify.hpp"
+#include <limits>
 
 #include <cmath>
 #include <stdexcept>
@@ -57,11 +59,12 @@ BLColatitude bl_colatitude(const Geometry& geometry, double x, double y, double 
     return BLColatitude{r, theta, sin_th};
 }
 
-CartesianConstants constants_from_ks(
+KSInvariants invariants_from_ks(
     const Geometry& geometry, double x, double y, double z, const Vec4& p_cov
 ) {
     const BLColatitude bl = bl_colatitude(geometry, x, y, z);
-    CartesianConstants out{};
+    require_finite({p_cov[0], p_cov[1], p_cov[2], p_cov[3]});
+    KSInvariants out{};
     out.r = bl.r;
     out.theta = bl.theta;
     out.E = killing_energy(p_cov);
@@ -69,32 +72,18 @@ CartesianConstants constants_from_ks(
     const Mat4 ginv = inverse_metric(geometry, x, y, z);
     const Vec4 velocity = matvec(ginv, p_cov);
     out.null_residual = dot4(p_cov, velocity);
-    if (bl.r == 0.0) {
-        throw std::invalid_argument("constants are undefined at the Kerr ring r = 0");
-    }
-    if (geometry.flat() && bl.r == 0.0) {
-        throw std::invalid_argument("flat-space constants need a nonzero radius");
-    }
     const Vec3 dr = radius_gradient(geometry, x, y, z, bl.r);
-    const double dr_dlam = dr[0] * velocity[1] + dr[1] * velocity[2] + dr[2] * velocity[3];
+    out.dr_future = dr[0] * velocity[1] + dr[1] * velocity[2] + dr[2] * velocity[3];
+    out.dr_scale = std::fabs(dr[0]*velocity[1]) + std::fabs(dr[1]*velocity[2]) + std::fabs(dr[2]*velocity[3]);
     const bool on_axis = exact_axis(x, y);
     const double cos_th = !on_axis ? std::cos(bl.theta) : (z >= 0.0 ? 1.0 : -1.0);
     const double sigma = bl.r * bl.r + geometry.a * geometry.a * cos_th * cos_th;
-    if (geometry.flat()) {
-        out.p_r = dr_dlam;
-    } else {
-        const double delta = geometry.delta(bl.r);
-        if (delta == 0.0) {
-            throw std::invalid_argument("radial momentum is singular on a horizon");
-        }
-        out.p_r = sigma * dr_dlam / delta;
-    }
     out.on_axis = on_axis;
     if (on_axis) {
         const double transverse = std::hypot(velocity[1], velocity[2]);
         const double dtheta = transverse / std::sqrt(bl.r * bl.r + geometry.a * geometry.a);
         out.p_theta = sigma * dtheta;
-        out.phi = std::nullopt;
+        out.psi = std::nullopt;
         if (out.L != 0.0 && std::fabs(out.L) > 1e-12 * std::max(1.0, std::fabs(out.E))) {
             throw std::invalid_argument("nonzero axial momentum on the spin axis");
         }
@@ -107,13 +96,38 @@ CartesianConstants constants_from_ks(
         const double dy_dth = (bl.r * sin_psi + geometry.a * cos_psi) * cos_th;
         const double dz_dth = -bl.r * bl.sin_theta;
         out.p_theta = p_cov[1] * dx_dth + p_cov[2] * dy_dth + p_cov[3] * dz_dth;
-        out.phi = psi + (geometry.flat() ? 0.0 : delta_phi(geometry, bl.r));
+        out.psi = psi;
     }
     const double sine = (on_axis || bl.sin_theta == 0.0) ? 1e-300 : bl.sin_theta;
     const auto [Q, K] = carter_from_state(geometry.a, out.E, out.L, out.p_theta, sine);
     out.Q = Q;
     out.K = K;
     return out;
+}
+
+CartesianConstants constants_from_ks(const Geometry& geometry, double x, double y, double z, const Vec4& p_cov) {
+    const auto inv = invariants_from_ks(geometry, x, y, z, p_cov);
+    if (!geometry.flat() && inv.r <= geometry.outer_horizon()) {
+        throw std::invalid_argument("BL radial momentum and azimuth require exterior radii");
+    }
+    double p_r = inv.dr_future;
+    if (!geometry.flat()) {
+        const double cos_th = !inv.on_axis ? std::cos(inv.theta) : (z >= 0.0 ? 1.0 : -1.0);
+        const double sigma = inv.r*inv.r + geometry.a*geometry.a*cos_th*cos_th;
+        p_r = sigma * inv.dr_future / geometry.delta(inv.r);
+    }
+    std::optional<double> phi;
+    if (inv.psi) phi = *inv.psi + (geometry.flat() ? 0.0 : delta_phi(geometry, inv.r));
+    return CartesianConstants{inv.r, inv.theta, phi, inv.E, inv.L, inv.Q, inv.K,
+                              p_r, inv.p_theta, inv.on_axis, inv.null_residual};
+}
+
+bool crosses_future_horizon(const Geometry& geometry, const KSInvariants& inv) {
+    const double rp = geometry.outer_horizon();
+    const double ulp = std::nextafter(rp, std::numeric_limits<double>::infinity()) - rp;
+    if (std::fabs(inv.r-rp) <= 8*ulp && std::fabs(inv.dr_future) <= 32*std::numeric_limits<double>::epsilon()*inv.dr_scale) return false;
+    const double P = inv.E*(rp-geometry.M)*(rp+geometry.M) + radial_offset(geometry.M, geometry.a, inv.E, inv.L);
+    return P > 0.0 && inv.dr_future < 0.0;
 }
 
 }  // namespace simularity

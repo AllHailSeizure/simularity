@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import numpy as np
 from scipy.integrate import solve_ivp
@@ -195,6 +196,7 @@ def integrate_worldline(
     interior_margin: float | None = None,
     compute_tides: bool = True,
     max_step: float = np.inf,
+    backend: str = "python",
 ) -> WorldlineResult:
     """Integrate a timelike observer and Fermi–Walker tetrad.
 
@@ -205,7 +207,11 @@ def integrate_worldline(
     start a powered phase only outside the powered interior margin. Like
     other time-dependent forcing, rapid on/off changes must be resolved by
     the supplied max_step if the adaptive solver would miss them.
+    ``backend="cpp"`` integrates each phase and its dense samples natively;
+    tidal diagnostics use the same reference postprocessing.
     """
+    if backend not in {"python", "cpp"}:
+        raise ValueError("backend must be 'python' or 'cpp'")
     position = np.asarray(position, dtype=float)
     if position.shape != (4,) or not np.all(np.isfinite(position)):
         raise ValueError("position must be a finite (T, x, y, z) vector")
@@ -286,6 +292,27 @@ def integrate_worldline(
     )
 
     def solve_segment(start_tau, start_state, stop_radius, *, watch_activation):
+        if backend == "cpp":
+            from simularity.ks.backend import native_module
+
+            native = native_module()
+            if acceleration is None:
+                callback = None
+            elif callable(acceleration):
+                callback = lambda tau, pos, u: _evaluate_acceleration(acceleration, tau, pos, u)
+            else:
+                callback = np.asarray(acceleration, dtype=float)
+            result = native.integrate_worldline_segment(
+                native.Geometry(geometry.M, geometry.a, geometry.charge),
+                np.asarray(start_state, dtype=float), start_tau, float(tau_max),
+                stop_radius, callback, watch_activation, float(rtol), float(atol), float(max_step),
+            )
+            names = ["interior", "activation"] if watch_activation else ["interior"]
+            t_events = [np.array([result.t]) if result.event == name else np.empty(0) for name in names]
+            y_events = [result.evaluate(result.t)[None, :] if result.event == name else np.empty((0, 20)) for name in names]
+            return SimpleNamespace(t=np.array([start_tau, result.t]), t_events=t_events,
+                                   y_events=y_events, sol=result.evaluate,
+                                   success=result.success, message=result.failure)
         events = [make_radius_event(stop_radius)]
         if watch_activation:
             events.append(activation_event)

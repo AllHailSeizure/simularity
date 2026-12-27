@@ -544,3 +544,72 @@ def test_inspector_polar_delta_t_uses_boyer_lindquist_time(tmp_path):
 def test_list_views_covers_every_registered_id(geodesic_archive):
     listed = {info.view_id for info in list_views(geodesic_archive)}
     assert listed == set(VIEW_IDS)
+
+
+def test_sequence_geodesic_pixel_inspection_uses_stored_ks_tetrad(tmp_path, monkeypatch):
+    from simularity.sequence import frame_from_bl, run_sequence
+    from simularity.sequence.runner import frame_directory
+    frame = frame_from_bl(M=2, spin=0.8, r=24, theta=np.pi/3, roll=0.4)
+    run_sequence(
+        {"schema_version": 1, "frames": [frame]}, tmp_path,
+        render_settings={"size": 1, "backend": "python", "yaw": 180},
+    )
+    archive = load_archive(frame_directory(tmp_path, 0))
+    camera = camera_from_config(archive.config)
+    assert camera.stored_ks
+    assert camera.geometry.M == 2
+    np.testing.assert_allclose(camera.frame, [frame[k] for k in ("u_ks", "e1_ks", "e2_ks", "e3_ks")])
+    inspection = inspect_pixel(archive, (0, 0))
+    assert inspection.ray_class == archive.arrays["ray_class"][0, 0] == "escaped"
+    assert inspection.g == pytest.approx(archive.arrays["g"][0, 0])
+    from simularity.sequence import runner as runner_mod
+    monkeypatch.setattr(runner_mod, "code_identity", lambda **_: "changed-renderer")
+    assert inspect_pixel(archive, (0, 0)).verification == "unverified"
+
+
+def test_sequence_thin_disc_inspection_and_live_eye(tmp_path):
+    from simularity.sequence import frame_from_bl, run_sequence
+    from simularity.sequence.runner import frame_directory
+    from simularity.instruments.eye import effective_temperature_k
+    frame = frame_from_bl(
+        M=2, spin=1.2, r=20, theta=np.pi/3,
+        disc={"enabled": True, "r_out": 40},
+    )
+    run_sequence(
+        {"schema_version": 1, "frames": [frame]}, tmp_path,
+        render_settings={"size": 3, "backend": "python"},
+    )
+    archive = load_archive(frame_directory(tmp_path, 0))
+    row, col = np.argwhere(archive.arrays["hit"])[0]
+    inspection = inspect_pixel(archive, (int(col), int(row)))
+    assert inspection.hit is True
+    assert inspection.hit_r == pytest.approx(archive.arrays["r"][row, col])
+    temperature = effective_temperature_k(
+        archive.arrays["r"], spin=0.6, geometric_mass=2, M_solar=10, mdot_eddington=0.1,
+    )
+    eye = render_view("human_eye", archive, M_solar=10, mdot_eddington=0.1)
+    reference = render_view("human_eye", archive, T_eff=temperature)
+    assert eye.compatible
+    assert np.any(eye.image > 0)
+    np.testing.assert_allclose(eye.image, reference.image, rtol=1e-13)
+
+
+def test_sequence_eht_geometry_uses_ks_radius_over_geometric_mass(tmp_path):
+    from simularity.sequence import frame_from_bl
+    from simularity.sequence.runner import frame_config, resolve_render_settings
+    arrays = {
+        "specific_intensity_cgs": np.full((2, 2), 1e-5),
+        "optical_depth": np.full((2, 2), 0.2),
+    }
+    physical = {"M_solar": 6.5e9, "distance_pc": 16.8e6, "freq_hz": 230e9}
+    frame = frame_from_bl(M=2, spin=0.8, r=2000, theta=np.pi/3)
+    settings = resolve_render_settings({"size": 2, "fov": 0.01, "backend": "python"})
+    config = frame_config(frame, index=0, settings=settings)
+    seq_path, bl_path = tmp_path/"sequence.npz", tmp_path/"bl.npz"
+    write_archive(seq_path, arrays, config, capabilities=["volumetric_synchrotron"], physical_scale=physical)
+    write_archive(bl_path, arrays, _config(r=1000, size=2, fov=0.01), capabilities=["volumetric_synchrotron"], physical_scale=physical)
+    eht = render_view("eht_230ghz", seq_path)
+    legacy = render_view("eht_230ghz", bl_path)
+    assert eht.compatible
+    assert eht.metadata["pixel_uas"] == pytest.approx(legacy.metadata["pixel_uas"])
+    assert eht.metadata["flux_density_jy"] == pytest.approx(legacy.metadata["flux_density_jy"])

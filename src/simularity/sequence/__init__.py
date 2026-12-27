@@ -7,6 +7,17 @@ movies attach a time-ordered GRMHD dump path to each frame scene.
 """
 
 from simularity.schemas import load_sequence_schema, sequence_schema_text
+from simularity.sequence.runner import (
+    SEQUENCE_STATUS_NAME,
+    camera_from_frame,
+    frame_archive_is_valid,
+    frame_directory,
+    frame_directory_name,
+    load_sequence_config,
+    read_sequence_status,
+    run_sequence,
+    write_sequence_status,
+)
 from simularity.sequence.generate import (
     azimuth_samples,
     azimuth_sweep,
@@ -17,6 +28,7 @@ from simularity.sequence.generate import (
     inclination_sweep,
     orbit_pan,
     spin_sweep,
+    worldline_to_sequence,
 )
 from simularity.sequence.schema import (
     FRAME_KEYS,
@@ -40,7 +52,16 @@ from simularity.sequence.state import (
 __all__ = [
     "FRAME_KEYS",
     "SEQUENCE_SCHEMA_VERSION",
+    "SEQUENCE_STATUS_NAME",
     "SequenceError",
+    "camera_from_frame",
+    "frame_archive_is_valid",
+    "frame_directory",
+    "frame_directory_name",
+    "load_sequence_config",
+    "read_sequence_status",
+    "run_sequence",
+    "write_sequence_status",
     "TETRAD_ATOL",
     "azimuth_samples",
     "azimuth_sweep",
@@ -58,6 +79,7 @@ __all__ = [
     "scene_geometry",
     "sequence_schema_text",
     "spin_sweep",
+    "worldline_to_sequence",
     "tetrad_gram",
     "tetrad_residual",
     "validate_frame",

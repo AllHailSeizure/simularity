@@ -5,6 +5,9 @@ A detached job owns a unique output directory that already contains
 sidecar from the resolved configuration, and marks ``run_status.json``
 completed only after those artifacts are committed. Closing a UI
 process does not send signals to the detached session.
+
+``launch_detached_sequence`` reuses the same process-detach flags and
+re-enters ``simularity sequence`` so a sequence directory can resume.
 """
 
 from __future__ import annotations
@@ -13,6 +16,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,6 +43,17 @@ class DetachedRun:
     """Paths and identity of one detached simulation job."""
 
     run_id: str
+    directory: Path
+    config_path: Path
+    status_path: Path
+    log_path: Path
+    pid: int | None
+
+
+@dataclass(frozen=True)
+class DetachedSequence:
+    """Paths and identity of one detached sequence job."""
+
     directory: Path
     config_path: Path
     status_path: Path
@@ -83,12 +98,24 @@ def allocate_run_directory(parent: str | Path, *, run_id: str | None = None) -> 
     return identity, directory
 
 
+def _replace_with_retry(source: Path, destination: Path) -> None:
+    """Atomically replace an artifact, tolerating brief reader locks on Windows."""
+    for attempt in range(20):
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.025)
+
+
 def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
     path = Path(path)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     try:
         tmp.write_text(json.dumps(dict(payload), indent=2, allow_nan=False) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
+        _replace_with_retry(tmp, path)
     finally:
         if tmp.exists():
             tmp.unlink()
@@ -269,6 +296,126 @@ def launch_detached_run(
         directory=directory,
         config_path=config_path,
         status_path=directory / STATUS_NAME,
+        log_path=log_path,
+        pid=process.pid,
+    )
+
+
+def simularity_sequence_command(
+    config_path: str | Path,
+    output_dir: str | Path,
+    *,
+    python: str | None = None,
+) -> list[str]:
+    """Command that re-enters ``simularity sequence`` for a detached child."""
+    executable = python or sys.executable
+    return [
+        executable,
+        "-m",
+        "simularity.cli",
+        "sequence",
+        "--config",
+        str(config_path),
+        "--output-dir",
+        str(output_dir),
+    ]
+
+
+def launch_detached_sequence(
+    config: Mapping[str, Any] | str | Path,
+    *,
+    output_dir: str | Path,
+    python: str | None = None,
+    extra_args: Sequence[str] = (),
+) -> DetachedSequence:
+    """Spawn ``simularity sequence`` as a detached process.
+
+    Unlike a single-frame run, the sequence output directory is reusable
+    so a later launch can resume completed frames.
+    """
+    from simularity.sequence.runner import (
+        SEQUENCE_CONFIG_NAME,
+        SEQUENCE_LOG_NAME,
+        SEQUENCE_STATUS_NAME,
+        load_sequence_config,
+        resolve_render_settings,
+        resolve_sequence_paths,
+        write_sequence_status,
+    )
+    from simularity.sequence.schema import SequenceError, validate_sequence
+    from simularity.cli import _parser
+
+    directory = Path(output_dir).resolve()
+    config_path = (directory / SEQUENCE_CONFIG_NAME).resolve()
+    command = simularity_sequence_command(config_path, directory, python=python)
+    command.extend(extra_args)
+    # Validate the actual child's arguments before creating a queued status
+    # that would otherwise never be updated on CLI parsing errors.
+    try:
+        parsed = vars(_parser().parse_args(command[3:]))
+    except SystemExit as exc:
+        raise SequenceError("invalid detached sequence arguments; an explicit --size is required") from exc
+    if parsed.pop("config").resolve() != config_path or parsed.pop("output_dir").resolve() != directory:
+        raise SequenceError("detached sequence arguments cannot override config or output directory")
+    parsed.pop("command")
+    resolve_render_settings(parsed)
+    if isinstance(config, (str, Path)) and Path(config).is_file():
+        document = load_sequence_config(config)
+    elif isinstance(config, Mapping):
+        document = resolve_sequence_paths(validate_sequence(config), base=Path.cwd())
+    else:
+        raise ManifestError("sequence config must be a mapping or a JSON file path")
+    directory.mkdir(parents=True, exist_ok=True)
+    _atomic_write_json(config_path, document)
+    status_path = directory / SEQUENCE_STATUS_NAME
+    write_sequence_status(
+        directory,
+        {
+            "state": "queued",
+            "n_frames": len(document["frames"]),
+            "completed_frames": [],
+            "failed_frames": [],
+            "current_frame": None,
+            "pid": None,
+            "error": None,
+            "started_at": None,
+            "updated_at": None,
+            "finished_at": None,
+        },
+    )
+    log_path = (directory / SEQUENCE_LOG_NAME).resolve()
+    log_handle = log_path.open("w", encoding="utf-8")
+    try:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=log_handle,
+            stderr=subprocess.STDOUT,
+            cwd=str(directory),
+            **detached_popen_kwargs(),
+        )
+    except Exception:
+        log_handle.close()
+        write_sequence_status(
+            directory,
+            {
+                "state": "failed",
+                "n_frames": len(document["frames"]),
+                "completed_frames": [],
+                "failed_frames": [],
+                "current_frame": None,
+                "pid": None,
+                "error": "failed to spawn detached sequence",
+                "started_at": None,
+                "finished_at": None,
+            },
+        )
+        raise
+    log_handle.close()
+    return DetachedSequence(
+        directory=directory,
+        config_path=config_path,
+        status_path=status_path,
         log_path=log_path,
         pid=process.pid,
     )

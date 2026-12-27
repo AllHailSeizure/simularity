@@ -53,8 +53,6 @@ def native_module():
 
 def native_observer(observer):
     """Convert a Python camera into the matching ``simularity.ks._native.CartesianObserver``."""
-    if isinstance(observer, CartesianObserver) and not observer.geometry.flat and observer.r <= observer.geometry.outer_horizon():
-        raise ValueError("backend='cpp' does not yet support horizon or interior KS cameras; use backend='python'")
     native = native_module()
     if isinstance(observer, native.CartesianObserver):
         return observer
@@ -64,8 +62,11 @@ def native_observer(observer):
         restore = getattr(native.CartesianObserver, "from_ks", None)
         if restore is None:
             raise ValueError("this native engine does not support stored KS tetrads; use backend='python'")
+        margin = None
+        if camera.interior_stop is not None and not camera.geometry.extremal():
+            margin = camera.interior_stop - camera.geometry.horizons()[1]
         return restore(geometry, camera.event.T, camera.event.x, camera.event.y,
-                       camera.event.z, np.asarray(camera.frame, dtype=float))
+                       camera.event.z, np.asarray(camera.frame, dtype=float), margin)
     beta = None
     if camera.model == "boost":
         beta = np.asarray(camera.beta, dtype=float)

@@ -149,6 +149,47 @@ def _sequence(frames: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     )
 
 
+def worldline_to_sequence(
+    worldline,
+    geometry,
+    *,
+    disc: Mapping[str, Any] | None = None,
+    sky: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Serialize successful worldline samples into the canonical KS sequence.
+
+    Pass a WorldlineResult or an explicitly selected, proper-time ordered
+    sequence of WorldlineSample objects. No BL conversion or tetrad reset
+    occurs. Samples outside the supported camera domain are rejected rather
+    than silently discarded.
+    """
+    if hasattr(worldline, "samples"):
+        if not worldline.success:
+            raise SequenceError("cannot serialize a failed worldline")
+        samples = worldline.samples
+    else:
+        samples = worldline
+    samples = _require_nonempty(samples, "worldline")
+    scene = _scene(M=geometry.M, spin=geometry.a, charge=geometry.charge, disc=disc, sky=sky)
+    previous_tau = -math.inf
+    frames = []
+    for index, sample in enumerate(samples):
+        tau = _finite(sample.tau, "proper time")
+        if tau <= previous_tau:
+            raise SequenceError("worldline proper times must be strictly increasing")
+        previous_tau = tau
+        try:
+            camera = CartesianObserver.from_ks(
+                geometry, *sample.position[1:],
+                np.vstack([sample.four_velocity, sample.spatial_tetrad]),
+                T=sample.position[0],
+            )
+        except ValueError as exc:
+            raise SequenceError(f"worldline sample {index} is outside the camera domain: {exc}") from exc
+        frames.append(frame_from_observer(camera, scene))
+    return _sequence(frames)
+
+
 def _camera_kwargs(
     *,
     M: float,
@@ -326,6 +367,7 @@ def grmhd_fast_light_sequence(
     paths: Sequence[str],
     *,
     times: Sequence[float] | None = None,
+    calibration: Mapping[str, float] | None = None,
     M: float = 1.0,
     spin: float = 0.0,
     charge: float = 0.0,
@@ -339,7 +381,15 @@ def grmhd_fast_light_sequence(
     disc: Mapping[str, Any] | None = None,
     sky: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build a fast-light movie: fixed KS camera, time-ordered dump scenes."""
+    """Build a fast-light movie: fixed KS camera, time-ordered dump scenes.
+
+    To render rather than only store the states, supply an explicit common
+    calibration (mass_msun, distance_pc, m_unit_g, freq_hz, r_high, r_low,
+    sigma_cut). The executor supports exterior far-field transfer.
+    """
+    calibration = dict(calibration or {})
+    if {"path", "time"} & calibration.keys():
+        raise SequenceError("GRMHD calibration cannot override dump path or time")
     dumps = _ordered_dumps(paths, times)
     camera = frame_from_bl(
         M=M, spin=spin, charge=charge, r=r, theta=theta, phi=phi, t=t,
@@ -358,7 +408,7 @@ def grmhd_fast_light_sequence(
             "e3_ks": list(camera["e3_ks"]),
             "scene": dict(camera["scene"]),
         }
-        grmhd: dict[str, Any] = {"path": path}
+        grmhd: dict[str, Any] = {"path": path, **calibration}
         if stamp is not None:
             grmhd["time"] = stamp
         frame["scene"]["grmhd"] = grmhd

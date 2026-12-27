@@ -33,6 +33,7 @@ add_library(simularity_core STATIC
     cpp/src/numeric.cpp
     cpp/src/dop853.cpp
     cpp/src/hamiltonian.cpp
+    cpp/src/worldline.cpp
     cpp/src/classify.cpp
     cpp/src/polar.cpp
     cpp/src/tail.cpp
@@ -83,6 +84,10 @@ if(SIMULARITY_BUILD_TESTS)
     add_executable(simularity_grmhd_tests cpp/tests/test_grmhd.cpp)
     target_link_libraries(simularity_grmhd_tests PRIVATE simularity_core)
     add_test(NAME simularity_grmhd_tests COMMAND simularity_grmhd_tests)
+
+    add_executable(simularity_worldline_tests cpp/tests/test_worldline.cpp)
+    target_link_libraries(simularity_worldline_tests PRIVATE simularity_core)
+    add_test(NAME simularity_worldline_tests COMMAND simularity_worldline_tests)
 endif()
 
 option(SIMULARITY_BUILD_PYTHON "Build the pybind11 module simularity.ks._native" OFF)

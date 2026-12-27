@@ -290,6 +290,52 @@ CartesianObserver::CartesianObserver(
     u = frame[0];
 }
 
+CartesianObserver::CartesianObserver(
+    Geometry geometry_, KSEvent event_, Mat4 frame_, std::optional<double> interior_margin
+)
+    : geometry(std::move(geometry_)), model("ks"), roll(0.0), event(event_), r(0.0),
+      frame(frame_), beta{0.0, 0.0, 0.0}, on_axis(is_on_axis(event_.x, event_.y)) {
+    require_finite({event.T, event.x, event.y, event.z});
+    r = kerr_radius(event.x, event.y, event.z, geometry.a);
+    if (geometry.flat()) {
+        if (r <= 0.0) throw std::invalid_argument("stored camera requires a nonzero radius");
+    } else {
+        const auto [rp, rm] = geometry.horizons();
+        const double gap = rp - rm;
+        const double margin = interior_margin.value_or(std::min(1e-3 * geometry.M, 0.25 * gap));
+        if (interior_margin && (!(margin > 0.0) || !std::isfinite(margin))) {
+            throw std::invalid_argument("interior margin must be positive and finite");
+        }
+        interior_stop = rm + margin;
+        if (r <= rp && (!(gap > 0.0) || !(*interior_stop > rm && *interior_stop < rp) || r <= *interior_stop)) {
+            throw std::invalid_argument("stored camera must stay outside the inner-horizon stop radius");
+        }
+    }
+    for (const auto& row : frame) for (double value : row) {
+        if (!std::isfinite(value)) throw std::invalid_argument("stored Kerr-Schild tetrad must be finite");
+    }
+    metric = simularity::metric(geometry, event.x, event.y, event.z);
+    inverse_metric = simularity::inverse_metric(geometry, event.x, event.y, event.z);
+    const Mat4 gram = matmul(matmul(frame, metric), transpose(frame));
+    for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) {
+        if (!std::isfinite(gram[i][j]) || std::fabs(gram[i][j] - ETA[i][j]) > 1e-10) {
+            throw std::runtime_error("Cartesian camera frame is not orthonormal");
+        }
+    }
+    u = frame[0];
+    const double orientation = geometry.flat() ? u[0] : dot4(principal_null_covector(geometry, event.x, event.y, event.z), u);
+    if (!std::isfinite(orientation) || orientation <= 0.0) {
+        throw std::invalid_argument("stored Kerr-Schild four-velocity must be future-directed");
+    }
+}
+
+CartesianObserver CartesianObserver::from_ks(
+    Geometry geometry, double T, double x, double y, double z, const Mat4& frame,
+    std::optional<double> interior_margin
+) {
+    return CartesianObserver(std::move(geometry), KSEvent{T, x, y, z}, frame, interior_margin);
+}
+
 CartesianObserver CartesianObserver::from_bl(
     double M,
     double a,
