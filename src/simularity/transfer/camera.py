@@ -175,7 +175,7 @@ def render_medium_image(
         raise ValueError("distance must be positive")
     from simularity.transfer.grmhd.medium import GrmhdMedium
 
-    if type(medium) is GrmhdMedium:
+    if isinstance(medium, GrmhdMedium):
         backend = resolve_grmhd_backend(backend, medium)
     else:
         backend = require_backend(backend)
