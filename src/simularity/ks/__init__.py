@@ -14,6 +14,7 @@ from simularity.ks.trace import (
     CHART_BOYER_LINDQUIST,
     CHART_KERR_SCHILD,
     constants_from_ks,
+    invariants_from_ks,
     trace_launch,
     trace_observer,
 )
@@ -55,6 +56,7 @@ __all__ = [
     "KSEvent",
     "LocalLaunch",
     "constants_from_ks",
+    "invariants_from_ks",
     "hamiltonian_rhs",
     "inclination_sequence",
     "hamiltonian_rhs_metric",
