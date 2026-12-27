@@ -121,7 +121,11 @@ def test_disc_continuous_across_horizon(crossing):
     assert abs(a.mu_em - b.mu_em) < 1e-4
 
 
-def test_nonconnecting_interior_branch_masks_and_turning_ray_stops(crossing):
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+def test_nonconnecting_interior_branch_masks_and_turning_ray_stops(crossing, backend):
+    if backend == "cpp":
+        pytest.importorskip("simularity.ks._native")
+    from simularity.ks.backend import trace_observer as backend_trace
     _, camera = crossing
     geometry = camera.geometry
     # Minimize -k·χ over the local null cone, where χ is the horizon
@@ -136,18 +140,18 @@ def test_nonconnecting_interior_branch_masks_and_turning_ray_stops(crossing):
                              camera.launch(outward_future).p_cov)
     assert inv.E - omega_h * inv.L < 0.0
     assert not crosses_future_horizon(geometry, inv)
-    ray = trace_observer(camera, outward_future, sample_captured=True)
+    ray = backend_trace(camera, outward_future, sample_captured=True, backend=backend)
     assert ray.ray_class == "captured" and ray.failure is None
     assert ray.r_min == camera.r > camera.interior_stop > geometry.horizons()[1]
     assert ray.sample_state is None  # no singular past-horizon integration
-    assert trace_disc_hit(camera, outward_future, ThinDisc(1.0, 0.9, 20.0)).status == "miss"
+    assert trace_disc_hit(camera, outward_future, ThinDisc(1.0, 0.9, 20.0), backend=backend).status == "miss"
 
     # A different photon crosses H+ regularly, turns in the exterior, then
     # must stop before the divergent past-horizon branch on its return.
     angle = 3 * math.pi / 8
     direction = np.array([-0.5, math.sqrt(0.75) * math.cos(angle), math.sqrt(0.75) * math.sin(angle)])
-    returned = trace_observer(camera, direction, sample_captured=True, handoff_r=25.0,
-                              rtol=RTOL, atol=ATOL)
+    returned = backend_trace(camera, direction, sample_captured=True, handoff_r=25.0,
+                              rtol=RTOL, atol=ATOL, backend=backend)
     assert returned.ray_class == "captured" and returned.failure is None
     assert returned.sample_state is not None
     assert geometry.outer_horizon() < returned.sample_r < returned.turn
@@ -155,7 +159,11 @@ def test_nonconnecting_interior_branch_masks_and_turning_ray_stops(crossing):
 
 
 @pytest.mark.parametrize("spin", [0.0, 0.9])
-def test_principal_ray_launch_exactly_on_future_horizon(spin):
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+def test_principal_ray_launch_exactly_on_future_horizon(spin, backend):
+    if backend == "cpp":
+        pytest.importorskip("simularity.ks._native")
+    from simularity.ks.backend import trace_launch as backend_launch
     geometry = Geometry(1.0, spin)
     r_plus = geometry.outer_horizon()
     pos = np.array([0.0, 0.0, 0.0, r_plus])
@@ -172,7 +180,7 @@ def test_principal_ray_launch_exactly_on_future_horizon(spin):
     inv = invariants_from_ks(geometry, *pos[1:], p)
     assert inv.dr_future < 0 and crosses_future_horizon(geometry, inv)
     assert abs(p @ camera.inverse_metric @ p) < 1e-12
-    ray = trace_launch(camera, p, handoff_r=25.0, rtol=RTOL, atol=ATOL)
+    ray = backend_launch(camera, p, handoff_r=25.0, rtol=RTOL, atol=ATOL, backend=backend)
     assert ray.ray_class == "escaped" and ray.failure is None
     assert ray.theta == 0.0
     assert ray.phi == 0.0
@@ -181,7 +189,11 @@ def test_principal_ray_launch_exactly_on_future_horizon(spin):
 
 
 
-def test_equatorial_horizon_generator_is_not_fictitious_crossing():
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+def test_equatorial_horizon_generator_is_not_fictitious_crossing(backend):
+    if backend == "cpp":
+        pytest.importorskip("simularity.ks._native")
+    from simularity.ks.backend import trace_launch as backend_launch
     geometry = Geometry(1.0, 0.5)
     r_plus = geometry.outer_horizon()
     pos = np.array([0.0, r_plus, geometry.a, 0.0])
@@ -198,7 +210,7 @@ def test_equatorial_horizon_generator_is_not_fictitious_crossing():
     p = g @ chi
     p /= -p @ camera.u
     assert abs(p @ camera.inverse_metric @ p) < 1e-12
-    ray = trace_launch(camera, p, handoff_r=25.0, sample_captured=True)
+    ray = backend_launch(camera, p, handoff_r=25.0, sample_captured=True, backend=backend)
     assert ray.ray_class == "captured"
     assert ray.failure is None and ray.sample_state is None
 
@@ -213,8 +225,11 @@ def test_camera_rejects_invalid_domain_and_cache_preserves_tetrad(crossing):
         CartesianObserver.from_ks(geometry, *xyz, frame)
     with pytest.raises(ValueError, match="inner-horizon"):
         CartesianObserver.from_ks(geometry, 0, 0, geometry.horizons()[1], camera.frame)
-    with pytest.raises(ValueError, match="interior KS cameras"):
-        native_observer(camera)
+    from simularity.transfer.backend import native_available
+    if native_available():
+        native = native_observer(camera)
+        np.testing.assert_allclose(native.frame, camera.frame, rtol=0, atol=1e-14)
+        assert native.interior_stop == pytest.approx(camera.interior_stop)
     with pytest.raises(ValueError, match="finite"):
         CartesianObserver.from_ks(geometry, *xyz, camera.frame, T=float("nan"))
     frame = camera.frame.copy()
@@ -225,7 +240,11 @@ def test_camera_rejects_invalid_domain_and_cache_preserves_tetrad(crossing):
     assert render_identity(camera, 1, 0.2, **kw) != render_identity(rotated, 1, 0.2, **kw)
 
 
-def test_stored_camera_charged_between_horizons_uses_principal_orientation():
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+def test_stored_camera_charged_between_horizons_uses_principal_orientation(backend):
+    if backend == "cpp":
+        pytest.importorskip("simularity.ks._native")
+    from simularity.ks.backend import trace_launch as backend_launch
     geometry = Geometry(1.0, 0.5, 0.3)
     r_plus, r_minus = geometry.horizons()
     radius = (r_plus + r_minus) / 2.0
@@ -240,9 +259,57 @@ def test_stored_camera_charged_between_horizons_uses_principal_orientation():
     camera = CartesianObserver.from_ks(geometry, *pos[1:], frame)
     assert r_minus < camera.r < r_plus
     p = -ell / (-(-ell) @ camera.u)
-    traced = trace_launch(camera, p, handoff_r=25.0, rtol=RTOL, atol=ATOL)
+    traced = backend_launch(camera, p, handoff_r=25.0, rtol=RTOL, atol=ATOL, backend=backend)
     assert traced.ray_class == "escaped" and traced.failure is None
     with pytest.raises(ValueError, match="future-directed"):
         reversed_frame = frame.copy()
         reversed_frame[0] *= -1
         CartesianObserver.from_ks(geometry, *pos[1:], reversed_frame)
+
+
+def test_native_horizon_sky_and_disc_parity(crossing):
+    pytest.importorskip("simularity.ks._native")
+    from simularity.ks.backend import trace_observer as backend_trace
+    direction = np.array([0., 1., 0.])
+    disc = ThinDisc(1., .9, 20.)
+    for camera in crossing:
+        kw = dict(handoff_r=25., rtol=RTOL, atol=ATOL)
+        a = backend_trace(camera, direction, backend="python", **kw)
+        b = backend_trace(camera, direction, backend="cpp", **kw)
+        assert a.ray_class == b.ray_class == "escaped"
+        assert a.failure is b.failure is None
+        assert great_circle(a.theta, a.phi, b.theta, b.phi) < 1e-8
+        np.testing.assert_allclose([a.E, a.L, a.Q], [b.E, b.L, b.Q], rtol=0, atol=1e-11)
+        assert b.diagnostics.null_max < 1e-11
+        assert b.diagnostics.q_max_abs < 1e-11
+        x = trace_disc_hit(camera, direction, disc, backend="python", **kw)
+        y = trace_disc_hit(camera, direction, disc, backend="cpp", **kw)
+        assert x.hit and y.hit and x.order == y.order
+        np.testing.assert_allclose([x.r, x.g, x.mu_em], [y.r, y.g, y.mu_em], rtol=0, atol=1e-9)
+        assert abs(math.remainder(x.phi - y.phi, math.tau)) < 1e-9
+
+
+def test_native_deep_interior_grid_matches_reference():
+    pytest.importorskip("simularity.ks._native")
+    geometry = Geometry(1., .9)
+    source = CartesianObserver.from_bl(Event(1., .9, 3., 1.1, .4), "infall")
+    position = np.array([source.event.T, source.event.x, source.event.y, source.event.z])
+    trajectory = integrate_worldline(
+        geometry, position, source.u, tetrad=source.frame[1:],
+        tau_max=2.2, sample_times=[1.82], compute_tides=False, interior_margin=.75,
+    )
+    assert trajectory.success
+    camera = _stored(geometry, trajectory.samples[1])
+    assert geometry.horizons()[1] < camera.r < geometry.outer_horizon() - .2
+    kw = dict(size=8, fov=math.pi/3, yaw=math.pi/2, handoff_r=25.,
+              rtol=RTOL, atol=ATOL, workers=1)
+    a = render(camera, backend="python", **kw)
+    b = render(camera, backend="cpp", **kw)
+    np.testing.assert_array_equal(a["ray_class"], b["ray_class"])
+    escaped = a["ray_class"] == "escaped"
+    assert np.any(escaped) and np.any(a["ray_class"] == "captured")
+    assert not np.any(a["ray_class"] == "unresolved")
+    angles = [great_circle(*values) for values in zip(a["theta"][escaped], a["phi"][escaped],
+                                                    b["theta"][escaped], b["phi"][escaped])]
+    assert max(angles) < 1e-8
+    np.testing.assert_allclose(a["g"][escaped], b["g"][escaped], rtol=0, atol=1e-11)

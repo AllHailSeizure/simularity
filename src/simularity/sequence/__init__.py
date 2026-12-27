@@ -28,6 +28,7 @@ from simularity.sequence.generate import (
     inclination_sweep,
     orbit_pan,
     spin_sweep,
+    worldline_to_sequence,
 )
 from simularity.sequence.schema import (
     FRAME_KEYS,
@@ -78,6 +79,7 @@ __all__ = [
     "scene_geometry",
     "sequence_schema_text",
     "spin_sweep",
+    "worldline_to_sequence",
     "tetrad_gram",
     "tetrad_residual",
     "validate_frame",

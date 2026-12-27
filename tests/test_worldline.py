@@ -464,7 +464,10 @@ def test_default_margin_allows_rescaled_exterior_worldline():
     np.testing.assert_allclose(results[1], results[0], rtol=1e-8, atol=1e-8)
 
 
-def test_delayed_acceleration_inside_powered_margin_stops_cleanly():
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+def test_delayed_acceleration_inside_powered_margin_stops_cleanly(backend):
+    if backend == "cpp":
+        pytest.importorskip("simularity.ks._native")
     geometry = Geometry(1.0, 0.9)
     margin = 0.05
     launch_r = 0.4
@@ -486,7 +489,7 @@ def test_delayed_acceleration_inside_powered_margin_stops_cleanly():
         tau_max=0.05,
         n_samples=21,
         interior_margin=margin,
-        compute_tides=False,
+        compute_tides=False, backend=backend,
         max_step=0.005,
     )
     assert result.success and result.stop == "interior"
@@ -495,7 +498,10 @@ def test_delayed_acceleration_inside_powered_margin_stops_cleanly():
     assert margin < result.samples[-1].radius < powered_stop
 
 
-def test_delayed_acceleration_outside_powered_margin_keeps_powered_stop():
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+def test_delayed_acceleration_outside_powered_margin_keeps_powered_stop(backend):
+    if backend == "cpp":
+        pytest.importorskip("simularity.ks._native")
     geometry = Geometry(1.0, 0.9)
     margin = 0.05
     observer = _observer(geometry, 4.0)
@@ -515,7 +521,7 @@ def test_delayed_acceleration_outside_powered_margin_keeps_powered_stop():
         tau_max=40.0,
         n_samples=41,
         interior_margin=margin,
-        compute_tides=False,
+        compute_tides=False, backend=backend,
         max_step=0.1,
     )
     assert result.success and result.stop == "interior"
@@ -571,14 +577,17 @@ def test_future_direction_inside_charged_inner_horizon():
     assert result.T[-1] < result.T[0]
 
 
-def test_small_mass_stopping_reason_and_sample_bounds():
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+def test_small_mass_stopping_reason_and_sample_bounds(backend):
+    if backend == "cpp":
+        pytest.importorskip("simularity.ks._native")
     mass = 1.0e-15
     geometry = Geometry(mass)
     position = [0.0, 6.0 * mass, 0.0, 0.0]
     velocity = [np.sqrt(1.5), 0.0, 0.0, 0.0]
     tau_max = 1.0e-17
     result = integrate_worldline(
-        geometry, position, velocity, tau_max=tau_max, compute_tides=False,
+        geometry, position, velocity, tau_max=tau_max, compute_tides=False, backend=backend,
         sample_times=[0.0, 0.5*tau_max, 2.0*tau_max]
     )
     assert result.success and result.stop == "tau_max"

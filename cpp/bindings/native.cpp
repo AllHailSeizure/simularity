@@ -17,6 +17,7 @@
 #include "simularity/tail.hpp"
 #include "simularity/trace.hpp"
 #include "simularity/transfer.hpp"
+#include "simularity/worldline.hpp"
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
@@ -25,6 +26,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -745,16 +747,17 @@ PYBIND11_MODULE(_native, m) {
                double x,
                double y,
                double z,
-               const py::array& frame) {
-                return CartesianObserver::from_ks(geometry, T, x, y, z, numpy_to_mat4(frame));
+               const py::array& frame, std::optional<double> interior_margin) {
+                return CartesianObserver::from_ks(geometry, T, x, y, z, numpy_to_mat4(frame), interior_margin);
             },
             py::arg("geometry"),
             py::arg("T"),
             py::arg("x"),
             py::arg("y"),
             py::arg("z"),
-            py::arg("frame")
+            py::arg("frame"), py::arg("interior_margin") = std::nullopt
         )
+        .def_readonly("interior_stop", &CartesianObserver::interior_stop)
         .def_readonly("geometry", &CartesianObserver::geometry)
         .def_readonly("model", &CartesianObserver::model)
         .def_readonly("roll", &CartesianObserver::roll)
@@ -772,6 +775,60 @@ PYBIND11_MODULE(_native, m) {
             return launch_to_dict(o.launch(numpy_to_vec3_or_seq(direction)));
         })
         .def("pointing", &CartesianObserver::pointing, py::arg("outward") = false);
+
+    py::class_<Dop853Result>(m, "_WorldlineSegment")
+        .def_readonly("t", &Dop853Result::t)
+        .def_readonly("success", &Dop853Result::success)
+        .def_readonly("failure", &Dop853Result::failure)
+        .def_readonly("event", &Dop853Result::event)
+        .def("evaluate", [](const Dop853Result& segment, double tau) {
+            const auto sample = evaluate_worldline_segment(segment, tau);
+            py::array_t<double> out(sample.size());
+            std::copy(sample.begin(), sample.end(), out.mutable_data());
+            return out;
+        });
+    m.def("integrate_worldline_segment",
+        [](const Geometry& geometry, const py::array& state, double tau0, double tau_max,
+           double stop_radius, const py::object& acceleration, bool watch_activation,
+           double rtol, double atol, double max_step) {
+            const auto packed = as_contiguous(state);
+            auto info = packed.request();
+            if (info.ndim != 1 || info.shape[0] != kWorldlineStateSize) throw std::invalid_argument("expected 20-component worldline state");
+            const double* ptr = static_cast<const double*>(info.ptr);
+            std::vector<double> initial(ptr, ptr+kWorldlineStateSize);
+            ProperAcceleration callback;
+            std::exception_ptr callback_error;
+            if (!acceleration.is_none()) {
+                if (py::isinstance<py::function>(acceleration)) {
+                    callback = [&acceleration, &callback_error](double tau, const Vec4& pos, const Vec4& u) {
+                        py::gil_scoped_acquire acquire;
+                        try {
+                            const auto value = acceleration(tau, vec4_to_numpy(pos), vec4_to_numpy(u));
+                            return numpy_to_vec4(py::cast<py::array>(value));
+                        } catch (...) {
+                            callback_error = std::current_exception();
+                            throw;
+                        }
+                    };
+                } else {
+                    const auto constant = numpy_to_vec4(py::cast<py::array>(acceleration));
+                    callback = [constant](double, const Vec4&, const Vec4&){return constant;};
+                }
+            }
+            Dop853Result result;
+            {
+                py::gil_scoped_release release;
+                result = integrate_worldline_segment(geometry, initial, tau0, tau_max, stop_radius,
+                    callback, watch_activation, rtol, atol, max_step);
+            }
+            // The numerical solver reports integration failures as results.
+            // A user callback exception is different: restore it under the
+            // GIL so Python and SciPy share the same failure/exception path.
+            if (callback_error) std::rethrow_exception(callback_error);
+            return result;
+        }, py::arg("geometry"), py::arg("state"), py::arg("tau0"), py::arg("tau_max"),
+        py::arg("stop_radius"), py::arg("acceleration"), py::arg("watch_activation"),
+        py::arg("rtol"), py::arg("atol"), py::arg("max_step"));
 
     m.def(
         "hamiltonian_rhs",

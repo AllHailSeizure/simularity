@@ -268,8 +268,16 @@ CartesianTraceResult trace_launch(
     const double z = observer.event.z;
     CartesianTraceResult result;
     CartesianConstants constants{};
+    const bool interior = !geometry.flat() && observer.r <= geometry.outer_horizon();
+    KSInvariants inv{};
     try {
-        constants = constants_from_ks(geometry, x, y, z, p_cov);
+        if (interior) {
+            inv = invariants_from_ks(geometry, x, y, z, p_cov);
+            constants = CartesianConstants{inv.r, inv.theta, std::nullopt, inv.E, inv.L, inv.Q, inv.K,
+                0.0, inv.p_theta, inv.on_axis, inv.null_residual};
+        } else {
+            constants = constants_from_ks(geometry, x, y, z, p_cov);
+        }
     } catch (const std::exception& err) {
         result.failure = err.what();
         return result;
@@ -282,6 +290,10 @@ CartesianTraceResult trace_launch(
     Classification classified;
     if (geometry.flat()) {
         classified = Classification{RayClass::Escaped, std::nullopt};
+    } else if (interior) {
+        classified = (!crosses_future_horizon(geometry, inv) || inv.E <= 0.0)
+            ? Classification{RayClass::Captured, std::nullopt}
+            : classify_radial(geometry.M, geometry.a, geometry.outer_horizon(), -std::fabs(inv.E), inv.E, inv.L, inv.Q, geometry.charge);
     } else {
         classified = classify_radial(
             geometry.M, geometry.a, constants.r, constants.p_r, constants.E, constants.L, constants.Q,
@@ -290,10 +302,17 @@ CartesianTraceResult trace_launch(
     }
     result.ray_class = ray_class_name(classified.kind);
     result.turn = classified.turn;
+    if (interior) result.r_min = constants.r;
     if (classified.kind == RayClass::Critical) {
         return result;
     }
     const double handoff_r = options.handoff_r.value_or(default_handoff(constants.r));
+    if (interior) {
+        if (!std::isfinite(handoff_r) || handoff_r <= geometry.outer_horizon()) {
+            throw std::invalid_argument("interior sky handoff must be outside the outer horizon");
+        }
+        if (classified.kind == RayClass::Captured && (!classified.turn || !options.sample_captured)) return result;
+    }
     if (classified.kind == RayClass::Captured && !options.sample_captured) {
         return result;
     }
@@ -308,8 +327,14 @@ CartesianTraceResult trace_launch(
     iopt.nfev_max = options.nfev_max;
 
     if (classified.kind == RayClass::Captured) {
-        const double stop_r = capture_stop_radius(geometry, constants.r);
-        const EventSpec event = radius_event(geometry, stop_r, -1.0, "capture_sample");
+        double stop_r;
+        if (interior) {
+            const double rp = geometry.outer_horizon();
+            stop_r = rp + std::min(0.05*geometry.M, 0.5*(*classified.turn-rp));
+            if (!(rp < stop_r && stop_r < *classified.turn)) return result;
+        } else stop_r = capture_stop_radius(geometry, constants.r);
+        std::vector<EventSpec> capture_events{radius_event(geometry, stop_r, -1.0, "capture_sample")};
+        if (interior) capture_events.push_back(radius_event(geometry, *observer.interior_stop, -1.0, "interior_stop"));
         const double max_steps[] = {
             std::numeric_limits<double>::infinity(), 0.01, 0.002, 0.001
         };
@@ -320,10 +345,10 @@ CartesianTraceResult trace_launch(
             IntegrationResult candidate;
             std::vector<ObserverCallback> attempt_callbacks;
             if constexpr (observer_is_null_v<Observer>) {
-                candidate = integrate_hamiltonian(geometry, state0, iopt, {event}, step_observer);
+                candidate = integrate_hamiltonian(geometry, state0, iopt, capture_events, step_observer);
             } else {
                 BufferingObserver buffer(step_observer.record_dense());
-                candidate = integrate_hamiltonian(geometry, state0, iopt, {event}, buffer);
+                candidate = integrate_hamiltonian(geometry, state0, iopt, capture_events, buffer);
                 attempt_callbacks = std::move(buffer.callbacks);
             }
             if (!integrated.has_value() || candidate.success || !integrated->success) {
@@ -359,7 +384,7 @@ CartesianTraceResult trace_launch(
         return result;
     }
 
-    const bool future_is_outward = constants.p_r < 0.0;
+    const bool future_is_outward = !interior && constants.p_r < 0.0;
     if (future_is_outward && handoff_ready(geometry, state0, handoff_r)) {
         result.handoff_r = constants.r;
         result.handoff_theta = constants.theta;
@@ -384,8 +409,12 @@ CartesianTraceResult trace_launch(
     }
 
     const double r_plus = geometry.flat() ? 0.0 : geometry.outer_horizon();
-    std::vector<EventSpec> events{handoff_event(geometry, state0, handoff_r)};
-    if (!geometry.flat()) {
+    std::vector<EventSpec> events;
+    if (interior) {
+        events = {radius_event(geometry, handoff_r, 1.0, "handoff"),
+                  radius_event(geometry, *observer.interior_stop, -1.0, "interior_stop")};
+    } else events.push_back(handoff_event(geometry, state0, handoff_r));
+    if (!geometry.flat() && !interior) {
         EventSpec plunge;
         plunge.direction = -1.0;
         plunge.terminal = true;
@@ -402,7 +431,7 @@ CartesianTraceResult trace_launch(
         integrate_hamiltonian(geometry, state0, iopt, events, step_observer);
     result.diagnostics = integrated.diagnostics;
     result.r_min = integrated.diagnostics.r_min;
-    if ((integrated.event.has_value() && *integrated.event == "plunge")
+    if ((integrated.event.has_value() && (*integrated.event == "plunge" || *integrated.event == "interior_stop"))
         || (integrated.r.has_value() && !geometry.flat() && *integrated.r <= r_plus)) {
         result.ray_class = "unresolved";
         result.failure = "escaped ray entered the classified capture region";
