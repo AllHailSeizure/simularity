@@ -122,6 +122,15 @@ def weak_field_source_direction(image_direction, mass: float, distance: float) -
     return source / np.linalg.norm(source)
 
 
+def _valid_pixel_mask(valid_pixels, shape):
+    if valid_pixels is None:
+        return None
+    mask = np.asarray(valid_pixels)
+    if mask.shape != shape or not np.all((mask == 0) | (mask == 1)):
+        raise ValueError("valid_pixels must be a boolean or 0/1 pixel-grid mask")
+    return np.ascontiguousarray(mask, dtype=bool)
+
+
 def project_stars_quads(
     star_vectors,
     star_flux,
@@ -130,6 +139,7 @@ def project_stars_quads(
     *,
     backend: str | None = None,
     workers: int | None = None,
+    valid_pixels=None,
 ) -> np.ndarray:
     """Deposit catalog flux onto pixels with source-quad Jacobians.
 
@@ -146,6 +156,7 @@ def project_stars_quads(
         raise ValueError("corner_sky must have shape (H+1, W+1, 3)")
     height = corner_sky.shape[0] - 1
     width = corner_sky.shape[1] - 1
+    valid = _valid_pixel_mask(valid_pixels, (height, width))
     if observed_omega.shape != (height, width):
         raise ValueError("observed_omega must match the pixel grid")
     from simularity.sky.backend import BACKEND_CPP, default_workers, require_backend
@@ -164,6 +175,7 @@ def project_stars_quads(
                 flux,
                 np.ascontiguousarray(corner_sky, dtype=float),
                 workers=default_workers(workers),
+                valid_pixels=valid,
             ),
             dtype=float,
         )
@@ -175,6 +187,8 @@ def project_stars_quads(
     pixel_index = []
     for j in range(height):
         for i in range(width):
+            if valid is not None and not valid[j, i]:
+                continue
             corners = np.stack(
                 (
                     corner_sky[j, i],
@@ -319,11 +333,14 @@ def unlensed_corner_sky(size: int, fov: float, theta_o: float, phi_o: float = 0.
     return corners
 
 
-def quad_solid_angle_grid(corner_directions, *, backend: str | None = None, workers: int | None = None) -> np.ndarray:
+def quad_solid_angle_grid(corner_directions, *, backend: str | None = None, workers: int | None = None, valid_pixels=None) -> np.ndarray:
     """Observed or source solid angles from a corner-direction grid."""
     corners = np.asarray(corner_directions, dtype=float)
     if corners.ndim != 3 or corners.shape[2] != 3:
         raise ValueError("corner directions must have shape (H+1, W+1, 3)")
+    height = corners.shape[0] - 1
+    width = corners.shape[1] - 1
+    valid = _valid_pixel_mask(valid_pixels, (height, width))
     from simularity.sky.backend import BACKEND_CPP, default_workers, require_backend
 
     backend = require_backend(backend)
@@ -334,14 +351,15 @@ def quad_solid_angle_grid(corner_directions, *, backend: str | None = None, work
             native_module().quad_solid_angle_grid(
                 np.ascontiguousarray(corners, dtype=float),
                 workers=default_workers(workers),
+                valid_pixels=valid,
             ),
             dtype=float,
         )
-    height = corners.shape[0] - 1
-    width = corners.shape[1] - 1
-    omega = np.empty((height, width), dtype=float)
+    omega = np.zeros((height, width), dtype=float)
     for j in range(height):
         for i in range(width):
+            if valid is not None and not valid[j, i]:
+                continue
             omega[j, i] = spherical_quad_area(
                 np.stack(
                     (
