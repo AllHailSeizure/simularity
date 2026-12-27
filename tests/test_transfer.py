@@ -504,3 +504,31 @@ def test_cutoff_does_not_sample_bright_source_behind_foreground(backend,n_sub):
     assert ray.optical_depth == pytest.approx(30.)
     assert ray.r_min == pytest.approx(9.99997,abs=1e-10)
     assert ray.intensity_nu == 0.
+
+
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+def test_cutoff_at_nonzero_affine_time_keeps_relative_precision(backend):
+    """An opaque interval after a vacuum path must not lose its short length."""
+    from simularity.ks.camera import CartesianObserver
+    from simularity.bl.observer.observer import Event
+    from simularity.transfer.backend import native_available
+
+    if backend == "cpp" and not native_available():
+        pytest.skip("native backend not built")
+    obs = CartesianObserver.from_bl(Event(0.,0.,100.,pi/2),"static")
+    common = dict(r_g_cm=1., nu_obs_hz=1., r_obs=100., r_stop=0.,
+                  observer=obs, backend=backend, r_emit=90.)
+    medium = _ConstantMedium(1e6, 1e6)
+    # The vacuum/emitter boundary is known, so both the cutoff position and
+    # the difference between two cuts follow the exact constant-opacity path.
+    results = [
+        integrate_ray(Geometry(0.), launch_state(obs,obs.pointing()), obs.u,
+                      medium, tau_cut=cut, **common)
+        for cut in (15., 30.)
+    ]
+    for ray, cut in zip(results, (15.,30.)):
+        assert ray.stop == "tau_cut"
+        assert ray.optical_depth == pytest.approx(cut, abs=1e-12)
+        assert ray.intensity_nu == pytest.approx(-np.expm1(-cut), abs=1e-12)
+        assert ray.r_min == pytest.approx(90. - cut/1e6, abs=1e-10)
+    assert results[0].r_min - results[1].r_min == pytest.approx(15e-6, abs=1e-10)

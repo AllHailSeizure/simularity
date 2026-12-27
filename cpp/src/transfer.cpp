@@ -353,15 +353,19 @@ RayTransferResult integrate_ray(
                 );
                 double cursor = lam_start;
                 while (cursor < lam_end && tau < options.tau_cut) {
-                    double trial = lam_end;
+                    // Preserve the relative physical length; adding it to
+                    // absolute affine time and subtracting again can lose
+                    // precision at large cursor and short optical steps.
+                    const double full_step = (lam_end - cursor) * physical_per_geom;
+                    double step = full_step;
                     bool accepted = false;
                     for (int iteration = 0; iteration < 64; ++iteration) {
-                        const HamiltonianState mid = dense_state(dense, 0.5 * (cursor + trial));
+                        const double midpoint = cursor + 0.5 * (step / physical_per_geom);
+                        const HamiltonianState mid = dense_state(dense, midpoint);
                         InvariantSample sample;
                         if (!(options.r_emit.has_value() && radius_of(geometry, mid) > *options.r_emit)) {
                             sample = sample_invariants(medium, mid, options.nu_obs_hz);
                         }
-                        const double step = (trial - cursor) * physical_per_geom;
                         const double clipped = clip_step_to_cutoff(tau, sample.alpha_inv, step, options.tau_cut);
                         if (clipped >= step || step - clipped <= 1e-12 * step) {
                             const auto next = accumulate_invariant_step(
@@ -372,22 +376,31 @@ RayTransferResult integrate_ray(
                             if (clipped < step) {
                                 tau = options.tau_cut;
                             }
-                            cursor = std::min(trial, cursor + clipped / physical_per_geom);
-                            if (trial == lam_end && clipped >= step) {
-                                cursor = lam_end;
+                            double next_cursor = std::min(lam_end, cursor + clipped / physical_per_geom);
+                            if (step == full_step && clipped >= step) {
+                                next_cursor = lam_end;
                             }
                             if (options.tau_cut - tau <= 8 * std::numeric_limits<double>::epsilon() * options.tau_cut) {
                                 tau = options.tau_cut;
                             }
+                            if (next_cursor <= cursor && tau < options.tau_cut) {
+                                throw std::runtime_error("optical-depth cutoff cannot be resolved");
+                            }
+                            cursor = next_cursor;
                             ++n_steps;
                             accepted = true;
                             break;
                         }
-                        const double new_trial = cursor + clipped / physical_per_geom;
-                        if (new_trial <= cursor || new_trial == trial) {
-                            throw std::runtime_error("optical-depth cutoff cannot be resolved");
+                        if (options.r_emit.has_value()
+                            && radius_of(geometry, dense_state(dense, cursor)) > *options.r_emit) {
+                            // The trial midpoint lies inside the emitter while
+                            // its start is in known vacuum. Locate the entry.
+                            cursor = boundary_time(geometry, dense, cursor, midpoint, *options.r_emit, true);
+                            ++n_steps;
+                            accepted = true;
+                            break;
                         }
-                        trial = new_trial;
+                        step = clipped;
                     }
                     if (!accepted) {
                         throw std::runtime_error("optical-depth cutoff did not converge");

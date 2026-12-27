@@ -419,16 +419,20 @@ def integrate_ray(
                 )
                 cursor = lam_start
                 while cursor < lam_end and tau < tau_cut:
-                    trial = lam_end
+                    # Carry the trial length in physical units. Round-tripping
+                    # a very short length through absolute affine time loses
+                    # precision once the ray has already travelled far.
+                    full_step = (lam_end - cursor) * physical_per_geom
+                    step = full_step
                     for _ in range(64):
-                        mid = dense(0.5 * (cursor + trial))
+                        midpoint = cursor + 0.5 * (step / physical_per_geom)
+                        mid = dense(midpoint)
                         if r_emit is not None and _radius(geometry, mid) > r_emit:
                             j_inv, alpha_inv = 0.0, 0.0
                         else:
                             j_inv, alpha_inv, _nu = _sample_invariants(
                                 geometry, medium, mid, observer_u, nu_obs_hz
                             )
-                        step = (trial - cursor) * physical_per_geom
                         clipped = _clip_step_to_cutoff(tau, alpha_inv, step, tau_cut)
                         if clipped >= step or step - clipped <= 1e-12 * step:
                             intensity, tau = accumulate_invariant_step(
@@ -436,21 +440,27 @@ def integrate_ray(
                             )
                             if clipped < step:
                                 tau = tau_cut
-                            cursor = min(trial, cursor + clipped / physical_per_geom)
+                            next_cursor = min(lam_end, cursor + clipped / physical_per_geom)
+                            if step == full_step and clipped >= step:
+                                next_cursor = lam_end
+                            if tau_cut - tau <= 8 * math.ulp(tau_cut):
+                                tau = tau_cut
+                            if next_cursor <= cursor and tau < tau_cut:
+                                raise RuntimeError("optical-depth cutoff cannot be resolved")
+                            cursor = next_cursor
                             n_steps += 1
                             break
-                        new_trial = cursor + clipped / physical_per_geom
-                        if new_trial <= cursor or new_trial == trial:
-                            raise RuntimeError("optical-depth cutoff cannot be resolved")
-                        trial = new_trial
+                        if r_emit is not None and _radius(geometry, dense(cursor)) > r_emit:
+                            # The trial sees an opaque emitter but starts in
+                            # known vacuum. Locate its bracketed entry rather
+                            # than repeatedly taking microscopic vacuum steps.
+                            cursor = _boundary_time(geometry, dense, cursor, midpoint,
+                                                    r_emit, inward=True)
+                            n_steps += 1
+                            break
+                        step = clipped
                     else:
                         raise RuntimeError("optical-depth cutoff did not converge")
-                    # Roundoff at the segment endpoint must not create a
-                    # zero-length extra quadrature interval.
-                    if tau_cut - tau <= 8 * math.ulp(tau_cut):
-                        tau = tau_cut
-                    if trial == lam_end and clipped >= step:
-                        cursor = lam_end
                 if tau >= tau_cut:
                     lam_end = cursor
                     sb = dense(lam_end)
