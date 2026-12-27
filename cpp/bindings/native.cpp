@@ -15,6 +15,7 @@
 #include "simularity/riaf.hpp"
 #include "simularity/sky.hpp"
 #include "simularity/synchrotron.hpp"
+#include "simularity/thermal_table.hpp"
 #include "simularity/tail.hpp"
 #include "simularity/trace.hpp"
 #include "simularity/transfer.hpp"
@@ -1238,6 +1239,11 @@ PYBIND11_MODULE(_native, m) {
         py::arg("nfev_max") = 250000
     );
 
+    m.def("thermal_fit_status", &thermal_fit_status, py::arg("theta_e"), py::arg("ratio"), py::arg("sin_theta_b"));
+    m.def("thermal_table_log_coefficient", &thermal_table_log_coefficient,
+          py::arg("theta_e"), py::arg("ratio"), py::arg("sin_theta_b"));
+    m.def("thermal_table_coefficients", &thermal_table_coefficients,
+          py::arg("nu_hz"), py::arg("n_e"), py::arg("theta_e"), py::arg("b_gauss"), py::arg("sin_theta_b"));
     m.def("scaled_bessel_k2", &scaled_bessel_k2, py::arg("x"));
     m.def(
         "thermal_synchrotron_emissivity",
