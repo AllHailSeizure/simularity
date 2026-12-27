@@ -101,7 +101,7 @@ def gold_density_ratio(r: float, theta: float, scale_height: float, geometric_ma
 
 
 def gold_angular_momentum(r: float, theta: float, ell0: float) -> float:
-    """``ℓ = ℓ0 R^{1+q} / (1 + R)`` with ``R = r sin θ`` and ``q = 1/2``."""
+    """Dimensionless Gold profile ℓ/M at radius r/M (Gold et al., Eq. 6)."""
     radius_cyl = r * math.sin(theta)
     if radius_cyl <= 0.0 or ell0 == 0.0:
         return 0.0
@@ -119,8 +119,12 @@ def gold_four_velocity_ks(
     Test 1's spacetime-only asymmetry. ``u^T = u^t`` and
     ``(u^x, u^y, u^z) = (-y u^φ, x u^φ, 0)``.
     """
+    if geometry.flat:
+        raise ValueError("Gold velocity requires positive geometric mass")
     r, theta, _sin_th = bl_colatitude(geometry, x, y, z)
-    ell = gold_angular_momentum(r, theta, ell0)
+    # The published profile uses lengths in units of M; the BL metric
+    # contraction requires coordinate angular momentum with units of length.
+    ell = geometry.M * gold_angular_momentum(r / geometry.M, theta, ell0)
     gtt, gtphi, gphph = _bl_contravariant_metric(geometry.M, geometry.a, r, theta)
     if math.isinf(gphph):
         norm = -(gtt)

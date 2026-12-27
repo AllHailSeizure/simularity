@@ -30,6 +30,7 @@ struct GoldTestSpec {
 
 GoldTestSpec gold_test(int index);
 double gold_density_ratio(double r, double theta, double scale_height, double geometric_mass = 1.0);
+// Dimensionless Gold angular momentum ell/M at radius r/M.
 double gold_angular_momentum(double r, double theta, double ell0);
 Vec4 gold_four_velocity_ks(
     const Geometry& geometry, double x, double y, double z, double ell0
