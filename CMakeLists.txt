@@ -43,6 +43,7 @@ add_library(simularity_core STATIC
     cpp/src/disc_trace.cpp
     cpp/src/transfer_units.cpp
     cpp/src/synchrotron.cpp
+    cpp/src/thermal_table.cpp
     cpp/src/gold2020.cpp
     cpp/src/riaf.cpp
     cpp/src/jet.cpp
