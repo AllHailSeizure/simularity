@@ -40,6 +40,9 @@ from simularity.transfer.units import affine_step_cgs
 DEFAULT_TAU_CUT = 25.0
 DEFAULT_RTOL = 1e-8
 DEFAULT_ATOL = 1e-10
+# Relative midpoint vs composite-midpoint opacity estimate used only once
+# a subinterval is predicted to reach the optical-depth cutoff.
+CUTOFF_QUADRATURE_RTOL = 1e-4
 
 
 @dataclass(frozen=True)
@@ -417,48 +420,72 @@ def integrate_ray(
                     geometric_mass=geometry.M if geometry.M > 0.0 else 1.0,
                     nu_unit_hz=nu_obs_hz,
                 )
+                def sample_at(t):
+                    mid = dense(t)
+                    if r_emit is not None and _radius(geometry, mid) > r_emit:
+                        return 0.0, 0.0
+                    j_inv, alpha_inv, _nu = _sample_invariants(
+                        geometry, medium, mid, observer_u, nu_obs_hz
+                    )
+                    return j_inv, alpha_inv
+
                 cursor = lam_start
+                refining = False
+                step_limit = math.inf
                 while cursor < lam_end and tau < tau_cut:
-                    # Carry the trial length in physical units. Round-tripping
-                    # a very short length through absolute affine time loses
-                    # precision once the ray has already travelled far.
                     full_step = (lam_end - cursor) * physical_per_geom
-                    step = full_step
+                    step = min(full_step, step_limit)
+                    clipped_before = False
                     for _ in range(64):
                         midpoint = cursor + 0.5 * (step / physical_per_geom)
-                        mid = dense(midpoint)
-                        if r_emit is not None and _radius(geometry, mid) > r_emit:
-                            j_inv, alpha_inv = 0.0, 0.0
-                        else:
-                            j_inv, alpha_inv, _nu = _sample_invariants(
-                                geometry, medium, mid, observer_u, nu_obs_hz
-                            )
+                        j_inv, alpha_inv = sample_at(midpoint)
                         clipped = _clip_step_to_cutoff(tau, alpha_inv, step, tau_cut)
-                        if clipped >= step or step - clipped <= 1e-12 * step:
-                            intensity, tau = accumulate_invariant_step(
-                                intensity, tau, j_inv, alpha_inv, clipped
-                            )
-                            if clipped < step:
-                                tau = tau_cut
-                            next_cursor = min(lam_end, cursor + clipped / physical_per_geom)
-                            if step == full_step and clipped >= step:
-                                next_cursor = lam_end
-                            if tau_cut - tau <= 8 * math.ulp(tau_cut):
-                                tau = tau_cut
-                            if next_cursor <= cursor and tau < tau_cut:
-                                raise RuntimeError("optical-depth cutoff cannot be resolved")
-                            cursor = next_cursor
-                            n_steps += 1
-                            break
-                        if r_emit is not None and _radius(geometry, dense(cursor)) > r_emit:
-                            # The trial sees an opaque emitter but starts in
-                            # known vacuum. Locate its bracketed entry rather
-                            # than repeatedly taking microscopic vacuum steps.
-                            cursor = _boundary_time(geometry, dense, cursor, midpoint,
-                                                    r_emit, inward=True)
-                            n_steps += 1
-                            break
-                        step = clipped
+                        if clipped < step and step - clipped > 1e-12 * step:
+                            refining = True
+                            if r_emit is not None and _radius(geometry, dense(cursor)) > r_emit:
+                                # Locate entry to the known emitter instead
+                                # of repeatedly taking microscopic vacuum steps.
+                                cursor = _boundary_time(geometry, dense, cursor, midpoint,
+                                                        r_emit, inward=True)
+                                n_steps += 1
+                                break
+                            # The first estimate also handles constant-opacity
+                            # slabs exactly. If a further resampled estimate
+                            # contracts slowly, make geometric progress instead
+                            # of exhausting fixed-point iterations near a root.
+                            step = min(clipped, 0.5 * step) if clipped_before else clipped
+                            clipped_before = True
+                            continue
+                        if refining and step > 0.0:
+                            # Check the opacity integral on the retained
+                            # interval. A cutoff found by clipping a coarse
+                            # midpoint alone can be badly biased for gradients.
+                            quarter = 0.25 * (step / physical_per_geom)
+                            _, a_left = sample_at(cursor + quarter)
+                            _, a_right = sample_at(cursor + 3.0 * quarter)
+                            average = 0.5 * a_left + 0.5 * a_right
+                            if abs(average - alpha_inv) > CUTOFF_QUADRATURE_RTOL * max(
+                                average, alpha_inv
+                            ):
+                                step *= 0.5
+                                continue
+                        intensity, tau = accumulate_invariant_step(
+                            intensity, tau, j_inv, alpha_inv, clipped
+                        )
+                        if clipped < step:
+                            tau = tau_cut
+                        next_cursor = min(lam_end, cursor + clipped / physical_per_geom)
+                        if step == full_step and clipped >= step:
+                            next_cursor = lam_end
+                        if tau_cut - tau <= 8 * math.ulp(tau_cut):
+                            tau = tau_cut
+                        if next_cursor <= cursor and tau < tau_cut:
+                            raise RuntimeError("optical-depth cutoff cannot be resolved")
+                        cursor = next_cursor
+                        n_steps += 1
+                        if refining:
+                            step_limit = 2.0 * step
+                        break
                     else:
                         raise RuntimeError("optical-depth cutoff did not converge")
                 if tau >= tau_cut:

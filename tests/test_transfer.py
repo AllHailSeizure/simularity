@@ -532,3 +532,34 @@ def test_cutoff_at_nonzero_affine_time_keeps_relative_precision(backend):
         assert ray.intensity_nu == pytest.approx(-np.expm1(-cut), abs=1e-12)
         assert ray.r_min == pytest.approx(90. - cut/1e6, abs=1e-10)
     assert results[0].r_min - results[1].r_min == pytest.approx(15e-6, abs=1e-10)
+
+
+class _SmoothCutoffMedium(_ConstantMedium):
+    def __init__(self):
+        super().__init__(0., 0.)
+
+    def coefficients(self, fluid, k_cov, nu_hz):
+        alpha = (30 / 1.98) / (1e-4 + 10 - fluid.x)
+        return TransferCoefficients(alpha, alpha)
+
+
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+def test_cutoff_safeguards_slowly_contracting_opacity(backend):
+    """A steep smooth absorber has an independent analytic cutoff distance."""
+    from simularity.ks.camera import CartesianObserver
+    from simularity.bl.observer.observer import Event
+    from simularity.transfer.backend import native_available
+
+    if backend == "cpp" and not native_available():
+        pytest.skip("native backend not built")
+    obs = CartesianObserver.from_bl(Event(0., 0., 10., pi/2), "static", t=100.)
+    ray = integrate_ray(Geometry(0.), launch_state(obs, obs.pointing()), obs.u,
+                        _SmoothCutoffMedium(), r_g_cm=1., nu_obs_hz=1.,
+                        r_obs=10., r_stop=0., tau_cut=30., lam_max=.03,
+                        n_sub=1, observer=obs, backend=backend)
+    # tau(s)=(30/1.98)*log(1+s/1e-4); the source function j/alpha=1.
+    expected_distance = 1e-4 * np.expm1(1.98)
+    assert ray.stop == "tau_cut"
+    assert ray.optical_depth == pytest.approx(30., abs=1e-12)
+    assert ray.intensity_nu == pytest.approx(-np.expm1(-30.), abs=1e-12)
+    assert 10. - ray.r_min == pytest.approx(expected_distance, rel=5e-4)
