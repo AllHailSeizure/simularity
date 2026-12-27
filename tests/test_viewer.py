@@ -76,11 +76,24 @@ def thin_disc_archive(tmp_path_factory):
 
 
 def test_viewer_imports_without_pyside6():
+    import subprocess
+
     import simularity.viewer as viewer
 
-    assert "PySide6" not in sys.modules
-    assert "PyQt5" not in sys.modules
-    assert "PyQt6" not in sys.modules
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import simularity, simularity.viewer, sys; "
+            "assert 'PySide6' not in sys.modules; "
+            "assert 'PyQt5' not in sys.modules; "
+            "assert 'PyQt6' not in sys.modules",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert probe.returncode == 0, probe.stderr
     assert viewer.list_views
     viewer_root = Path(viewer.__file__).resolve().parent
     for path in viewer_root.glob("*.py"):
