@@ -121,10 +121,22 @@ def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
             tmp.unlink()
 
 
+def _read_text_with_retry(path: Path) -> str:
+    """Read an atomic status snapshot despite brief Windows replacement locks."""
+    for attempt in range(20):
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.025)
+    raise AssertionError("unreachable")
+
+
 def read_run_status(directory: str | Path) -> dict[str, Any]:
     """Read ``run_status.json`` from a run directory."""
     path = Path(directory) / STATUS_NAME
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload = json.loads(_read_text_with_retry(path))
     if not isinstance(payload, dict):
         raise ManifestError("run_status.json must be a JSON object")
     return payload

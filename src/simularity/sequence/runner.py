@@ -27,7 +27,9 @@ from simularity.ks.backend import BACKENDS, BACKEND_CPP
 from simularity.ks.camera import CartesianObserver
 from simularity.ks.integrator import SCIPY_VERSION
 from simularity.ks.render import _native_engine_identity, render
-from simularity.launcher import _atomic_write_json, _replace_with_retry, notify_commit
+from simularity.launcher import (
+    _atomic_write_json, _read_text_with_retry, _replace_with_retry, notify_commit,
+)
 from simularity.manifest import (
     CONFIG_SIDECAR_NAME,
     FIELDS_ARCHIVE_NAME,
@@ -202,7 +204,7 @@ def read_sequence_status(directory: str | Path) -> dict[str, Any]:
     """Read ``sequence_status.json`` from a sequence output directory."""
     path = Path(directory) / SEQUENCE_STATUS_NAME
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(_read_text_with_retry(path))
     except (OSError, json.JSONDecodeError) as exc:
         raise SequenceError("sequence_status.json must be a readable JSON object") from exc
     if not isinstance(payload, dict):

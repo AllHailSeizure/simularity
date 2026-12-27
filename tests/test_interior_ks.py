@@ -240,7 +240,11 @@ def test_camera_rejects_invalid_domain_and_cache_preserves_tetrad(crossing):
     assert render_identity(camera, 1, 0.2, **kw) != render_identity(rotated, 1, 0.2, **kw)
 
 
-def test_stored_camera_charged_between_horizons_uses_principal_orientation():
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+def test_stored_camera_charged_between_horizons_uses_principal_orientation(backend):
+    if backend == "cpp":
+        pytest.importorskip("simularity.ks._native")
+    from simularity.ks.backend import trace_launch as backend_launch
     geometry = Geometry(1.0, 0.5, 0.3)
     r_plus, r_minus = geometry.horizons()
     radius = (r_plus + r_minus) / 2.0
@@ -255,7 +259,7 @@ def test_stored_camera_charged_between_horizons_uses_principal_orientation():
     camera = CartesianObserver.from_ks(geometry, *pos[1:], frame)
     assert r_minus < camera.r < r_plus
     p = -ell / (-(-ell) @ camera.u)
-    traced = trace_launch(camera, p, handoff_r=25.0, rtol=RTOL, atol=ATOL)
+    traced = backend_launch(camera, p, handoff_r=25.0, rtol=RTOL, atol=ATOL, backend=backend)
     assert traced.ray_class == "escaped" and traced.failure is None
     with pytest.raises(ValueError, match="future-directed"):
         reversed_frame = frame.copy()
@@ -283,3 +287,29 @@ def test_native_horizon_sky_and_disc_parity(crossing):
         assert x.hit and y.hit and x.order == y.order
         np.testing.assert_allclose([x.r, x.g, x.mu_em], [y.r, y.g, y.mu_em], rtol=0, atol=1e-9)
         assert abs(math.remainder(x.phi - y.phi, math.tau)) < 1e-9
+
+
+def test_native_deep_interior_grid_matches_reference():
+    pytest.importorskip("simularity.ks._native")
+    geometry = Geometry(1., .9)
+    source = CartesianObserver.from_bl(Event(1., .9, 3., 1.1, .4), "infall")
+    position = np.array([source.event.T, source.event.x, source.event.y, source.event.z])
+    trajectory = integrate_worldline(
+        geometry, position, source.u, tetrad=source.frame[1:],
+        tau_max=2.2, sample_times=[1.82], compute_tides=False, interior_margin=.75,
+    )
+    assert trajectory.success
+    camera = _stored(geometry, trajectory.samples[1])
+    assert geometry.horizons()[1] < camera.r < geometry.outer_horizon() - .2
+    kw = dict(size=8, fov=math.pi/3, yaw=math.pi/2, handoff_r=25.,
+              rtol=RTOL, atol=ATOL, workers=1)
+    a = render(camera, backend="python", **kw)
+    b = render(camera, backend="cpp", **kw)
+    np.testing.assert_array_equal(a["ray_class"], b["ray_class"])
+    escaped = a["ray_class"] == "escaped"
+    assert np.any(escaped) and np.any(a["ray_class"] == "captured")
+    assert not np.any(a["ray_class"] == "unresolved")
+    angles = [great_circle(*values) for values in zip(a["theta"][escaped], a["phi"][escaped],
+                                                    b["theta"][escaped], b["phi"][escaped])]
+    assert max(angles) < 1e-8
+    np.testing.assert_allclose(a["g"][escaped], b["g"][escaped], rtol=0, atol=1e-11)

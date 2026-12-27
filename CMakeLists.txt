@@ -47,6 +47,7 @@ add_library(simularity_core STATIC
     cpp/src/riaf.cpp
     cpp/src/grmhd.cpp
     cpp/src/transfer.cpp
+    cpp/src/sky.cpp
 )
 target_include_directories(simularity_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cpp/include>
@@ -88,6 +89,9 @@ if(SIMULARITY_BUILD_TESTS)
     add_executable(simularity_worldline_tests cpp/tests/test_worldline.cpp)
     target_link_libraries(simularity_worldline_tests PRIVATE simularity_core)
     add_test(NAME simularity_worldline_tests COMMAND simularity_worldline_tests)
+    add_executable(simularity_sky_tests cpp/tests/test_sky.cpp)
+    target_link_libraries(simularity_sky_tests PRIVATE simularity_core)
+    add_test(NAME simularity_sky_tests COMMAND simularity_sky_tests)
 endif()
 
 option(SIMULARITY_BUILD_PYTHON "Build the pybind11 module simularity.ks._native" OFF)
