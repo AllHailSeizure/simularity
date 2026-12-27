@@ -238,7 +238,7 @@ CALIBRATION = {
     "mass_msun": 6.2e9,
     "distance_pc": 16.9e6,
     "freq_hz": 230e9,
-    "m_unit_g": 1e26,
+    "m_unit_g": 1e24,
     "r_high": 3.0,
     "r_low": 3.0,
     "sigma_cut": 10.0,
@@ -293,7 +293,8 @@ def test_real_grmhd_sequence_uses_distinct_dumps_and_validates_resume(tmp_path):
         assert archive.manifest["physical_scale"]["M_solar"] == CALIBRATION["mass_msun"]
         assert archive.arrays["specific_intensity_cgs"][0, 0] > 0
         assert archive.arrays["optical_depth"][0, 0] > 0
-    assert a.arrays["specific_intensity_cgs"][0, 0] != b.arrays["specific_intensity_cgs"][0, 0]
+    assert b.arrays["specific_intensity_cgs"][0, 0] > 1.9 * a.arrays["specific_intensity_cgs"][0, 0]
+    assert b.arrays["optical_depth"][0, 0] > 1.9 * a.arrays["optical_depth"][0, 0]
     assert a.config["grmhd_sha256"] != b.config["grmhd_sha256"]
     # Modify the second dump at the same path and preserve its header
     # time. Resume must not silently retain that frame's old fields.
@@ -352,3 +353,43 @@ def test_native_grmhd_sequence_matches_python(tmp_path):
     assert py_fields["specific_intensity_cgs"][0, 0] > 0
     for key in py_fields:
         np.testing.assert_allclose(cpp_fields[key], py_fields[key], rtol=5e-4, atol=0)
+
+
+def test_sequence_status_atomic_replace_retries_transient_reader_lock(tmp_path, monkeypatch):
+    import simularity.launcher as launcher_mod
+    old = launcher_mod.os.replace
+    failed = []
+
+    def blocked_once(source, destination):
+        if Path(destination).name == SEQUENCE_STATUS_NAME and not failed:
+            failed.append(destination)
+            raise PermissionError("simulated short-lived viewer read lock")
+        return old(source, destination)
+
+    monkeypatch.setattr(launcher_mod.os, "replace", blocked_once)
+    status = run_sequence(_sequence(1), tmp_path, render_settings=TINY)
+    assert failed and status["state"] == "completed"
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_stored_ks_tetrad_changes_export_cache_identity(tmp_path):
+    from simularity.ks.camera import CartesianObserver
+    from simularity.ks.render import export
+    from simularity.sequence.runner import camera_from_frame
+    frame = frame_from_bl(spin=0.4, r=12.0)
+    inward = camera_from_frame(frame)
+    opposite = inward.frame.copy()
+    opposite[1] *= -1
+    opposite[3] *= -1
+    outward = CartesianObserver.from_ks(
+        inward.geometry, inward.event.x, inward.event.y, inward.event.z,
+        opposite, T=inward.event.T,
+    )
+    first = export(tmp_path, inward, 1, np.pi / 3, backend="python")
+    with np.load(tmp_path / "fields.npz") as archive:
+        first_identity = archive["identity"].item()
+    second = export(tmp_path, outward, 1, np.pi / 3, backend="python")
+    with np.load(tmp_path / "fields.npz") as archive:
+        second_identity = archive["identity"].item()
+    assert first_identity != second_identity
+    assert first["ray_class"][0, 0] != second["ray_class"][0, 0]

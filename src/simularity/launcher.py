@@ -16,6 +16,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -97,12 +98,24 @@ def allocate_run_directory(parent: str | Path, *, run_id: str | None = None) -> 
     return identity, directory
 
 
+def _replace_with_retry(source: Path, destination: Path) -> None:
+    """Atomically replace an artifact, tolerating brief reader locks on Windows."""
+    for attempt in range(20):
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.025)
+
+
 def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
     path = Path(path)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     try:
         tmp.write_text(json.dumps(dict(payload), indent=2, allow_nan=False) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
+        _replace_with_retry(tmp, path)
     finally:
         if tmp.exists():
             tmp.unlink()
@@ -329,7 +342,7 @@ def launch_detached_sequence(
         resolve_sequence_paths,
         write_sequence_status,
     )
-    from simularity.sequence.schema import SequenceError, dumps_sequence, validate_sequence
+    from simularity.sequence.schema import SequenceError, validate_sequence
     from simularity.cli import _parser
 
     directory = Path(output_dir).resolve()
@@ -353,7 +366,7 @@ def launch_detached_sequence(
     else:
         raise ManifestError("sequence config must be a mapping or a JSON file path")
     directory.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(dumps_sequence(document), encoding="utf-8")
+    _atomic_write_json(config_path, document)
     status_path = directory / SEQUENCE_STATUS_NAME
     write_sequence_status(
         directory,

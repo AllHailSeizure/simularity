@@ -55,6 +55,7 @@ from simularity.viewer.archive import (
     as_archive,
     camera_from_config,
     image_shape,
+    is_sequence_frame,
     pixel_direction,
     pixel_pinhole,
     resolve_pixel,
@@ -599,10 +600,20 @@ def inspect_pixel(
     archive_values = _archive_pixel_values(loaded, column, row_index)
 
     disc = None
-    if bool(config.get("disc")) or "thin_disc" in loaded.capabilities:
-        if float(config.get("charge", 0.0)) != 0.0:
+    if is_sequence_frame(config):
+        disc_settings = config["scene"].get("disc", {})
+        disc_enabled = disc_settings.get("enabled", False)
+        disc_outer_radius = float(disc_settings.get("r_out", 20.0))
+    else:
+        disc_enabled = bool(config.get("disc"))
+        disc_outer_radius = float(config.get("disc_r_out", 20.0))
+    if disc_enabled or "thin_disc" in loaded.capabilities:
+        geometry = camera.geometry
+        if geometry.charge != 0.0:
             raise ManifestError("thin-disc retrace requires charge == 0")
-        disc = ThinDisc(1.0, float(config["spin"]), float(config.get("disc_r_out", 20.0)))
+        if geometry.M <= 0.0:
+            raise ManifestError("thin-disc retrace requires positive geometric mass")
+        disc = ThinDisc(geometry.M, geometry.a / geometry.M, disc_outer_radius)
 
     result, g_trace = trace(
         camera,
@@ -663,6 +674,11 @@ def inspect_pixel(
     provenance = retrace_verification(config, current_retrace_identity(config))
     if not _parity_ok(archive_values, inspection_values):
         verification = "mismatch"
+    elif "volumetric_synchrotron" in loaded.capabilities:
+        # This inspector re-traces the ray geometry, not the radiative
+        # transfer and optical-depth termination; never certify untested
+        # GRMHD intensities by matching only the camera and solver identity.
+        verification = "unverified"
     else:
         verification = provenance
 

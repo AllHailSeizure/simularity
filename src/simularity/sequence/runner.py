@@ -13,7 +13,6 @@ import hashlib
 import json
 import math
 import os
-import uuid
 from zipfile import BadZipFile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,7 +26,7 @@ from simularity.bl.geodesic.settings import VALIDATION_ATOL, VALIDATION_RTOL
 from simularity.ks.backend import BACKENDS
 from simularity.ks.camera import CartesianObserver
 from simularity.ks.render import render
-from simularity.launcher import notify_commit
+from simularity.launcher import _atomic_write_json, _replace_with_retry, notify_commit
 from simularity.manifest import (
     CONFIG_SIDECAR_NAME,
     FIELDS_ARCHIVE_NAME,
@@ -182,17 +181,6 @@ def frame_config(
     if "grmhd" in frame["scene"]:
         config["grmhd_sha256"] = _dump_sha256(Path(frame["scene"]["grmhd"]["path"]))
     return config
-
-
-def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
-    path = Path(path)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
-    try:
-        tmp.write_text(json.dumps(dict(payload), indent=2, allow_nan=False) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
 
 
 def read_sequence_status(directory: str | Path) -> dict[str, Any]:
@@ -421,9 +409,9 @@ def write_frame_archive(
             **fields,
         )
         (pending / CONFIG_SIDECAR_NAME).write_text(config_json, encoding="utf-8", newline="\n")
-        (pending / FIELDS_ARCHIVE_NAME).replace(directory / FIELDS_ARCHIVE_NAME)
+        _replace_with_retry(pending / FIELDS_ARCHIVE_NAME, directory / FIELDS_ARCHIVE_NAME)
         notify_commit("after_fields")
-        (pending / CONFIG_SIDECAR_NAME).replace(directory / CONFIG_SIDECAR_NAME)
+        _replace_with_retry(pending / CONFIG_SIDECAR_NAME, directory / CONFIG_SIDECAR_NAME)
         notify_commit("after_config")
 
 
