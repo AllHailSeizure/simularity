@@ -644,7 +644,7 @@ double spherical_quad_area(const double corners[4][3]) {
 }
 
 void quad_solid_angle_grid(
-    const double* corner_sky, int height, int width, double* omega, int workers
+    const double* corner_sky, int height, int width, double* omega, int workers, const double* valid_pixels
 ) {
     if (corner_sky == nullptr || omega == nullptr) {
         throw std::invalid_argument("quad solid-angle buffers must be non-null");
@@ -653,6 +653,7 @@ void quad_solid_angle_grid(
         throw std::invalid_argument("pixel grid must be positive");
     }
     parallel_for(height * width, workers, [&](int pix) {
+        if (valid_pixels != nullptr && valid_pixels[pix] == 0.0) { omega[pix] = 0.0; return; }
         const int j = pix / width;
         const int i = pix % width;
         Vec3 corners[4];
@@ -675,7 +676,8 @@ void project_stars_quads(
     int height,
     int width,
     double* intensity,
-    int workers
+    int workers,
+    const double* valid_pixels
 ) {
     if (corner_sky == nullptr || intensity == nullptr) {
         throw std::invalid_argument("star projection buffers must be non-null");
@@ -705,6 +707,7 @@ void project_stars_quads(
     for (int j = 0; j < height; ++j) {
         for (int i = 0; i < width; ++i) {
             const int pix = j * width + i;
+            if (valid_pixels != nullptr && valid_pixels[pix] == 0.0) { continue; }
             Vec3 corners[4];
             load_quad(corner_sky, width, j, i, corners);
             for (int k = 0; k < 4; ++k) {
@@ -774,6 +777,7 @@ void project_stars_quads(
 
     std::vector<int> winding(static_cast<size_t>(n_pixels), 1);
     for (int pix = 0; pix < n_pixels; ++pix) {
+        if (!(omega_src[static_cast<size_t>(pix)] > 0.0)) { continue; }
         Vec3 corners[4] = {
             quads[static_cast<size_t>(pix) * 4 + 0],
             quads[static_cast<size_t>(pix) * 4 + 1],
