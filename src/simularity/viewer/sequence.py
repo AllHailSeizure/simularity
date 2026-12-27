@@ -25,7 +25,7 @@ from simularity.launcher import _read_text_with_retry
 from simularity.manifest import (
     CONFIG_SIDECAR_NAME, FIELDS_ARCHIVE_NAME, LoadedArchive, ManifestError, load_archive,
 )
-from simularity.sequence.schema import FRAME_KEYS
+from simularity.sequence.schema import FRAME_KEYS, resolve_scene_paths
 from simularity.viewer.display import projection_bounds, projection_kind, projection_rgb8
 from simularity.viewer.registry import ProjectionResult, ViewInfo, list_views, render_view
 
@@ -102,17 +102,12 @@ class SequenceFrame:
         scene = self.state["scene"]
         if config.get("scene") == scene:
             return True
-        # The runner preserves a sequence document already at its output
-        # path; relative GRMHD paths in that document become absolute in
-        # frame configs. Compare that normalization without opening the dump.
-        if not isinstance(scene, dict) or not isinstance(scene.get("grmhd"), dict):
+        # A sequence already at its output path is preserved by the runner.
+        # Compare relative GRMHD/catalog/map paths after resolving against it,
+        # without requiring the original assets to still exist for playback.
+        if not isinstance(scene, dict):
             return False
-        path = scene["grmhd"].get("path")
-        if not isinstance(path, str):
-            return False
-        normalized = dict(scene)
-        normalized["grmhd"] = {**scene["grmhd"], "path": str((self.directory.parent / path).resolve())}
-        return config.get("scene") == normalized
+        return config.get("scene") == resolve_scene_paths(scene, base=self.directory.parent)
 
 
 @dataclass(frozen=True)
