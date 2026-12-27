@@ -325,40 +325,52 @@ def launch_detached_sequence(
         SEQUENCE_LOG_NAME,
         SEQUENCE_STATUS_NAME,
         load_sequence_config,
+        resolve_render_settings,
+        resolve_sequence_paths,
         write_sequence_status,
     )
-    from simularity.sequence.schema import dumps_sequence, validate_sequence
+    from simularity.sequence.schema import SequenceError, dumps_sequence, validate_sequence
+    from simularity.cli import _parser
 
     directory = Path(output_dir).resolve()
-    directory.mkdir(parents=True, exist_ok=True)
     config_path = (directory / SEQUENCE_CONFIG_NAME).resolve()
+    command = simularity_sequence_command(config_path, directory, python=python)
+    command.extend(extra_args)
+    # Validate the actual child's arguments before creating a queued status
+    # that would otherwise never be updated on CLI parsing errors.
+    try:
+        parsed = vars(_parser().parse_args(command[3:]))
+    except SystemExit as exc:
+        raise SequenceError("invalid detached sequence arguments; an explicit --size is required") from exc
+    if parsed.pop("config").resolve() != config_path or parsed.pop("output_dir").resolve() != directory:
+        raise SequenceError("detached sequence arguments cannot override config or output directory")
+    parsed.pop("command")
+    resolve_render_settings(parsed)
     if isinstance(config, (str, Path)) and Path(config).is_file():
         document = load_sequence_config(config)
     elif isinstance(config, Mapping):
-        document = validate_sequence(config)
+        document = resolve_sequence_paths(validate_sequence(config), base=Path.cwd())
     else:
         raise ManifestError("sequence config must be a mapping or a JSON file path")
+    directory.mkdir(parents=True, exist_ok=True)
     config_path.write_text(dumps_sequence(document), encoding="utf-8")
     status_path = directory / SEQUENCE_STATUS_NAME
-    if not status_path.is_file():
-        write_sequence_status(
-            directory,
-            {
-                "state": "queued",
-                "n_frames": len(document["frames"]),
-                "completed_frames": [],
-                "failed_frames": [],
-                "current_frame": None,
-                "pid": None,
-                "error": None,
-                "started_at": None,
-                "updated_at": None,
-                "finished_at": None,
-            },
-        )
+    write_sequence_status(
+        directory,
+        {
+            "state": "queued",
+            "n_frames": len(document["frames"]),
+            "completed_frames": [],
+            "failed_frames": [],
+            "current_frame": None,
+            "pid": None,
+            "error": None,
+            "started_at": None,
+            "updated_at": None,
+            "finished_at": None,
+        },
+    )
     log_path = (directory / SEQUENCE_LOG_NAME).resolve()
-    command = simularity_sequence_command(config_path, directory, python=python)
-    command.extend(extra_args)
     log_handle = log_path.open("w", encoding="utf-8")
     try:
         process = subprocess.Popen(

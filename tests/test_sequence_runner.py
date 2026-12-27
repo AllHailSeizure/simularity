@@ -18,6 +18,7 @@ from simularity.manifest import load_archive
 from simularity.sequence import (
     dumps_sequence,
     frame_from_bl,
+    grmhd_fast_light_sequence,
     read_sequence_status,
     run_sequence,
     spin_sweep,
@@ -154,7 +155,7 @@ def test_cli_sequence_rejects_invalid_config(tmp_path, capsys):
     path = tmp_path / "bad.json"
     path.write_text(json.dumps({"schema_version": 1, "frames": []}), encoding="utf-8")
     with pytest.raises(SystemExit) as exc:
-        main(["sequence", "--config", str(path), "--output-dir", str(tmp_path / "out")])
+        main(["sequence", "--config", str(path), "--output-dir", str(tmp_path / "out"), "--size", "1"])
     assert exc.value.code == 2
     assert "non-empty" in capsys.readouterr().err
 
@@ -203,3 +204,151 @@ def test_missing_grmhd_dump_fails_loud(tmp_path):
     status = read_sequence_status(tmp_path / "seq")
     assert status["state"] == "failed"
     assert status["failed_frames"] == [0]
+
+
+def test_size_required_for_library_cli_and_detached(tmp_path, capsys):
+    sequence = _sequence(1)
+    config = _write_config(tmp_path / "sequence.json", sequence)
+    output = tmp_path / "out"
+    with pytest.raises(SequenceError, match="explicit.*size"):
+        run_sequence(sequence, output)
+    with pytest.raises(SystemExit) as exc:
+        main(["sequence", "--config", str(config), "--output-dir", str(output)])
+    assert exc.value.code == 2
+    assert "--size" in capsys.readouterr().err
+    with pytest.raises(SequenceError, match="explicit --size"):
+        launch_detached_sequence(config, output_dir=output)
+    assert not output.exists()
+
+
+def test_truncated_zip_with_sidecar_is_rerendered(tmp_path):
+    sequence = _sequence(1)
+    run_sequence(sequence, tmp_path, render_settings=TINY)
+    directory = frame_directory(tmp_path, 0)
+    archive = directory / "fields.npz"
+    valid = archive.read_bytes()
+    assert valid[:2] == b"PK"
+    archive.write_bytes(valid[:len(valid)//2])
+    assert (directory / "config.json").is_file()
+    run_sequence(sequence, tmp_path, render_settings=TINY)
+    assert load_archive(directory).config["frame_index"] == 0
+
+
+CALIBRATION = {
+    "mass_msun": 6.2e9,
+    "distance_pc": 16.9e6,
+    "freq_hz": 230e9,
+    "m_unit_g": 1e26,
+    "r_high": 3.0,
+    "r_low": 3.0,
+    "sigma_cut": 10.0,
+}
+
+
+def _dump(path, rho, time):
+    pytest.importorskip("h5py")
+    import h5py
+    # Same small, offline MKS fixture as the transfer unit tests, with
+    # deliberately different physical primitives and times between frames.
+    from tests.test_grmhd_transfer import _write_dump, _mks_map, _constant_primitives
+    _write_dump(path, _mks_map(), _constant_primitives(rho=rho, uu=0.1 * rho))
+    with h5py.File(path, "r+") as handle:
+        handle["t"][()] = time
+
+
+def test_grmhd_requires_calibration_and_never_returns_vacuum(tmp_path):
+    path = tmp_path / "snapshot.h5"
+    path.touch()
+    sequence = grmhd_fast_light_sequence([str(path)], spin=0.94, r=100.0)
+    with pytest.raises(SequenceError, match="explicit calibration"):
+        run_sequence(sequence, tmp_path / "out", render_settings=TINY)
+    assert read_sequence_status(tmp_path / "out")["state"] == "failed"
+    assert not (tmp_path / "out" / "frame_00000" / "fields.npz").exists()
+
+
+def test_real_grmhd_sequence_uses_distinct_dumps_and_validates_resume(tmp_path):
+    first_path, second_path = tmp_path / "first.h5", tmp_path / "second.h5"
+    _dump(first_path, 1.0, 0.0)
+    _dump(second_path, 2.0, 5.0)
+    # Relative dump paths are resolved against the sequence rather than
+    # the output directory (also required by detached execution).
+    seq = grmhd_fast_light_sequence(
+        ["first.h5", "second.h5"], times=[0, 5], calibration=CALIBRATION,
+        spin=0.94, r=100.0, theta=np.pi/3,
+    )
+    source = _write_config(tmp_path / "source.json", seq)
+    settings = {**TINY, "fov": 5, "yaw": 0}
+    output = tmp_path / "frames"
+    assert main([
+        "sequence", "--config", str(source), "--output-dir", str(output),
+        "--size", "1", "--fov", "5", "--backend", "python",
+        "--rtol", str(settings["rtol"]), "--atol", str(settings["atol"]),
+    ]) == 0
+    assert read_sequence_status(output)["state"] == "completed"
+    a = load_archive(frame_directory(output, 0))
+    b = load_archive(frame_directory(output, 1))
+    for archive in (a, b):
+        assert archive.capabilities == ("volumetric_synchrotron",)
+        assert archive.manifest["physical_scale"]["freq_hz"] == CALIBRATION["freq_hz"]
+        assert archive.manifest["physical_scale"]["M_solar"] == CALIBRATION["mass_msun"]
+        assert archive.arrays["specific_intensity_cgs"][0, 0] > 0
+        assert archive.arrays["optical_depth"][0, 0] > 0
+    assert a.arrays["specific_intensity_cgs"][0, 0] != b.arrays["specific_intensity_cgs"][0, 0]
+    assert a.config["grmhd_sha256"] != b.config["grmhd_sha256"]
+    # Modify the second dump at the same path and preserve its header
+    # time. Resume must not silently retain that frame's old fields.
+    first_archive = frame_directory(output, 0) / "fields.npz"
+    first_mtime = first_archive.stat().st_mtime_ns
+    _dump(second_path, 3.0, 5.0)
+    run_sequence(output / "sequence.json", output, render_settings=settings)
+    changed = load_archive(frame_directory(output, 1))
+    assert changed.config["grmhd_sha256"] != b.config["grmhd_sha256"]
+    assert changed.arrays["specific_intensity_cgs"][0, 0] != b.arrays["specific_intensity_cgs"][0, 0]
+    assert first_archive.stat().st_mtime_ns == first_mtime
+
+
+def test_grmhd_time_mismatch_is_rejected(tmp_path):
+    path = tmp_path / "snapshot.h5"
+    _dump(path, 1.0, 5.0)
+    sequence = grmhd_fast_light_sequence(
+        [str(path)], times=[6], calibration=CALIBRATION, spin=0.94, r=100.0,
+    )
+    with pytest.raises(SequenceError, match="header time"):
+        run_sequence(sequence, tmp_path / "out", render_settings={**TINY, "yaw": 0})
+
+
+def test_unsupported_sky_override_fails_explicitly(tmp_path):
+    sequence = spin_sweep([0.0], sky={"catalog": "example"})
+    with pytest.raises(SequenceError, match="physical-sky overrides"):
+        run_sequence(sequence, tmp_path, render_settings=TINY)
+
+
+def test_thin_disc_cache_keeps_scalar_metadata(tmp_path):
+    seq = spin_sweep([0.0], disc={"enabled": True, "r_out": 20.0})
+    run_sequence(seq, tmp_path, render_settings=TINY)
+    archive = frame_directory(tmp_path, 0) / "fields.npz"
+    before = archive.stat().st_mtime_ns
+    run_sequence(seq, tmp_path, render_settings=TINY)
+    assert archive.stat().st_mtime_ns == before
+
+
+def test_native_grmhd_sequence_matches_python(tmp_path):
+    from simularity.transfer.backend import native_grmhd_available
+    if not native_grmhd_available():
+        pytest.skip("native GRMHD extension not available")
+    path = tmp_path / "snapshot.h5"
+    _dump(path, 1.0, 0.0)
+    seq = grmhd_fast_light_sequence(
+        [str(path)], times=[0], calibration=CALIBRATION, spin=0.94, r=100.0,
+        theta=np.pi/3,
+    )
+    settings = {**TINY, "yaw": 0.1, "fov": 5}
+    from simularity.sequence.runner import render_frame_fields
+    py_fields, py_capabilities = render_frame_fields(seq["frames"][0], settings)
+    cpp_fields, cpp_capabilities = render_frame_fields(
+        seq["frames"][0], {**settings, "backend": "cpp"}
+    )
+    assert cpp_capabilities == py_capabilities == ["volumetric_synchrotron"]
+    assert py_fields["specific_intensity_cgs"][0, 0] > 0
+    for key in py_fields:
+        np.testing.assert_allclose(cpp_fields[key], py_fields[key], rtol=5e-4, atol=0)

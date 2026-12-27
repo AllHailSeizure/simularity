@@ -9,10 +9,12 @@ file and atomic rename.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
 import uuid
+from zipfile import BadZipFile
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -33,8 +35,14 @@ from simularity.manifest import (
     build_manifest,
     dumps_manifest,
     load_archive,
+    required_capability_fields,
 )
-from simularity.sequence.schema import SequenceError, parse_sequence_json, validate_sequence
+from simularity.sequence.schema import (
+    GRMHD_CALIBRATION_KEYS,
+    SequenceError,
+    parse_sequence_json,
+    validate_sequence,
+)
 from simularity.sequence.state import check_tetrad_orthonormal, scene_geometry
 
 SEQUENCE_STATUS_NAME = "sequence_status.json"
@@ -46,7 +54,7 @@ STATUS_STATES = ("queued", "running", "completed", "failed")
 FRAME_CONFIG_SCHEMA_VERSION = 1
 
 RENDER_DEFAULTS = {
-    "size": 32,
+    "size": None,
     "fov": 60.0,
     "yaw": 0.0,
     "backend": "cpp",
@@ -83,6 +91,8 @@ def resolve_render_settings(overrides: Mapping[str, Any] | None = None) -> dict[
         settings.update({key: overrides[key] for key in overrides if overrides[key] is not None})
     size = settings["size"]
     workers = settings["workers"]
+    if size is None:
+        raise SequenceError("an explicit sequence render size is required (--size)")
     if type(size) is not int or size < 1:
         raise SequenceError("size must be a positive integer")
     if type(workers) is not int or workers < 1:
@@ -108,7 +118,16 @@ def load_sequence_config(path: str | Path) -> dict[str, Any]:
         text = config_path.read_text(encoding="utf-8")
     except OSError as exc:
         raise SequenceError(f"cannot read sequence config: {config_path}") from exc
-    return parse_sequence_json(text)
+    return resolve_sequence_paths(parse_sequence_json(text), base=config_path.resolve().parent)
+
+
+def resolve_sequence_paths(document: dict[str, Any], *, base: Path) -> dict[str, Any]:
+    """Make dump paths absolute before relocating a sequence to its output directory."""
+    for frame in document["frames"]:
+        grmhd = frame["scene"].get("grmhd")
+        if grmhd is not None:
+            grmhd["path"] = str((base / grmhd["path"]).resolve())
+    return document
 
 
 def camera_from_frame(frame: Mapping[str, Any]) -> CartesianObserver:
@@ -135,7 +154,7 @@ def frame_config(
     settings: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Build the embedded ``config_json`` for one sequence frame."""
-    return {
+    config = {
         "schema_version": FRAME_CONFIG_SCHEMA_VERSION,
         "frame_index": index,
         "T": frame["T"],
@@ -160,6 +179,9 @@ def frame_config(
             "commit": source_commit(),
         },
     }
+    if "grmhd" in frame["scene"]:
+        config["grmhd_sha256"] = _dump_sha256(Path(frame["scene"]["grmhd"]["path"]))
+    return config
 
 
 def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
@@ -220,13 +242,33 @@ def frame_archive_is_valid(directory: str | Path, expected_config: Mapping[str, 
         return False
     try:
         loaded = load_archive(directory)
-    except (ManifestError, OSError, ValueError, json.JSONDecodeError):
+    except (ManifestError, OSError, ValueError, BadZipFile, EOFError):
         return False
     if loaded.legacy:
         return False
     if loaded.sidecar_config != loaded.config:
         return False
-    return loaded.config == dict(expected_config)
+    if loaded.config != dict(expected_config):
+        return False
+    scene = expected_config["scene"]
+    capability = _scene_capability(scene)
+    if loaded.capabilities != (capability,):
+        return False
+    if loaded.manifest.get("physical_scale") != _physical_scale(scene):
+        return False
+    size = expected_config["size"]
+    # Required image fields are per-pixel except RGB's channel axis and
+    # the thin-disc scalar camera metadata. Native step counts are optional
+    # flattened diagnostics, not image arrays.
+    for name in required_capability_fields(capability):
+        shape = loaded.arrays[name].shape
+        expected_shape = (
+            () if name in ("fov", "camera_radius") else
+            (size, size, 3) if name == "rgb" else (size, size)
+        )
+        if shape != expected_shape:
+            return False
+    return True
 
 
 def _disc_enabled(scene: Mapping[str, Any]) -> bool:
@@ -234,24 +276,109 @@ def _disc_enabled(scene: Mapping[str, Any]) -> bool:
     return isinstance(disc, Mapping) and disc.get("enabled") is True
 
 
-def _require_grmhd_dump(scene: Mapping[str, Any]) -> None:
+def _scene_capability(scene: Mapping[str, Any]) -> str:
+    if "grmhd" in scene:
+        return "volumetric_synchrotron"
+    return "thin_disc" if _disc_enabled(scene) else "geodesic"
+
+
+def _physical_scale(scene: Mapping[str, Any]) -> dict[str, Any] | None:
+    if "grmhd" not in scene:
+        return None
+    grmhd = scene["grmhd"]
+    return {
+        "M_solar": grmhd["mass_msun"],
+        "distance_pc": grmhd["distance_pc"],
+        "freq_hz": grmhd["freq_hz"],
+        "grmhd_source": {
+            "filename": Path(grmhd["path"]).name,
+            "R_high": grmhd["r_high"],
+            "R_low": grmhd["r_low"],
+            "sigma_cut": grmhd["sigma_cut"],
+        },
+    }
+
+
+def _require_renderable_scene(scene: Mapping[str, Any]) -> None:
+    if scene.get("sky"):
+        raise SequenceError("sequence physical-sky overrides are not yet rendered")
     grmhd = scene.get("grmhd")
     if not isinstance(grmhd, Mapping):
         return
     path = Path(str(grmhd["path"]))
     if not path.is_file():
         raise SequenceError(f"GRMHD dump is missing: {path}")
+    missing = [key for key in GRMHD_CALIBRATION_KEYS if key not in grmhd]
+    if missing:
+        raise SequenceError("GRMHD transfer requires explicit calibration: " + ", ".join(missing))
+    if _disc_enabled(scene):
+        raise SequenceError("combined thin-disc and GRMHD transfer is not supported")
+
+
+def _dump_sha256(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def _render_grmhd(camera, grmhd, size, fov, options):
+    from simularity.transfer.camera import render_medium_image
+    from simularity.transfer.grmhd.medium import GrmhdMedium, GrmhdPlasma
+    from simularity.transfer.grmhd.manifest import volumetric_field_arrays
+    from simularity.transfer.units import PARSEC_CM
+
+    geometry = camera.geometry
+    if geometry.M <= 0.0 or geometry.charge != 0.0:
+        raise SequenceError("GRMHD transfer requires uncharged Kerr geometry with positive mass")
+    if camera.r < 100.0 * geometry.M:
+        raise SequenceError("GRMHD transfer requires a far-field camera at r >= 100 M")
+    plasma = GrmhdPlasma.from_file(
+        grmhd["path"],
+        geometry=geometry,
+        **{key: grmhd[key] for key in ("mass_msun", "m_unit_g", "r_high", "r_low", "sigma_cut")},
+    )
+    if camera.r <= plasma.dump.r_out * geometry.M:
+        raise SequenceError("GRMHD camera must lie outside the dump's outer radius")
+    if "time" in grmhd:
+        if plasma.dump.time is None or not math.isclose(
+            plasma.dump.time, grmhd["time"], rel_tol=1e-12, abs_tol=1e-12
+        ):
+            raise SequenceError("GRMHD dump header time does not match the sequence frame")
+    # Rotate radial/azimuthal tetrad rows instead of dropping yaw: this is
+    # exactly pinhole_view's rotation and preserves the archived camera.
+    yaw = options.pop("yaw")
+    if yaw:
+        angle = math.remainder(yaw, math.tau)
+        c, s = (-1.0, 0.0) if abs(angle) == math.pi else (math.cos(angle), math.sin(angle))
+        tetrad = camera.frame.copy()
+        tetrad[1] = c * camera.frame[1] - s * camera.frame[3]
+        tetrad[3] = s * camera.frame[1] + c * camera.frame[3]
+        camera = CartesianObserver.from_ks(
+            geometry, camera.event.x, camera.event.y, camera.event.z,
+            tetrad, T=camera.event.T,
+        )
+    # The transfer API uses a linear impact-parameter FOV. At finite
+    # camera radius this conversion reproduces the angular pinhole grid.
+    fov_m = 2.0 * camera.r * math.tan(fov / 2.0)
+    image = render_medium_image(
+        camera, GrmhdMedium(plasma), size=size, fov_m=fov_m,
+        r_g_cm=plasma.units.r_g_cm,
+        distance_cm=grmhd["distance_pc"] * PARSEC_CM,
+        nu_obs_hz=grmhd["freq_hz"], **options,
+    )
+    return volumetric_field_arrays(image.intensity_nu, image.optical_depth)
 
 
 def render_frame_fields(frame: Mapping[str, Any], settings: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Trace one stored Kerr-Schild frame and return arrays plus capabilities."""
-    _require_grmhd_dump(frame["scene"])
+    _require_renderable_scene(frame["scene"])
     camera = camera_from_frame(frame)
     size = int(settings["size"])
     fov = math.radians(float(settings["fov"]))
     options = {key: settings[key] for key in ("backend", "rtol", "atol", "workers")}
     options["yaw"] = math.radians(float(settings["yaw"]))
     scene = frame["scene"]
+    if "grmhd" in scene:
+        return _render_grmhd(camera, scene["grmhd"], size, fov, options), ["volumetric_synchrotron"]
     if _disc_enabled(scene):
         charge = float(scene.get("charge", 0.0))
         if charge != 0.0:
@@ -282,7 +409,9 @@ def write_frame_archive(
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     config_json = json.dumps(dict(config), indent=2, allow_nan=False) + "\n"
-    manifest_json = dumps_manifest(build_manifest(fields, capabilities=capabilities))
+    manifest_json = dumps_manifest(build_manifest(
+        fields, capabilities=capabilities, physical_scale=_physical_scale(config["scene"])
+    ))
     with TemporaryDirectory(dir=directory) as staging:
         pending = Path(staging)
         np.savez_compressed(
@@ -339,20 +468,14 @@ def run_sequence(
         document = load_sequence_config(sequence)
         source_path = Path(sequence)
     else:
-        document = validate_sequence(sequence)
+        document = resolve_sequence_paths(validate_sequence(sequence), base=Path.cwd())
         source_path = None
     settings = resolve_render_settings(render_settings)
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
-    if source_path is not None:
-        destination = directory / SEQUENCE_CONFIG_NAME
-        if source_path.resolve() != destination.resolve():
-            destination.write_text(source_path.read_text(encoding="utf-8"), encoding="utf-8")
-    else:
-        (directory / SEQUENCE_CONFIG_NAME).write_text(
-            json.dumps(document, indent=2, allow_nan=False) + "\n",
-            encoding="utf-8",
-        )
+    destination = directory / SEQUENCE_CONFIG_NAME
+    if source_path is None or source_path.resolve() != destination.resolve():
+        _atomic_write_json(destination, document)
 
     frames = document["frames"]
     n_frames = len(frames)
@@ -381,6 +504,7 @@ def run_sequence(
 
     try:
         for index, frame in enumerate(frames):
+            _require_renderable_scene(frame["scene"])
             expected = frame_config(frame, index=index, settings=settings)
             target = frame_directory(directory, index)
             _status_payload(
@@ -405,6 +529,10 @@ def run_sequence(
                 )
                 continue
             fields, capabilities = render_frame_fields(frame, settings)
+            if "grmhd_sha256" in expected and _dump_sha256(
+                Path(frame["scene"]["grmhd"]["path"])
+            ) != expected["grmhd_sha256"]:
+                raise SequenceError("GRMHD dump changed while rendering the frame")
             write_frame_archive(target, fields, expected, capabilities)
             if not frame_archive_is_valid(target, expected):
                 raise SequenceError(f"frame {index} archive failed verification after write")

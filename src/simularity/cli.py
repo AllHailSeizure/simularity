@@ -79,12 +79,14 @@ def _parser():
     )
     sequence_settings = sequence.add_argument_group("render settings")
     sequence_settings.argument_default = argparse.SUPPRESS
+    sequence_settings.add_argument(
+        "--size", type=int, required=True, help="square frame width in pixels (required)"
+    )
     sequence_defaults = {
-        "size": 32, "fov": 60.0, "yaw": 0.0, "backend": "cpp",
+        "fov": 60.0, "yaw": 0.0, "backend": "cpp",
         "rtol": VALIDATION_RTOL, "atol": VALIDATION_ATOL, "workers": 1,
     }
     for key, value_type, help_text, options in (
-        ("size", int, "square frame width in pixels", {}),
         ("fov", float, "horizontal field of view in degrees", {}),
         ("yaw", float, "turn from inward toward +e_phi in degrees", {}),
         ("backend", str, "integration backend", {"choices": BACKENDS}),
