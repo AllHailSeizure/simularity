@@ -11,6 +11,7 @@
 #include "simularity/gold2020.hpp"
 #include "simularity/grmhd.hpp"
 #include "simularity/hamiltonian.hpp"
+#include "simularity/jet.hpp"
 #include "simularity/riaf.hpp"
 #include "simularity/sky.hpp"
 #include "simularity/synchrotron.hpp"
@@ -1336,6 +1337,37 @@ PYBIND11_MODULE(_native, m) {
         .def("validate", &RiafPlasma::validate)
         .def("fluid_state", [](const RiafPlasma& plasma, double x, double y, double z) {
             const FluidState fluid = plasma.fluid_state(x, y, z);
+            py::dict out;
+            out["u_up"] = vec4_to_numpy(fluid.u_up);
+            out["b_up"] = vec4_to_numpy(fluid.b_up);
+            out["n_e"] = fluid.n_e;
+            out["theta_e"] = fluid.theta_e;
+            return out;
+        });
+
+    py::class_<ParabolicJetPlasma>(m, "ParabolicJetPlasma")
+        .def(py::init<Geometry>())
+        .def("validate", &ParabolicJetPlasma::validate)
+        .def_readwrite("r_max", &ParabolicJetPlasma::r_max)
+        .def_readwrite("z_min", &ParabolicJetPlasma::z_min)
+        .def_readwrite("r_ref", &ParabolicJetPlasma::r_ref)
+        .def_readwrite("n_e0", &ParabolicJetPlasma::n_e0)
+        .def_readwrite("n_index", &ParabolicJetPlasma::n_index)
+        .def_readwrite("theta_e0", &ParabolicJetPlasma::theta_e0)
+        .def_readwrite("theta_index", &ParabolicJetPlasma::theta_index)
+        .def_readwrite("b0", &ParabolicJetPlasma::b0)
+        .def_readwrite("field_rotation_fraction", &ParabolicJetPlasma::field_rotation_fraction)
+        .def_readwrite("parallel_beta", &ParabolicJetPlasma::parallel_beta)
+        .def_readwrite("sheath_inner_flux", &ParabolicJetPlasma::sheath_inner_flux)
+        .def("electron_density", [](const ParabolicJetPlasma& plasma, double x, double y, double z) {
+            plasma.validate();
+            return plasma.electron_density(x, y, z);
+        });
+
+    py::class_<ParabolicJetMedium, TransferMedium, std::shared_ptr<ParabolicJetMedium>>(m, "ParabolicJetMedium")
+        .def(py::init<ParabolicJetPlasma, double>(), py::arg("plasma"), py::arg("kappa"))
+        .def("fluid_state", [](const ParabolicJetMedium& medium, double x, double y, double z) {
+            const FluidState fluid = medium.fluid_state(x, y, z);
             py::dict out;
             out["u_up"] = vec4_to_numpy(fluid.u_up);
             out["b_up"] = vec4_to_numpy(fluid.b_up);
