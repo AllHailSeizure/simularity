@@ -201,6 +201,10 @@ def test_verified_fold_keeps_distinct_opposite_parity_images():
     assert result["image_root_verified_count"]==2
     assert result["image_root_approximate_count"]==0
     assert result["star_image_count_by_catalog_index"][0]==2
+    records=result["image_root_verified_records"]
+    assert len(records)==2 and set(records["positive_parity"])=={False,True}
+    np.testing.assert_allclose(np.sort(records["x_pixel"]),[size*(.5-x),size*(.5+x)],atol=1e-7)
+    assert records["raw_flux"].sum()==pytest.approx(expected,rel=1e-6)
     assert result["star_flux_by_catalog_index"][0]==pytest.approx(expected,rel=1e-6)
 
 
@@ -248,6 +252,17 @@ def test_actual_schwarzschild_probe_root_jacobian():
     result=render_traced_sky(observer,16,.9,sky,star,[1.],backend="cpp",workers=2,
                              star_temperatures_k=[5772.],max_refinement_depth=2,
                              image_root_ray_budget=1000)
-    assert result["image_root_verified_count"]>=2
+    assert result["image_root_verified_count"]==2
     assert result["image_root_max_residual_rad"]<=1e-8
+    records=result["image_root_verified_records"]
+    assert set(records["positive_parity"])=={False,True}
+    half=np.tan(.45)
+    x=-half+2*half*records["x_pixel"]/16
+    y=half-2*half*records["y_pixel"]/16
+    radii=np.arctan(np.hypot(x,y))
+    order=np.argsort(radii)
+    np.testing.assert_allclose(radii[order],[.483101532472957,.563601168858671],
+                               rtol=0,atol=2e-8)
+    np.testing.assert_allclose(records["magnification"][order],
+                               [1.62217762447309,2.45236908548046],rtol=1e-6,atol=0)
     assert result["star_flux_by_catalog_index"][0]==pytest.approx(reference,rel=.01)

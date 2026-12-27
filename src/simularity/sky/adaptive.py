@@ -395,6 +395,7 @@ def adaptive_stars(size, depth, trace, star_vectors, star_flux, temperatures, om
     root_failed_omitted_estimate=0.
     approximate_count=0
     root_failure_counts=defaultdict(int)
+    verified_records=[]
     for key,group in image_groups.items():
         idx=key[0]
         if key in duplicates:
@@ -420,6 +421,9 @@ def adaptive_stars(size, depth, trace, star_vectors, star_flux, temperatures, om
             verified_flux_by_star[idx]+=contribution
             root_residual_max=max(root_residual_max,root.residual_rad)
             root_jacobian_error_max=max(root_jacobian_error_max,root.jacobian_relative_error)
+            verified_records.append((idx,root.position[0]/scale,root.position[1]/scale,
+                                     root.magnification,root.shift,root.positive_parity,
+                                     root.residual_rad,root.jacobian_relative_error,contribution))
             continue
         # Unattempted budget-limited images retain the existing geometric
         # approximation; attempted but unverified images are reported
@@ -453,6 +457,12 @@ def adaptive_stars(size, depth, trace, star_vectors, star_flux, temperatures, om
             per_star_flux[idx]+=contribution
             integrated[pj,pi]+=contribution
             xyz[pj,pi]+=star_observed_xyz(temps[idx],g,contribution,omega[pj,pi],backend=backend)
+    # Coordinates are continuous pixel-edge units, x rightwards/y
+    # downwards from the top-left. Flux is raw catalog flux times the
+    # verified magnification, prior to spectral shifting.
+    record_dtype=np.dtype([("catalog_index","i8"),("x_pixel","f8"),("y_pixel","f8"),
+                           ("magnification","f8"),("g_sky","f8"),("positive_parity","?"),
+                           ("residual_rad","f8"),("jacobian_relative_error","f8"),("raw_flux","f8")])
     return {"star_flux_by_catalog_index":per_star_flux,"star_image_count_by_catalog_index":per_star_images,
             "star_intensity":integrated/omega,"star_xyz":xyz,"source_omega":source_omega,
             "star_coverage":np.clip(resolved/omega,0,1),
@@ -465,6 +475,7 @@ def adaptive_stars(size, depth, trace, star_vectors, star_flux, temperatures, om
             "image_root_ray_count":root_rays,"image_root_ray_budget":root_ray_budget,
             "image_root_verified_count":root_verified_count,
             "image_root_verified_flux":root_verified_flux,
+            "image_root_verified_records":np.array(verified_records,dtype=record_dtype),
             "image_root_verified_flux_by_catalog_index":verified_flux_by_star,
             "image_root_verified_count_by_catalog_index":verified_count_by_star,
             "image_root_failure_count_by_catalog_index":failed_count_by_star,

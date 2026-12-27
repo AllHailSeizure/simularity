@@ -200,6 +200,9 @@ def render_traced_sky(
     is reserved up front, ordered by an estimated flux-variation proxy.
     Unattempted images retain the geometric approximation; attempted
     failures are omitted and explicitly reported, never called verified.
+    Verified image records include continuous pixel-edge x/y coordinates,
+    parity, magnification, g, angular residual, derivative disagreement and
+    raw magnified catalog flux for independent per-image comparisons.
     Refinement is confined to local seeds from geometrically accepted
     triangles, with actual residual, parity and two-scale Jacobian checks.
     The adaptive path reports resolved, captured and unresolved subpixel
