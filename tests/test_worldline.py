@@ -522,3 +522,29 @@ def test_delayed_acceleration_outside_powered_margin_keeps_powered_stop():
     assert result.samples[-1].radius == pytest.approx(
         interior_stop_radius(geometry, accelerated=True, margin=margin), abs=1e-7
     )
+
+
+@pytest.mark.parametrize("radius", [0.01, 0.001])
+def test_default_curvature_stencil_resolves_near_ring_variation(radius):
+    geometry = Geometry(1.0, 0.9)
+    x = float(np.sqrt(geometry.a**2 + radius**2))
+    position, velocity, tetrad = _timelike_frame(geometry, x, 0.0, 0.0)
+
+    # In vacuum, the contracted curvature and tidal trace must vanish.
+    # Scale residuals by the corresponding tensor/eigenvalue magnitudes:
+    # curvature itself diverges near the ring.
+    riemann = riemann_up(geometry, x, 0.0, 0.0)
+    ricci = np.einsum("rmrn->mn", riemann)
+    assert np.max(np.abs(ricci)) < 1.0e-6 * np.max(np.abs(riemann))
+    eigenvalues = tidal_eigenvalues(geometry, position, velocity, tetrad)
+    assert abs(np.sum(eigenvalues)) < 5.0e-5 * np.max(np.abs(eigenvalues))
+
+
+@pytest.mark.parametrize("z", [5.0e-6, -5.0e-6])
+def test_vertical_curvature_stencil_stays_on_same_side_of_disk(z):
+    geometry = Geometry(1.0, 0.9)
+    # An unbounded +/- 1e-5 step crosses the interior disk with both
+    # endpoints individually regular. The derivative must not mix sheets.
+    riemann = riemann_up(geometry, 0.4, 0.0, z, step=1.0e-5)
+    ricci = np.einsum("rmrn->mn", riemann)
+    assert np.max(np.abs(ricci)) < 5.0e-6 * np.max(np.abs(riemann))
