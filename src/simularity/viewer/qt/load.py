@@ -7,7 +7,7 @@ from pathlib import Path
 from zipfile import BadZipFile
 
 import numpy as np
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtGui import QImage, QMouseEvent, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
@@ -34,11 +34,11 @@ from simularity.manifest import (
 from simularity.viewer.inspector import inspect_pixel
 from simularity.viewer.qt.display import format_inspection, projection_rgb8
 from simularity.viewer.registry import list_views, render_view
+from simularity.viewer.sequence import (
+    SEQUENCE_LOG_NAME, SEQUENCE_STATUS_NAME, SequenceDirectory, SequencePlayback, live_eye_params,
+)
 
-# Live thin-disc scales stay caller-side and are never written into archives.
-# A supermassive scale keeps resolved disc luminance in a range where ND 0-8
-# still changes the displayed appearance instead of saturating to white.
-_LIVE_EYE_SCALE = {"M_solar": 1.0e6, "mdot_eddington": 0.1}
+_PLAYBACK_INTERVAL_MS = 42  # Approximately 24 frames per second; display only.
 _ND_SLIDER_STEPS = 80
 _RENDER_ERRORS = (ManifestError, ValueError, RuntimeError, OSError)
 
@@ -108,15 +108,6 @@ class ImageView(QLabel):
         super().mousePressEvent(event)
 
 
-def _eye_params(archive: LoadedArchive) -> dict:
-    names = set(archive.arrays)
-    if "T_eff" in names or "surface_radiance_xyz" in names:
-        return {}
-    if "thin_disc" in archive.capabilities:
-        return dict(_LIVE_EYE_SCALE)
-    return {}
-
-
 def _read_text(path: Path) -> str:
     if not path.is_file():
         return ""
@@ -134,10 +125,11 @@ class LoadPanel(QWidget):
         self.current_rgb: np.ndarray | None = None
         self.last_inspection = None
         self.run_directory: Path | None = None
+        self.sequence: SequencePlayback | None = None
 
         self.open_archive_button = QPushButton("Open .npz")
         self.open_archive_button.setObjectName("openArchiveButton")
-        self.open_directory_button = QPushButton("Open run directory")
+        self.open_directory_button = QPushButton("Open run / sequence")
         self.open_directory_button.setObjectName("openDirectoryButton")
         self.path_label = QLabel("No archive loaded")
         self.path_label.setObjectName("loadPathLabel")
@@ -153,6 +145,18 @@ class LoadPanel(QWidget):
         self.nd_slider.setValue(0)
         self.nd_slider.setTickInterval(10)
         self.nd_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
+
+        self.timeline_slider = QSlider(Qt.Orientation.Horizontal)
+        self.timeline_slider.setObjectName("sequenceTimeline")
+        self.timeline_slider.setRange(0, 0)
+        self.timeline_slider.setEnabled(False)
+        self.play_button = QPushButton("Play")
+        self.play_button.setObjectName("sequencePlayButton")
+        self.play_button.setEnabled(False)
+        self.frame_label = QLabel("Single frame")
+        self.frame_label.setObjectName("sequenceFrameLabel")
+        self.playback_timer = QTimer(self)
+        self.playback_timer.setInterval(_PLAYBACK_INTERVAL_MS)
 
         self.image = ImageView()
         self.inspector = QPlainTextEdit()
@@ -177,6 +181,11 @@ class LoadPanel(QWidget):
         controls.addWidget(self.nd_slider, 1)
         controls.addWidget(self.nd_label)
 
+        timeline = QHBoxLayout()
+        timeline.addWidget(self.play_button)
+        timeline.addWidget(self.timeline_slider, 1)
+        timeline.addWidget(self.frame_label)
+
         side = QWidget()
         side_layout = QVBoxLayout(side)
         side_layout.addWidget(QLabel("Pixel inspector"))
@@ -195,6 +204,7 @@ class LoadPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.addLayout(controls)
         layout.addWidget(self.path_label)
+        layout.addLayout(timeline)
         layout.addWidget(splitter, 1)
 
         self.open_archive_button.clicked.connect(self._browse_archive)
@@ -202,6 +212,9 @@ class LoadPanel(QWidget):
         self.instrument_combo.currentIndexChanged.connect(self._on_instrument_changed)
         self.nd_slider.valueChanged.connect(self._on_nd_changed)
         self.image.pixel_clicked.connect(self.inspect_at)
+        self.timeline_slider.valueChanged.connect(self._on_timeline_changed)
+        self.play_button.clicked.connect(self.toggle_playback)
+        self.playback_timer.timeout.connect(self._advance_sequence)
 
     def nd_value(self) -> float:
         return ND_MIN + (ND_MAX - ND_MIN) * (self.nd_slider.value() / _ND_SLIDER_STEPS)
@@ -219,12 +232,13 @@ class LoadPanel(QWidget):
             self.load_path(path)
 
     def _browse_directory(self) -> None:
-        path = QFileDialog.getExistingDirectory(self, "Open run directory")
+        path = QFileDialog.getExistingDirectory(self, "Open run or sequence directory")
         if path:
             self.load_path(path)
 
     def load_path(self, path: str | Path) -> None:
         target = Path(path)
+        self._reset_timeline()
         # The inspector and the rendered view are specific to the old archive.
         # Clear both before any file I/O, even if the new load fails.
         self.archive = None
@@ -236,6 +250,9 @@ class LoadPanel(QWidget):
         self.image.clear_image("No compatible view")
         self.path_label.setText(str(target))
         self.run_directory = target if target.is_dir() else target.parent
+        if target.is_dir() and (target / SEQUENCE_STATUS_NAME).is_file():
+            self._open_sequence(target)
+            return
         self._refresh_run_browse()
         archive_path = target if target.suffix == ".npz" else target / FIELDS_ARCHIVE_NAME
         if target.is_dir() and not archive_path.is_file():
@@ -251,6 +268,105 @@ class LoadPanel(QWidget):
         self.path_label.setText(str(loaded.path))
         self._populate_instruments()
         self._show_initial_view()
+
+    def _stop_playback(self) -> None:
+        self.playback_timer.stop()
+        self.play_button.setText("Play")
+
+    def _reset_timeline(self) -> None:
+        self._stop_playback()
+        self.sequence = None
+        self.timeline_slider.blockSignals(True)
+        self.timeline_slider.setRange(0, 0)
+        self.timeline_slider.setValue(0)
+        self.timeline_slider.blockSignals(False)
+        self.timeline_slider.setEnabled(False)
+        self.play_button.setEnabled(False)
+        self.frame_label.setText("Single frame")
+
+    def _open_sequence(self, directory: Path) -> None:
+        self.status.clear()
+        self.log.clear()
+        try:
+            sequence = SequenceDirectory.open(directory)
+            self.sequence = SequencePlayback(sequence)
+            self.status.setPlainText(json.dumps(sequence.status, indent=2))
+            try:
+                log_text = _read_text(directory / SEQUENCE_LOG_NAME)
+            except OSError as exc:
+                self.log.setPlainText(str(exc))
+            else:
+                self.log.setPlainText(log_text or "No sequence.log in this directory")
+            count = len(sequence.frames)
+            if not count:
+                self.frame_label.setText(f"0 / {sequence.status['n_frames']} completed")
+                self.image.clear_image("Sequence has no completed frames yet")
+                return
+            self.archive = self.sequence.seek(0)
+        except (OSError, ValueError, RuntimeError) as exc:
+            self._reset_timeline()
+            self.archive = None
+            self.image.clear_image(str(exc))
+            self.path_label.setText(str(exc))
+            return
+        self.timeline_slider.blockSignals(True)
+        self.timeline_slider.setRange(0, count - 1)
+        self.timeline_slider.setValue(0)
+        self.timeline_slider.blockSignals(False)
+        self.timeline_slider.setEnabled(count > 1)
+        self.play_button.setEnabled(count > 1)
+        self._update_sequence_label()
+        self._populate_instruments()
+        self._show_initial_view()
+
+    def _update_sequence_label(self) -> None:
+        sequence = self.sequence
+        if sequence is None:
+            return
+        self.frame_label.setText(
+            f"Frame {sequence.frame_index + 1} / {sequence.sequence.status['n_frames']} "
+            f"({len(sequence.sequence.frames)} ready)"
+        )
+        self.path_label.setText(str(self.archive.path))
+
+    def _on_timeline_changed(self, position: int) -> None:
+        if self.sequence is None or not self.sequence.sequence.frames:
+            return
+        self.last_inspection = None
+        self.inspector.clear()
+        self.archive = None
+        self.current_rgb = None
+        try:
+            self.archive = self.sequence.seek(position)
+        except (ValueError, OSError, RuntimeError) as exc:
+            self._stop_playback()
+            self.image.clear_image(str(exc))
+            self.path_label.setText(str(exc))
+            return
+        self._update_sequence_label()
+        if not self.refresh_view():
+            self._stop_playback()
+
+    def toggle_playback(self) -> None:
+        if self.playback_timer.isActive():
+            self._stop_playback()
+            return
+        if self.sequence is None or len(self.sequence.sequence.frames) < 2:
+            return
+        if self.timeline_slider.value() == self.timeline_slider.maximum():
+            self.timeline_slider.setValue(0)
+        if self.archive is None or self.current_rgb is None:
+            return
+        self.play_button.setText("Pause")
+        self.playback_timer.start()
+
+    def _advance_sequence(self) -> None:
+        if self.sequence is None or self.timeline_slider.value() >= self.timeline_slider.maximum():
+            self._stop_playback()
+            return
+        self.timeline_slider.setValue(self.timeline_slider.value() + 1)
+        if self.timeline_slider.value() >= self.timeline_slider.maximum():
+            self._stop_playback()
 
     def _show_initial_view(self) -> None:
         if not self.refresh_view():
@@ -278,12 +394,17 @@ class LoadPanel(QWidget):
         else:
             self.log.setPlainText(log_text if log_text else "No run.log in this directory")
 
+    def _view_infos(self):
+        if self.sequence is not None:
+            return self.sequence.sequence.views
+        return () if self.archive is None else list_views(self.archive)
+
     def _populate_instruments(self) -> None:
         self.instrument_combo.blockSignals(True)
         self.instrument_combo.clear()
         first_compatible = None
         if self.archive is not None:
-            for info in list_views(self.archive):
+            for info in self._view_infos():
                 label = info.title if info.compatible else f"{info.title} (unavailable)"
                 self.instrument_combo.addItem(label, info.view_id)
                 index = self.instrument_combo.count() - 1
@@ -303,7 +424,9 @@ class LoadPanel(QWidget):
         index = self.instrument_combo.findData(view_id)
         if index < 0:
             raise ValueError(f"unknown view: {view_id}")
+        self.instrument_combo.blockSignals(True)
         self.instrument_combo.setCurrentIndex(index)
+        self.instrument_combo.blockSignals(False)
         self.current_view_id = view_id
         self.refresh_view()
 
@@ -320,22 +443,16 @@ class LoadPanel(QWidget):
     def refresh_view(self) -> bool:
         if self.archive is None or not self.current_view_id:
             return False
-        params = {"nd": self.nd_value()}
-        if self.current_view_id == "human_eye":
-            params.update(_eye_params(self.archive))
         try:
-            result = render_view(self.current_view_id, self.archive, **params)
+            if self.sequence is not None:
+                rgb = self.sequence.render(self.current_view_id, nd=self.nd_value())
+            else:
+                params = {"nd": self.nd_value()}
+                if self.current_view_id == "human_eye":
+                    params.update(live_eye_params(self.archive))
+                result = render_view(self.current_view_id, self.archive, **params)
+                rgb = projection_rgb8(result)
         except _RENDER_ERRORS as exc:
-            self.current_rgb = None
-            self.image.clear_image(str(exc))
-            return False
-        if not result.compatible:
-            self.current_rgb = None
-            self.image.clear_image(result.reason or "incompatible view")
-            return False
-        try:
-            rgb = projection_rgb8(result)
-        except ValueError as exc:
             self.current_rgb = None
             self.image.clear_image(str(exc))
             return False
@@ -349,7 +466,7 @@ class LoadPanel(QWidget):
             return
         failed = self.current_view_id
         message = self.image.text()
-        for info in list_views(self.archive):
+        for info in self._view_infos():
             if not info.compatible or info.view_id == failed:
                 continue
             index = self.instrument_combo.findData(info.view_id)

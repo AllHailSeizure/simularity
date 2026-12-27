@@ -265,8 +265,10 @@ private:
 
 class PyGrmhdMedium : public GrmhdMedium {
 public:
-    PyGrmhdMedium(GrmhdPlasma plasma, py::array keepalive, bool zero_copy)
-        : GrmhdMedium(std::move(plasma)), keepalive_(std::move(keepalive)), zero_copy_(zero_copy) {}
+    PyGrmhdMedium(GrmhdPlasma plasma, py::array keepalive, bool zero_copy,
+                  std::optional<KappaSynchrotronEmission> kappa)
+        : GrmhdMedium(std::move(plasma), std::move(kappa)),
+          keepalive_(std::move(keepalive)), zero_copy_(zero_copy) {}
 
     bool primitives_zero_copy() const { return zero_copy_; }
 
@@ -313,7 +315,10 @@ std::shared_ptr<PyGrmhdMedium> make_native_grmhd_medium(
     double r_high,
     double r_low,
     double sigma_cut,
-    double gamma_electron
+    double gamma_electron,
+    std::optional<GrmhdSheathCuts> sheath,
+    std::optional<double> kappa,
+    std::optional<double> kappa_width
 ) {
     py::array keepalive = primitives;
     bool zero_copy = py::isinstance<py::array_t<double>>(primitives)
@@ -350,9 +355,15 @@ std::shared_ptr<PyGrmhdMedium> make_native_grmhd_medium(
         static_cast<const double*>(buf.ptr), n1, n2, n3, static_cast<int>(buf.shape[3])
     );
     GrmhdPlasma plasma(
-        coords, grid, geometry, mass_msun, m_unit_g, r_high, r_low, sigma_cut, gamma_electron
+        coords, grid, geometry, mass_msun, m_unit_g, r_high, r_low, sigma_cut, gamma_electron, sheath
     );
-    return std::make_shared<PyGrmhdMedium>(std::move(plasma), keepalive, zero_copy);
+    std::optional<KappaSynchrotronEmission> emission;
+    if (kappa) {
+        emission.emplace(geometry, *kappa, kappa_width.value_or(std::numeric_limits<double>::quiet_NaN()));
+    } else if (kappa_width) {
+        throw std::invalid_argument("kappa_width requires kappa emission");
+    }
+    return std::make_shared<PyGrmhdMedium>(std::move(plasma), keepalive, zero_copy, std::move(emission));
 }
 
 py::dict disc_hit_to_dict(const DiscHit& hit) {
@@ -1426,6 +1437,14 @@ PYBIND11_MODULE(_native, m) {
             py::arg("kappa_width") = py::none()
         );
 
+    py::class_<GrmhdSheathCuts>(m, "GrmhdSheathCuts")
+        .def(py::init([](double sigma_min, double sigma_max, double polar_axis_min_rad,
+                        double density_floor_factor, double energy_floor_factor) {
+            return GrmhdSheathCuts{sigma_min, sigma_max, polar_axis_min_rad,
+                                   density_floor_factor, energy_floor_factor};
+        }), py::arg("sigma_min"), py::arg("sigma_max"), py::arg("polar_axis_min_rad"),
+            py::arg("density_floor_factor"), py::arg("energy_floor_factor"));
+
     py::class_<PyGrmhdMedium, TransferMedium, std::shared_ptr<PyGrmhdMedium>>(m, "GrmhdMedium")
         .def(
             py::init([](const py::array& primitives,
@@ -1456,7 +1475,10 @@ PYBIND11_MODULE(_native, m) {
                         double r_high,
                         double r_low,
                         double sigma_cut,
-                        double gamma_electron) {
+                        double gamma_electron,
+                        std::optional<GrmhdSheathCuts> sheath,
+                        std::optional<double> kappa,
+                        std::optional<double> kappa_width) {
                 return make_native_grmhd_medium(
                     primitives,
                     system,
@@ -1486,7 +1508,10 @@ PYBIND11_MODULE(_native, m) {
                     r_high,
                     r_low,
                     sigma_cut,
-                    gamma_electron
+                    gamma_electron,
+                    sheath,
+                    kappa,
+                    kappa_width
                 );
             }),
             py::arg("primitives"),
@@ -1517,7 +1542,10 @@ PYBIND11_MODULE(_native, m) {
             py::arg("r_high"),
             py::arg("r_low"),
             py::arg("sigma_cut"),
-            py::arg("gamma_electron") = kGammaElectron
+            py::arg("gamma_electron") = kGammaElectron,
+            py::arg("sheath") = py::none(),
+            py::arg("kappa") = py::none(),
+            py::arg("kappa_width") = py::none()
         )
         .def_property_readonly("primitives_zero_copy", &PyGrmhdMedium::primitives_zero_copy)
         .def(

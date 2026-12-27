@@ -148,30 +148,67 @@ def _native_grmhd_emission(medium) -> bool:
     )
 
 
+def _native_mad_medium(medium) -> bool:
+    from simularity.transfer.grmhd.mad import MadJetSheathMedium, MadJetSheathPlasma
+    from simularity.transfer.synchrotron import KappaSynchrotronEmission, ThermalSynchrotronEmission
+
+    if type(medium) is not MadJetSheathMedium or type(medium.plasma) is not MadJetSheathPlasma:
+        return False
+    if (type(medium.emission) not in (ThermalSynchrotronEmission, KappaSynchrotronEmission)
+            or medium.emission.geometry != medium.plasma.geometry):
+        return False
+    # Mutable model instances may replace hooks without changing class. The
+    # native specialization only represents the unmodified built-in methods.
+    for obj, hooks in (
+        (medium.plasma, ("native_coordinates", "interpolated_primitives", "_sample_at_native",
+                         "_preflight_emission", "_emission_allowed", "_vacuum", "fluid_state")),
+        (medium, ("fluid_state", "coefficients")),
+        (medium.emission, ("coefficients",)),
+    ):
+        if any(name in vars(obj) for name in hooks):
+            return False
+    # Older compiled extensions lack the actual sheath selection. Never use
+    # their ordinary thermal GRMHD specialization for this model.
+    return native_grmhd_available() and hasattr(native_module(), "GrmhdSheathCuts")
+
+
 def grmhd_custom_emission(medium) -> bool:
     """Whether a Python GRMHD fluid or emission model needs reference transfer."""
     from simularity.transfer.grmhd.medium import GrmhdMedium, GrmhdPlasma
 
-    return isinstance(medium, GrmhdMedium) and (
-        type(medium) is not GrmhdMedium
-        or type(medium.plasma) is not GrmhdPlasma
-        or not _native_grmhd_emission(medium)
-    )
+    if not isinstance(medium, GrmhdMedium):
+        return False
+    if _native_mad_medium(medium):
+        return False
+    return (type(medium) is not GrmhdMedium or type(medium.plasma) is not GrmhdPlasma
+            or not _native_grmhd_emission(medium))
 
 
 def native_grmhd_medium(medium):
     from simularity.transfer.grmhd.medium import GrmhdMedium, GrmhdPlasma
 
-    if type(medium) is not GrmhdMedium or type(medium.plasma) is not GrmhdPlasma:
-        raise ValueError("custom GRMHD plasma or medium requires Python transfer")
-    if not _native_grmhd_emission(medium):
-        raise ValueError("custom GRMHD electron distribution requires Python transfer")
+    from simularity.transfer.synchrotron import KappaSynchrotronEmission
+
+    mad = _native_mad_medium(medium)
+    if not mad:
+        if type(medium) is not GrmhdMedium or type(medium.plasma) is not GrmhdPlasma:
+            raise ValueError("custom GRMHD plasma or medium requires Python transfer")
+        if not _native_grmhd_emission(medium):
+            raise ValueError("custom GRMHD electron distribution requires Python transfer")
     native = native_module()
     plasma = medium.plasma
     dump = plasma.dump
     coords = dump.coords
     geometry = native.Geometry(plasma.geometry.M, plasma.geometry.a, plasma.geometry.charge)
     primitives = dump.primitives
+    options = {}
+    if mad:
+        options["sheath"] = native.GrmhdSheathCuts(
+            plasma.sigma_min, plasma.sigma_max, plasma.polar_axis_min_rad,
+            plasma.density_floor_factor, plasma.energy_floor_factor,
+        )
+        if type(medium.emission) is KappaSynchrotronEmission:
+            options.update(kappa=medium.emission.kappa, kappa_width=medium.emission.kappa_width)
     return native.GrmhdMedium(
         primitives,
         coords.system,
@@ -202,6 +239,7 @@ def native_grmhd_medium(medium):
         float(plasma.r_low),
         float(plasma.sigma_cut),
         float(plasma.gamma_electron),
+        **options,
     )
 
 
@@ -218,6 +256,8 @@ def native_medium(medium):
         and _native_riaf_emission(medium)
     ):
         return native_riaf_medium(medium)
+    if _native_mad_medium(medium):
+        return native_grmhd_medium(medium)
     if (
         type(medium) is GrmhdMedium
         and type(medium.plasma) is GrmhdPlasma
