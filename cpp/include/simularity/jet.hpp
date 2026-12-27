@@ -38,6 +38,7 @@ public:
     FluidState fluid_state(double x, double y, double z) const override;
     TransferCoefficients coefficients(const FluidState& fluid, const Vec4& k_cov, double nu_hz) const override;
     std::optional<double> r_max() const override { return plasma_.r_max; }
+    const Geometry& geometry() const { return plasma_.geometry; }
 private:
     ParabolicJetPlasma plasma_;
     KappaSynchrotronEmission emission_;

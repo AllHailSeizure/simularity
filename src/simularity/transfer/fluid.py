@@ -86,3 +86,25 @@ class EmissionModel(Protocol):
         self, fluid: FluidState, k_cov: np.ndarray, nu_hz: float
     ) -> TransferCoefficients:
         """Comoving ``(j_ν, α_ν)`` at the fluid-frame frequency ``ν`` in Hz."""
+
+
+def require_transfer_geometry(geometry, medium, observer=None) -> None:
+    """Reject inconsistent documented spacetime metadata before tracing.
+
+    Custom geometry-free evaluators remain supported. Built-in geometries
+    are compared by their values rather than object identity.
+    """
+    from simularity.ks.geometry import Geometry
+    from simularity.transfer.gold2020 import GoldAnalyticMedium
+
+    if observer is not None and observer.geometry != geometry:
+        raise ValueError("transfer observer and propagation geometry must match")
+    if isinstance(medium, GoldAnalyticMedium) and medium.geometry() != geometry:
+        raise ValueError("transfer medium and propagation geometry must match")
+    for component in (
+        medium, getattr(medium, "plasma", None),
+        getattr(medium, "emission", None), getattr(medium, "_emission", None),
+    ):
+        declared = getattr(component, "geometry", None)
+        if isinstance(declared, Geometry) and declared != geometry:
+            raise ValueError("transfer medium or emission and propagation geometry must match")

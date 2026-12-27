@@ -3,6 +3,10 @@
 #include "simularity/batch.hpp"
 #include "simularity/constants.hpp"
 #include "simularity/dop853.hpp"
+#include "simularity/gold2020.hpp"
+#include "simularity/grmhd.hpp"
+#include "simularity/jet.hpp"
+#include "simularity/riaf.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +15,32 @@
 
 namespace simularity {
 namespace {
+
+void require_transfer_geometry(const Geometry& geometry, const TransferMedium& medium) {
+    const auto require_match = [&geometry](const Geometry& declared) {
+        if (geometry.M != declared.M || geometry.a != declared.a ||
+            geometry.charge != declared.charge) {
+            throw std::invalid_argument("transfer medium or emission and propagation geometry must match");
+        }
+    };
+    if (const auto* gold = dynamic_cast<const GoldAnalyticMedium*>(&medium)) {
+        require_match(gold->spec.geometry());
+    } else if (const auto* riaf = dynamic_cast<const RiafMedium*>(&medium)) {
+        require_match(riaf->plasma.geometry);
+        require_match(riaf->emission.geometry);
+        if (riaf->kappa_emission) {
+            require_match(riaf->kappa_emission->geometry);
+        }
+    } else if (const auto* grmhd = dynamic_cast<const GrmhdMedium*>(&medium)) {
+        require_match(grmhd->plasma.geometry);
+        require_match(grmhd->emission.geometry);
+        if (grmhd->kappa_emission) {
+            require_match(grmhd->kappa_emission->geometry);
+        }
+    } else if (const auto* jet = dynamic_cast<const ParabolicJetMedium*>(&medium)) {
+        require_match(jet->geometry());
+    }
+}
 
 void require_finite(double value, const char* message) {
     if (!std::isfinite(value)) {
@@ -240,6 +270,7 @@ RayTransferResult integrate_ray(
     const TransferMedium& medium,
     const TransferOptions& options
 ) {
+    require_transfer_geometry(geometry, medium);
     require_finite(options.r_g_cm, "transfer parameters must be finite");
     require_finite(options.nu_obs_hz, "transfer parameters must be finite");
     require_finite(options.r_obs, "transfer parameters must be finite");
@@ -499,6 +530,7 @@ TransferBatchResult integrate_camera_batch(
     const TransferOptions& options,
     int workers
 ) {
+    require_transfer_geometry(observer.geometry, medium);
     require_workers(workers);
     TransferBatchResult result;
     result.intensity_nu.assign(pixels.size(), 0.0);

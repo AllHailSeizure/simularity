@@ -29,6 +29,7 @@ from simularity.transfer.backend import (
     require_backend,
     resolve_grmhd_backend,
 )
+from simularity.transfer.fluid import require_transfer_geometry
 from simularity.transfer.gold2020 import (
     GOLD_CAMERA_RADIUS_M,
     GOLD_FAR_CAMERA_RADIUS_M,
@@ -205,6 +206,7 @@ def render_medium_image(
     n_sub: int = 1,
 ) -> TransferImage:
     """Render Stokes I and integrate ``F_ν = Σ I_ν ΔΩ``."""
+    require_transfer_geometry(observer.geometry, medium, observer)
     if distance_cm <= 0.0:
         raise ValueError("distance must be positive")
     if type(n_sub) is not int or n_sub < 1:
