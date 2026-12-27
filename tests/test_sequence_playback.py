@@ -2,6 +2,7 @@
 
 import json
 import os
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
@@ -156,3 +157,45 @@ def test_missing_ffmpeg_errors_before_writing(volume_sequence, tmp_path, monkeyp
         assemble_sequence(volume_sequence, tmp_path / "png", view_id="specific_intensity",
                           video=tmp_path / "movie.webm")
     assert not (tmp_path / "png").exists()
+
+
+def test_sequence_metadata_survives_transient_atomic_replacement_lock(volume_sequence, monkeypatch):
+    status = volume_sequence / "sequence_status.json"
+    read_text = Path.read_text
+    attempts = 0
+
+    def flaky(path, *args, **kwargs):
+        nonlocal attempts
+        if path == status:
+            attempts += 1
+            if attempts == 1:
+                raise PermissionError("simulated Windows replacement lock")
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", flaky)
+    assert len(SequenceDirectory.open(volume_sequence).frames) == 2
+    assert attempts == 2
+
+
+def test_real_sequence_cli_to_png_assembly(tmp_path):
+    from simularity.sequence import dumps_sequence, frame_from_bl
+
+    frames = [
+        frame_from_bl(spin=spin, disc={"enabled": True, "r_out": 20.0})
+        for spin in (0.0, 0.8)
+    ]
+    config = tmp_path / "sequence.json"
+    config.write_text(dumps_sequence({"schema_version": 1, "frames": frames}), encoding="utf-8")
+    directory = tmp_path / "run"
+    assert main(["sequence", "--config", str(config), "--output-dir", str(directory),
+                 "--size", "2", "--backend", "python"]) == 0
+    output = tmp_path / "png"
+    assert main(["assemble", "--sequence-dir", str(directory), "--output-dir", str(output),
+                 "--view", "human_eye", "--nd", "2", "--exposure", "0.5"]) == 0
+    playback = SequencePlayback(SequenceDirectory.open(directory))
+    assert playback.sequence.complete and len(playback.sequence.frames) == 2
+    for position in (0, 1):
+        playback.seek(position)
+        expected = playback.render("human_eye", nd=2.0, exposure=0.5)
+        with Image.open(output / f"frame_{position:05d}.png") as png:
+            np.testing.assert_array_equal(np.asarray(png), expected)

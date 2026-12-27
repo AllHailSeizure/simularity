@@ -68,6 +68,38 @@ def _parser():
     physics.add_argument(
         "--disc", action=argparse.BooleanOptionalAction, help="enable thin-disc tracing (default: off)"
     )
+    sequence = commands.add_parser(
+        "sequence", help="trace a Kerr-Schild sequence and save per-frame archives"
+    )
+    sequence.add_argument(
+        "--config", type=Path, required=True, help="pure Kerr-Schild sequence JSON document"
+    )
+    sequence.add_argument(
+        "--output-dir", type=Path, help="sequence output directory (default: working directory)"
+    )
+    sequence_settings = sequence.add_argument_group("render settings")
+    sequence_settings.argument_default = argparse.SUPPRESS
+    sequence_settings.add_argument(
+        "--size", type=int, required=True, help="square frame width in pixels (required)"
+    )
+    sequence_defaults = {
+        "fov": 60.0, "yaw": 0.0, "backend": "cpp",
+        "rtol": VALIDATION_RTOL, "atol": VALIDATION_ATOL, "workers": 1,
+    }
+    for key, value_type, help_text, options in (
+        ("fov", float, "horizontal field of view in degrees", {}),
+        ("yaw", float, "turn from inward toward +e_phi in degrees", {}),
+        ("backend", str, "integration backend", {"choices": BACKENDS}),
+        ("rtol", float, "relative solver tolerance", {}),
+        ("atol", float, "absolute solver tolerance", {}),
+        ("workers", int, "native worker count", {}),
+    ):
+        sequence_settings.add_argument(
+            "--" + key.replace("_", "-"),
+            type=value_type,
+            **options,
+            help=f"{help_text} (default: {sequence_defaults[key]})",
+        )
     assemble = commands.add_parser("assemble", help="export a completed sequence as PNG frames")
     assemble.add_argument("--sequence-dir", type=Path, required=True, help="completed sequence directory")
     assemble.add_argument("--output-dir", type=Path, default=Path.cwd() / "sequence_frames",
@@ -82,7 +114,7 @@ def _parser():
         "path",
         nargs="?",
         type=Path,
-        help="finished .npz archive or run output directory",
+        help="finished .npz archive or run/sequence output directory",
     )
     return parser
 
@@ -195,10 +227,20 @@ def _run(config, directory):
     finalize_tracked_run(directory)
 
 
+def _sequence(config_path, directory, overrides):
+    from simularity.sequence.runner import run_sequence
+    from simularity.sequence.schema import SequenceError
+
+    if config_path is None:
+        raise SequenceError("sequence --config is required")
+    run_sequence(config_path, directory, render_settings=overrides)
+
+
 def main(argv=None):
     parser = _parser()
     parsed = parser.parse_args(argv)
-    if parsed.command == "assemble":
+    command = parsed.command
+    if command == "assemble":
         from simularity.viewer.sequence import assemble_sequence
         try:
             paths = assemble_sequence(
@@ -221,9 +263,13 @@ def main(argv=None):
     directory = args.pop("output_dir")
     output = directory if directory is not None else Path.cwd()
     try:
-        _run(_resolve(config_path, args), output)
+        if command == "sequence":
+            _sequence(config_path, output, args)
+        else:
+            _run(_resolve(config_path, args), output)
     except (ValueError, OSError, ImportError, RuntimeError, OverflowError) as exc:
-        mark_run_failed(output, str(exc))
+        if command == "run":
+            mark_run_failed(output, str(exc))
         parser.error(str(exc))
     return 0
 

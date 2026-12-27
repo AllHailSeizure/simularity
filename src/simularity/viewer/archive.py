@@ -12,6 +12,8 @@ from simularity.bl.geodesic.camera import pinhole_xy
 from simularity.bl.observer.observer import Event
 from simularity.ks.camera import CartesianObserver, pinhole_view
 from simularity.manifest import LoadedArchive, ManifestError, load_archive
+from simularity.sequence.runner import camera_from_frame
+from simularity.sequence.schema import FRAME_KEYS
 
 def as_archive(archive: LoadedArchive | str | Path) -> LoadedArchive:
     """Return a loaded archive, reading a path when needed."""
@@ -49,8 +51,18 @@ def config_fov_rad(config: Mapping[str, Any]) -> float:
     return math.radians(fov)
 
 
+def is_sequence_frame(config: Mapping[str, Any]) -> bool:
+    """Identify the pure-KS per-frame sequence config format."""
+    return "frame_index" in config or ("scene" in config and "u_ks" in config)
+
+
 def camera_from_config(config: Mapping[str, Any]) -> CartesianObserver:
     """Rebuild the Cartesian camera stored in ``config_json``."""
+    if is_sequence_frame(config):
+        try:
+            return camera_from_frame({key: config[key] for key in FRAME_KEYS})
+        except (KeyError, ValueError, RuntimeError) as exc:
+            raise ManifestError(f"invalid stored KS sequence camera: {exc}") from exc
     required = ("spin", "r", "theta", "phi")
     missing = [key for key in required if key not in config]
     if missing:

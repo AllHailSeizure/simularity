@@ -21,6 +21,7 @@ import numpy as np
 from PIL import Image
 
 from simularity.instruments.eye.nd import resolve_nd
+from simularity.launcher import _read_text_with_retry
 from simularity.manifest import (
     CONFIG_SIDECAR_NAME, FIELDS_ARCHIVE_NAME, LoadedArchive, ManifestError, load_archive,
 )
@@ -53,7 +54,7 @@ class SequencePlaybackError(ValueError):
 
 def _read_json(path: Path) -> dict:
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(_read_text_with_retry(path))
     except (OSError, ValueError) as exc:
         raise SequencePlaybackError(f"cannot read sequence metadata: {path.name}") from exc
     if not isinstance(payload, dict) or type(payload.get("schema_version")) is not int or payload["schema_version"] != 1:
