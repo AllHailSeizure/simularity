@@ -42,7 +42,6 @@ from simularity.sky.provenance import sha256_file
 from simularity.sky.photometry import flux_from_magnitude
 from simularity.sky.project import (
     einstein_radius,
-    image_plane_angles,
     integrate_intensity,
     observed_omega_grid,
     pinhole_corner_directions,
@@ -52,7 +51,7 @@ from simularity.sky.project import (
     quad_solid_angle_grid,
     spherical_quad_area,
     unlensed_corner_sky,
-    weak_field_corner_sky,
+    project_weak_field_stars,
 )
 from simularity.sky.schema import StarCatalog, empty_stars
 from simularity.sky.shift import (
@@ -238,21 +237,20 @@ def test_schwarzschild_einstein_ring_and_point_source_magnification():
     size = 65
     fov = 6.0 * theta_e
     omega = quad_solid_angle_grid(pinhole_corner_directions(size, fov))
-    corners = weak_field_corner_sky(size, fov, mass, distance)
     source = np.array([[1.0, 0.0, 0.0]])
-    intensity = project_stars_quads(source, np.array([1.0]), corners, omega)
-    xx, yy = image_plane_angles(size, fov)
-    radius = np.hypot(xx, yy)
-    ring = intensity > 0.2 * intensity.max()
-    assert np.any(ring)
-    assert float(np.median(radius[ring])) == pytest.approx(theta_e, rel=0.12)
+    with pytest.raises(ValueError, match="aligned Einstein-ring"):
+        project_weak_field_stars(source, np.array([1.0]), omega, fov, mass, distance)
+    with pytest.raises(ValueError, match="aligned Einstein-ring"):
+        point_source_magnification(0.)
 
     for u in (0.4, 1.0, 2.0):
         beta = u * theta_e
         source_u = np.array([[math.cos(beta), math.sin(beta), 0.0]])
-        image = project_stars_quads(source_u, np.array([1.0]), corners, omega)
+        image = project_weak_field_stars(source_u, np.array([1.0]), omega, fov, mass, distance)
         recovered = integrate_intensity(image, omega)
-        assert recovered == pytest.approx(point_source_magnification(u), rel=0.15)
+        # Planar small-angle magnification has corrections O(theta_E^2) to
+        # the exact angular-map solid-angle Jacobian used by the renderer.
+        assert recovered == pytest.approx(point_source_magnification(u), rel=0.01)
 
 
 def test_static_and_boosted_g_sky_and_aberration():

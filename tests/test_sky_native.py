@@ -16,7 +16,6 @@ from simularity.sky.project import (
     observed_omega_grid,
     project_stars_quads,
     unlensed_corner_sky,
-    weak_field_corner_sky,
 )
 from simularity.sky.render import render_physical_sky
 from simularity.sky.shift import (
@@ -110,15 +109,6 @@ def test_star_quad_projection_parity():
         integrate_intensity(python, omega), rel=1e-10
     )
 
-    lensed = weak_field_corner_sky(17, 6.0 * math.sqrt(4.0 / 400.0), 1.0, 400.0)
-    omega_lens = observed_omega_grid(17, 6.0 * math.sqrt(4.0 / 400.0))
-    source = np.array([[1.0, 0.0, 0.0]])
-    python_ring = project_stars_quads(source, np.array([1.0]), lensed, omega_lens, backend="python")
-    cpp_ring = project_stars_quads(source, np.array([1.0]), lensed, omega_lens, backend="cpp")
-    np.testing.assert_allclose(cpp_ring, python_ring, rtol=1e-10, atol=1e-12)
-    python_peak = np.unravel_index(np.argmax(python_ring), python_ring.shape)
-    cpp_peak = np.unravel_index(np.argmax(cpp_ring), cpp_ring.shape)
-    assert cpp_peak == python_peak
 
 
 def test_physical_sky_render_parity_small_grid():
@@ -173,7 +163,9 @@ def test_weak_field_render_keeps_requested_camera_frame(backend, theta_o, phi_o)
 
 def test_weak_field_star_xyz_preserves_lens_magnification():
     sky = synthetic_marker_map(180.0, 0.0, width=32, height=16, peak=0.0, background=0.0)
-    source = np.array([[-1.0, 0.0, 0.0]])
+    # Offset from the point-source caustic; exact alignment has infinite
+    # point-source magnification and is rejected by the branch projector.
+    source = np.array([[-math.cos(.04), math.sin(.04), 0.0]])
     flux = np.array([1.0])
     fov = 6.0 * math.sqrt(4.0 / 400.0)
     unlensed = render_physical_sky(
