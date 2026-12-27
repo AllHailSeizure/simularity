@@ -45,7 +45,21 @@ from simularity.ks.benchmark import (
 )
 
 
-def test_cpp_core_time_is_not_wall_times_requested_workers():
+@pytest.mark.parametrize("cpu_delta", [0.0, 0.125])
+def test_cpp_core_time_is_not_wall_times_requested_workers(monkeypatch, cpu_delta):
+    from types import SimpleNamespace
+    from simularity.ks import benchmark
+
+    # The 2x2 render can fit within one Windows process accounting tick,
+    # legitimately measuring zero CPU seconds. Exercise both measured
+    # values deterministically without changing production timing or
+    # multiplying the measured wall interval by requested workers.
+    wall_samples = iter((100.0, 100.25))
+    cpu_samples = iter((20.0, 20.0 + cpu_delta))
+    monkeypatch.setattr(benchmark, "time", SimpleNamespace(
+        perf_counter=lambda: next(wall_samples),
+        process_time=lambda: next(cpu_samples),
+    ))
     size = 2
     workers = 16
     assert workers > size * size
@@ -63,7 +77,8 @@ def test_cpp_core_time_is_not_wall_times_requested_workers():
         backend="cpp",
     )
     inflated = frame["wall_seconds"] * workers
-    assert frame["core_seconds"] > 0.0
+    assert frame["wall_seconds"] == pytest.approx(0.25)
+    assert frame["core_seconds"] == pytest.approx(cpu_delta)
     assert frame["core_seconds"] < inflated
     assert frame["core_hours"] == pytest.approx(frame["core_seconds"] / 3600.0)
 
@@ -80,6 +95,9 @@ def test_cpp_benchmark_preserves_native_integration_counts():
     assert frame["n_escaped"] > 0
     assert frame["n_steps"] > 0
     assert frame["n_eval"] > 0
+    assert frame["wall_seconds"] > 0.0
+    assert frame["core_seconds"] >= 0.0
+    assert frame["core_hours"] == pytest.approx(frame["core_seconds"] / 3600.0)
 
     camera = configuration_camera(cfg)
     directions = np.empty((size * size, 3), dtype=float)
@@ -422,11 +440,12 @@ def test_fast_cli_writes_reports_from_measured_payload(tmp_path):
     markdown = tmp_path / "m3_timing.md"
     json_path = tmp_path / "m3_timing.json"
     write_reports(payload, markdown, json_path)
-    text = markdown.read_text()
-    data = json.loads(json_path.read_text())
+    text = markdown.read_text(encoding="utf-8")
+    data = json.loads(json_path.read_text(encoding="utf-8"))
     assert data["hardware"]["workers"] == 1
     assert data["hardware"]["cache_state"]
     assert data["projection"]["gate"]["ran_full_two_pass_1024"] is False
+    assert "≤" in text
     assert "Historical Boyer–Lindquist budget" in text
     assert "python3 -m simularity.ks.benchmark" in text
     assert payload["matched"]["configs"]

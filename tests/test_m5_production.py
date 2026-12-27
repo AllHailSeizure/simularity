@@ -163,7 +163,8 @@ def test_write_markdown_includes_validation_table(tmp_path):
     }
     path = tmp_path / "m5_thin_disc.md"
     write_markdown(payload, path, tmp_path)
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
+    assert "α" in text
     assert "Thin-disc display suite" in text
     assert "Validation summary" in text
     assert "backend=\"cpp\"" in text
