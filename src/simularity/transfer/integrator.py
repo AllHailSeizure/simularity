@@ -40,6 +40,9 @@ from simularity.transfer.units import affine_step_cgs
 DEFAULT_TAU_CUT = 25.0
 DEFAULT_RTOL = 1e-8
 DEFAULT_ATOL = 1e-10
+# Relative midpoint vs composite-midpoint opacity estimate used only once
+# a subinterval is predicted to reach the optical-depth cutoff.
+CUTOFF_QUADRATURE_RTOL = 1e-4
 
 
 @dataclass(frozen=True)
@@ -139,7 +142,7 @@ def integrate_constant_slab(
 
 def _max_step(geometry: Geometry, state: np.ndarray) -> float:
     radius = kerr_radius_of(geometry, state)
-    mass = max(geometry.M, 1.0)
+    mass = geometry.M if geometry.M > 0.0 else 1.0
     if geometry.flat:
         return 0.5 * max(radius, 1.0)
     gap = radius - geometry.outer_horizon()
@@ -205,42 +208,18 @@ def _has_escaped(
     return radius > start_radius + 1e-6 or radius >= r_escape
 
 
-def _escape_fraction(
-    geometry: Geometry,
-    start: np.ndarray,
-    end: np.ndarray,
-    r_escape: float,
-) -> float:
-    """Fraction of a linear substep at which the ray first reaches ``r_escape``."""
-    if _radius(geometry, start) >= r_escape:
-        return 0.0
-    lo = 0.0
-    hi = 1.0
-    for _ in range(40):
-        mid = 0.5 * (lo + hi)
-        sample = (1.0 - mid) * start + mid * end
-        if _radius(geometry, sample) >= r_escape:
-            hi = mid
-        else:
-            lo = mid
-    return hi
+def _boundary_time(geometry, dense, start, end, radius, *, inward):
+    """Locate the first bracketed radial crossing on the accepted interpolant."""
+    def crossed(t):
+        r = _radius(geometry, dense(t))
+        return r <= radius if inward else r >= radius
 
-
-def _inner_fraction(
-    geometry: Geometry,
-    start: np.ndarray,
-    end: np.ndarray,
-    r_stop: float,
-) -> float:
-    """Fraction of a linear substep at which the ray first reaches ``r_stop``."""
-    if _radius(geometry, start) <= r_stop:
-        return 0.0
-    lo = 0.0
-    hi = 1.0
-    for _ in range(40):
+    if crossed(start):
+        return start
+    lo, hi = start, end
+    for _ in range(48):
         mid = 0.5 * (lo + hi)
-        sample = (1.0 - mid) * start + mid * end
-        if _radius(geometry, sample) <= r_stop:
+        if crossed(mid):
             hi = mid
         else:
             lo = mid
@@ -359,11 +338,12 @@ def integrate_ray(
     stop = "affine_limit"
     rhs = _rhs_backward(geometry)
     start_radius = r_min
+    mass_geom = geometry.M if geometry.M > 0.0 else 1.0
 
     while lam < lam_max - 1e-15:
         radius = kerr_radius_of(geometry, state)
         r_min = min(r_min, radius)
-        if radius < start_radius - 1e-6 * max(geometry.M, 1.0):
+        if radius < start_radius - 1e-6 * mass_geom:
             seen_inside = True
         if not geometry.flat and radius <= r_stop:
             stop = "capture"
@@ -383,7 +363,12 @@ def integrate_ray(
             break
 
         chunk = _max_step(geometry, state)
-        t_end = min(lam_max, lam + max(chunk, 1e-6))
+        t_end = min(lam_max, lam + chunk)
+        def capture_event(_t, y):
+            return _radius(geometry, y) - r_stop
+
+        capture_event.terminal = True
+        capture_event.direction = -1
         solution = solve_ivp(
             rhs,
             (lam, t_end),
@@ -393,23 +378,10 @@ def integrate_ray(
             atol=atol,
             dense_output=True,
             max_step=chunk,
+            events=None if geometry.flat else capture_event,
         )
-        if solution.status < 0 or solution.y.size == 0:
-            # Backward Kerr–Schild momenta diverge as a captured ray approaches
-            # r₊. Classify capture only from the last valid solver state, and
-            # only when that state already sits on the published horizon gap.
-            # An earlier close approach must not hide a later failure.
-            last_state = state
-            if solution.y.size:
-                last_state = np.asarray(solution.y[:, -1], dtype=float)
-            last_radius = kerr_radius_of(geometry, last_state)
-            if (
-                not geometry.flat
-                and last_radius <= r_stop + 1.0e-3 * max(geometry.M, 1.0)
-            ):
-                stop = "capture"
-            else:
-                stop = "solver_failure"
+        if solution.y.size == 0:
+            stop = "solver_failure"
             break
         t_samples = solution.t
         for index in range(len(t_samples) - 1):
@@ -417,66 +389,111 @@ def integrate_ray(
             t1 = float(t_samples[index + 1])
             if t1 <= t0:
                 continue
-            y0 = solution.y[:, index]
-            y1 = solution.y[:, index + 1]
+            dense = solution.sol
             for sub in range(n_sub):
-                a = sub / n_sub
-                b = (sub + 1) / n_sub
-                sa = (1.0 - a) * y0 + a * y1
-                sb = (1.0 - b) * y0 + b * y1
-                dlam_geom = (b - a) * (t1 - t0)
-                lam_end = t0 + b * (t1 - t0)
+                lam_start = t0 + sub / n_sub * (t1 - t0)
+                lam_end = t0 + (sub + 1) / n_sub * (t1 - t0)
+                sb = dense(lam_end)
                 r_end = _radius(geometry, sb)
                 captured = (not geometry.flat) and r_end <= r_stop
                 if captured:
-                    frac = _inner_fraction(geometry, sa, sb, r_stop)
-                    sb = (1.0 - frac) * sa + frac * sb
-                    dlam_geom *= frac
-                    lam_end = t0 + (a + frac * (b - a)) * (t1 - t0)
+                    lam_end = _boundary_time(geometry, dense, lam_start, lam_end, r_stop,
+                                             inward=True)
+                    sb = dense(lam_end)
                     r_end = _radius(geometry, sb)
                 seen_end = seen_inside or (
-                    r_end < start_radius - 1e-6 * max(geometry.M, 1.0)
+                    r_end < start_radius - 1e-6 * mass_geom
                 )
                 escaped = (not captured) and _has_escaped(
-                    geometry,
-                    sb,
-                    lam=lam_end,
-                    r_escape=r_escape,
-                    start_radius=start_radius,
-                    seen_inside=seen_end,
+                    geometry, sb, lam=lam_end, r_escape=r_escape,
+                    start_radius=start_radius, seen_inside=seen_end,
                 )
                 if escaped:
-                    frac = _escape_fraction(geometry, sa, sb, r_escape)
-                    sb = (1.0 - frac) * sa + frac * sb
-                    dlam_geom *= frac
-                    lam_end = t0 + (a + frac * (b - a)) * (t1 - t0)
-                mid = 0.5 * (sa + sb)
-                r_mid = _radius(geometry, mid)
-                # A Cartesian chord can dip inside r_stop even after the
-                # endpoint is clipped; keep the sample on the valid side.
-                if captured and r_mid <= r_stop:
-                    mid = sa
-                    r_mid = _radius(geometry, mid)
-                if r_emit is not None and r_mid > r_emit:
-                    j_inv, alpha_inv = 0.0, 0.0
-                else:
-                    j_inv, alpha_inv, _nu = _sample_invariants(
-                        geometry, medium, mid, observer_u, nu_obs_hz
-                    )
-                dlam_phys = affine_step_cgs(
-                    dlam_geom,
-                    r_g_cm=r_g_cm,
+                    lam_end = _boundary_time(geometry, dense, lam_start, lam_end, r_escape,
+                                             inward=False)
+                    sb = dense(lam_end)
+                # Recompute coefficients on the *retained* interval whenever
+                # a trial midpoint predicts an optical-depth cutoff. If the
+                # opacity falls after shortening, continue over the remainder.
+                physical_per_geom = affine_step_cgs(
+                    1.0, r_g_cm=r_g_cm,
                     geometric_mass=geometry.M if geometry.M > 0.0 else 1.0,
                     nu_unit_hz=nu_obs_hz,
                 )
-                dlam_phys = _clip_step_to_cutoff(tau, alpha_inv, dlam_phys, tau_cut)
-                intensity, tau = accumulate_invariant_step(
-                    intensity, tau, j_inv, alpha_inv, dlam_phys
-                )
-                n_steps += 1
+                def sample_at(t):
+                    mid = dense(t)
+                    if r_emit is not None and _radius(geometry, mid) > r_emit:
+                        return 0.0, 0.0
+                    j_inv, alpha_inv, _nu = _sample_invariants(
+                        geometry, medium, mid, observer_u, nu_obs_hz
+                    )
+                    return j_inv, alpha_inv
+
+                cursor = lam_start
+                refining = False
+                step_limit = math.inf
+                while cursor < lam_end and tau < tau_cut:
+                    full_step = (lam_end - cursor) * physical_per_geom
+                    step = min(full_step, step_limit)
+                    clipped_before = False
+                    for _ in range(64):
+                        midpoint = cursor + 0.5 * (step / physical_per_geom)
+                        j_inv, alpha_inv = sample_at(midpoint)
+                        clipped = _clip_step_to_cutoff(tau, alpha_inv, step, tau_cut)
+                        if clipped < step and step - clipped > 1e-12 * step:
+                            refining = True
+                            if r_emit is not None and _radius(geometry, dense(cursor)) > r_emit:
+                                # Locate entry to the known emitter instead
+                                # of repeatedly taking microscopic vacuum steps.
+                                cursor = _boundary_time(geometry, dense, cursor, midpoint,
+                                                        r_emit, inward=True)
+                                n_steps += 1
+                                break
+                            # The first estimate also handles constant-opacity
+                            # slabs exactly. If a further resampled estimate
+                            # contracts slowly, make geometric progress instead
+                            # of exhausting fixed-point iterations near a root.
+                            step = min(clipped, 0.5 * step) if clipped_before else clipped
+                            clipped_before = True
+                            continue
+                        if refining and step > 0.0:
+                            # Check the opacity integral on the retained
+                            # interval. A cutoff found by clipping a coarse
+                            # midpoint alone can be badly biased for gradients.
+                            quarter = 0.25 * (step / physical_per_geom)
+                            _, a_left = sample_at(cursor + quarter)
+                            _, a_right = sample_at(cursor + 3.0 * quarter)
+                            average = 0.5 * a_left + 0.5 * a_right
+                            if abs(average - alpha_inv) > CUTOFF_QUADRATURE_RTOL * max(
+                                average, alpha_inv
+                            ):
+                                step *= 0.5
+                                continue
+                        intensity, tau = accumulate_invariant_step(
+                            intensity, tau, j_inv, alpha_inv, clipped
+                        )
+                        if clipped < step:
+                            tau = tau_cut
+                        next_cursor = min(lam_end, cursor + clipped / physical_per_geom)
+                        if step == full_step and clipped >= step:
+                            next_cursor = lam_end
+                        if tau_cut - tau <= 8 * math.ulp(tau_cut):
+                            tau = tau_cut
+                        if next_cursor <= cursor and tau < tau_cut:
+                            raise RuntimeError("optical-depth cutoff cannot be resolved")
+                        cursor = next_cursor
+                        n_steps += 1
+                        if refining:
+                            step_limit = 2.0 * step
+                        break
+                    else:
+                        raise RuntimeError("optical-depth cutoff did not converge")
+                if tau >= tau_cut:
+                    lam_end = cursor
+                    sb = dense(lam_end)
                 r_here = _radius(geometry, sb)
                 r_min = min(r_min, r_here)
-                if r_here < start_radius - 1e-6 * max(geometry.M, 1.0):
+                if r_here < start_radius - 1e-6 * mass_geom:
                     seen_inside = True
                 if tau >= tau_cut:
                     stop = "tau_cut"
@@ -499,6 +516,12 @@ def integrate_ray(
         else:
             state = np.array(solution.y[:, -1], dtype=float)
             lam = float(solution.t[-1])
+            if solution.status == 1:
+                stop = "capture"
+                break
+            if solution.status < 0:
+                stop = "solver_failure"
+                break
             continue
         break
     else:
