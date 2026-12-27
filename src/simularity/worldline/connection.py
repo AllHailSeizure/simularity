@@ -79,7 +79,17 @@ def _local_geometric_length(geometry: Geometry, x: float, y: float, z: float) ->
 
 
 def _finite_difference_step(geometry: Geometry, x: float, y: float, z: float) -> float:
-    return 1.0e-5 * _local_geometric_length(geometry, x, y, z)
+    h = 1.0e-5 * _local_geometric_length(geometry, x, y, z)
+    # The mass/coordinate scale is not the connection's local variation
+    # scale close to the ring. In the equatorial plane at small r, the
+    # Cartesian distance to the ring is ~r**2/(2*abs(a)), not r.
+    # The central stencil has O(h**2) truncation error, so cap its default
+    # spacing at a small fraction of that distance. This also handles the
+    # Schwarzschild origin (the zero-radius ring).
+    ring_distance = math.hypot(math.hypot(x, y) - abs(geometry.a), z)
+    if ring_distance > 0.0:
+        h = min(h, 3.0e-4 * ring_distance)
+    return h
 
 
 def _connection_is_regular(geometry: Geometry, x: float, y: float, z: float) -> bool:
@@ -108,6 +118,11 @@ def _christoffel_derivative(
     gamma0: np.ndarray,
 ) -> np.ndarray:
     """``∂_axis Γ`` with a stencil that stays off the singular Kerr disk."""
+    # On the positive-r chart, crossing the interior disk by varying z
+    # is not a regular central stencil, even if neither endpoint is on
+    # the disk itself. Keep both endpoints on the same side.
+    if axis == 2 and z != 0.0 and math.hypot(x, y) <= abs(geometry.a):
+        step = min(step, 3.0e-4 * abs(z))
     h = float(step)
     scale = _local_geometric_length(geometry, x, y, z)
     min_step = 1.0e-12 * scale
@@ -158,7 +173,8 @@ def riemann_up(
 
     The sign convention is
     ``R^ρ_{σμν} = ∂_μ Γ^ρ_{νσ} − ∂_ν Γ^ρ_{μσ} + Γ^ρ_{μλ} Γ^λ_{νσ} − Γ^ρ_{νλ} Γ^λ_{μσ}``.
-    Finite-difference stencils shrink or switch to one-sided differences so
+    Default finite-difference steps resolve the local distance to the ring.
+    Stencils shrink or switch to one-sided differences so
     they stay off the singular disk ``r = 0``.
     """
     if geometry.flat:
