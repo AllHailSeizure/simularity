@@ -43,6 +43,7 @@ from simularity.sequence.schema import (
     GRMHD_CALIBRATION_KEYS,
     SequenceError,
     parse_sequence_json,
+    resolve_scene_paths,
     validate_sequence,
 )
 from simularity.sequence.state import check_tetrad_orthonormal, scene_geometry
@@ -124,11 +125,9 @@ def load_sequence_config(path: str | Path) -> dict[str, Any]:
 
 
 def resolve_sequence_paths(document: dict[str, Any], *, base: Path) -> dict[str, Any]:
-    """Make dump paths absolute before relocating a sequence to its output directory."""
+    """Make asset paths absolute before relocating a sequence to its output directory."""
     for frame in document["frames"]:
-        grmhd = frame["scene"].get("grmhd")
-        if grmhd is not None:
-            grmhd["path"] = str((base / grmhd["path"]).resolve())
+        frame["scene"] = resolve_scene_paths(frame["scene"], base=base)
     return document
 
 
@@ -155,7 +154,7 @@ def renderer_provenance(backend: str) -> dict[str, Any]:
         "package": "simularity",
         "version": package_version(),
         "commit": source_commit(),
-        "code": code_identity(domains=("bl", "ks", "disc", "transfer", "reference", "sequence")),
+        "code": code_identity(domains=("bl", "ks", "disc", "transfer", "reference", "sequence", "sky", "instruments")),
         "scipy": SCIPY_VERSION,
         "numpy": np.__version__,
     }
@@ -197,6 +196,10 @@ def frame_config(
     }
     if "grmhd" in frame["scene"]:
         config["grmhd_sha256"] = _dump_sha256(Path(frame["scene"]["grmhd"]["path"]))
+    if frame["scene"].get("sky"):
+        from simularity.sequence.sky import asset_identity, refinement_settings
+        config["sky_sha256"] = asset_identity(frame["scene"]["sky"])
+        config["sky_refinement"] = refinement_settings(frame["scene"]["sky"])
     return config
 
 
@@ -256,21 +259,34 @@ def frame_archive_is_valid(directory: str | Path, expected_config: Mapping[str, 
     if loaded.config != dict(expected_config):
         return False
     scene = expected_config["scene"]
-    capability = _scene_capability(scene)
-    if loaded.capabilities != (capability,):
+    capabilities = _scene_capabilities(scene)
+    if loaded.capabilities != capabilities:
         return False
-    if loaded.manifest.get("physical_scale") != _physical_scale(scene):
+    if loaded.manifest.get("physical_scale") != _physical_scale(expected_config):
         return False
     size = expected_config["size"]
-    # Required image fields are per-pixel except RGB's channel axis and
-    # the thin-disc scalar camera metadata. Native step counts are optional
-    # flattened diagnostics, not image arrays.
-    for name in required_capability_fields(capability):
-        shape = loaded.arrays[name].shape
-        expected_shape = (
-            () if name in ("fov", "camera_radius") else
-            (size, size, 3) if name == "rgb" else (size, size)
+    required = {name for capability in capabilities for name in required_capability_fields(capability)}
+    scalar_fields = {"fov", "camera_radius"}
+    xyz_fields = {"rgb", "sky_radiance_xyz"}
+    index_fields = set()
+    if "physical_sky" in capabilities:
+        from simularity.sequence.sky import (
+            SKY_GRID_FIELDS, SKY_XYZ_FIELDS, SKY_COUNT_FIELDS, SKY_INDEX_FIELDS,
         )
+        required.update((*SKY_GRID_FIELDS, *SKY_XYZ_FIELDS, *SKY_COUNT_FIELDS, *SKY_INDEX_FIELDS))
+        scalar_fields.update(SKY_COUNT_FIELDS)
+        xyz_fields.update(SKY_XYZ_FIELDS)
+        index_fields.update(SKY_INDEX_FIELDS)
+    for name in required:
+        if name not in loaded.arrays or name not in loaded.fields:
+            return False
+        shape = loaded.arrays[name].shape
+        if name in index_fields:
+            if len(shape) != 1:
+                return False
+            continue
+        expected_shape = (() if name in scalar_fields else
+                          (size, size, 3) if name in xyz_fields else (size, size))
         if shape != expected_shape:
             return False
     return True
@@ -281,13 +297,20 @@ def _disc_enabled(scene: Mapping[str, Any]) -> bool:
     return isinstance(disc, Mapping) and disc.get("enabled") is True
 
 
-def _scene_capability(scene: Mapping[str, Any]) -> str:
+def _scene_capabilities(scene: Mapping[str, Any]) -> tuple[str, ...]:
+    if scene.get("sky"):
+        from simularity.sequence.sky import CAPABILITIES
+        return CAPABILITIES
     if "grmhd" in scene:
-        return "volumetric_synchrotron"
-    return "thin_disc" if _disc_enabled(scene) else "geodesic"
+        return ("volumetric_synchrotron",)
+    return ("thin_disc",) if _disc_enabled(scene) else ("geodesic",)
 
 
-def _physical_scale(scene: Mapping[str, Any]) -> dict[str, Any] | None:
+def _physical_scale(config: Mapping[str, Any]) -> dict[str, Any] | None:
+    scene = config["scene"]
+    if scene.get("sky"):
+        from simularity.sequence.sky import physical_scale
+        return physical_scale(scene["sky"], config["sky_sha256"])
     if "grmhd" not in scene:
         return None
     grmhd = scene["grmhd"]
@@ -306,7 +329,10 @@ def _physical_scale(scene: Mapping[str, Any]) -> dict[str, Any] | None:
 
 def _require_renderable_scene(scene: Mapping[str, Any]) -> None:
     if scene.get("sky"):
-        raise SequenceError("sequence physical-sky overrides are not yet rendered")
+        if _disc_enabled(scene) or "grmhd" in scene:
+            raise SequenceError("combined physical-sky and thin-disc/GRMHD transfer is not supported")
+        from simularity.sequence.sky import asset_paths
+        asset_paths(scene["sky"])
     grmhd = scene.get("grmhd")
     if not isinstance(grmhd, Mapping):
         return
@@ -382,6 +408,9 @@ def render_frame_fields(frame: Mapping[str, Any], settings: Mapping[str, Any]) -
     options = {key: settings[key] for key in ("backend", "rtol", "atol", "workers")}
     options["yaw"] = math.radians(float(settings["yaw"]))
     scene = frame["scene"]
+    if scene.get("sky"):
+        from simularity.sequence.sky import render_sky_fields
+        return render_sky_fields(camera, scene["sky"], size, fov, options)
     if "grmhd" in scene:
         return _render_grmhd(camera, scene["grmhd"], size, fov, options), ["volumetric_synchrotron"]
     if _disc_enabled(scene):
@@ -415,7 +444,7 @@ def write_frame_archive(
     directory.mkdir(parents=True, exist_ok=True)
     config_json = json.dumps(dict(config), indent=2, allow_nan=False) + "\n"
     manifest_json = dumps_manifest(build_manifest(
-        fields, capabilities=capabilities, physical_scale=_physical_scale(config["scene"])
+        fields, capabilities=capabilities, physical_scale=_physical_scale(config)
     ))
     with TemporaryDirectory(dir=directory) as staging:
         pending = Path(staging)
@@ -541,6 +570,10 @@ def run_sequence(
                 Path(frame["scene"]["grmhd"]["path"])
             ) != expected["grmhd_sha256"]:
                 raise SequenceError("GRMHD dump changed while rendering the frame")
+            if "sky_sha256" in expected:
+                from simularity.sequence.sky import asset_identity
+                if asset_identity(frame["scene"]["sky"]) != expected["sky_sha256"]:
+                    raise SequenceError("physical-sky assets changed while rendering the frame")
             write_frame_archive(target, fields, expected, capabilities)
             if not frame_archive_is_valid(target, expected):
                 raise SequenceError(f"frame {index} archive failed verification after write")
