@@ -167,6 +167,7 @@ def render_traced_sky(
     star_temperatures_k=None,
     max_refinement_depth: int = 0,
     refinement_distortion: float = .15,
+    refinement_jacobian_rtol: float | None = None,
     refinement_ray_budget: int = 2000000,
     rtol: float | None = None,
     atol: float | None = None,
@@ -185,6 +186,11 @@ def render_traced_sky(
     or pixel-temperature model by default. Supply star_temperatures_k (one
     entry per catalog star) for independent spectral composition, and
     max_refinement_depth > 0 to adaptively subdivide mixed/distorted cells.
+    Set refinement_jacobian_rtol to a positive relative spread threshold
+    to also refine locally variable triangle-average magnifications.
+    This estimates variation, not a guaranteed point-source error bound.
+    The adaptive result exposes raw per-catalog-star flux/image count;
+    compare these against independent references and successive refinements.
     The adaptive path reports resolved, captured and unresolved subpixel
     solid angles; unresolved area is not silently counted as zero flux.
     In adaptive mode star_valid marks wholly resolved escaped parent pixels;
@@ -205,7 +211,11 @@ def render_traced_sky(
         raise ValueError("max_refinement_depth must be an integer in [0, 12]")
     if not np.isfinite(refinement_distortion) or not 0 < refinement_distortion < 1:
         raise ValueError("refinement_distortion must be in (0, 1)")
-    adaptive = max_refinement_depth > 0 or star_temperatures_k is not None
+    if refinement_jacobian_rtol is not None and (
+            not np.isfinite(refinement_jacobian_rtol) or refinement_jacobian_rtol<=0):
+        raise ValueError("refinement_jacobian_rtol must be positive and finite or None")
+    adaptive = (max_refinement_depth > 0 or star_temperatures_k is not None
+                or refinement_jacobian_rtol is not None)
     if adaptive and (isinstance(refinement_ray_budget, bool) or not isinstance(refinement_ray_budget, (int, np.integer))
             or refinement_ray_budget < size*size+(size+1)**2):
         raise ValueError("refinement_ray_budget must accommodate the base ray grid")
@@ -325,7 +335,7 @@ def render_traced_sky(
 
         adaptive_result = adaptive_stars(size,max_refinement_depth,trace_extra,
                                          star_vectors,star_flux,temperatures,omega_obs,
-                                         distortion=refinement_distortion,backend=backend,
+                                         distortion=refinement_distortion,jacobian_rtol=refinement_jacobian_rtol,backend=backend,
                                          ray_budget=refinement_ray_budget)
         star_intensity=adaptive_result["star_intensity"]
         star_xyz=adaptive_result["star_xyz"]

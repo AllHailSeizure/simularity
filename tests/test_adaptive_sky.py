@@ -95,3 +95,57 @@ def test_two_images_against_independent_fold_jacobian():
         assert np.count_nonzero(result["star_intensity"])==2
     assert errors[-1]<.04
     assert errors[-1]<errors[0]
+
+
+def test_targeted_jacobian_refinement_improves_smooth_image_flux():
+    # One-to-one smooth lens (x,y)->(x+.7*x^2,y) has no fold/mask.
+    # At fixed base grid, independently computed local spherical Jacobian
+    # demands refinement even where coarse samples form a regular quad.
+    size=4
+    omega=quad_solid_angle_grid(pinhole_corner_directions(size,2*np.arctan(.5)),backend="python")
+    x,y=-.23,.12
+    u=x+.7*x*x
+    expected=(1+u*u+y*y)**1.5/((1+x*x+y*y)**1.5*(1+1.4*x))
+    def trace(keys,scale):
+        result={}
+        for k in keys:
+            a,b=np.asarray(k)/(size*scale)-.5
+            result[k]=Ray(_unit(a,b),_unit(a+.7*a*a,b),1.,"escaped")
+        return result
+    star=[_unit(u,y)]
+    coarse=adaptive_stars(size,4,trace,star,[1.],[5772.],omega)
+    fine=adaptive_stars(size,4,trace,star,[1.],[5772.],omega,jacobian_rtol=.05)
+    before=coarse["star_flux_by_catalog_index"][0]
+    after=fine["star_flux_by_catalog_index"][0]
+    assert fine["adaptive_ray_count"]>coarse["adaptive_ray_count"]
+    assert fine["star_image_count_by_catalog_index"][0]==1
+    assert abs(after/expected-1)<.025
+    assert abs(after-expected)<abs(before-expected)
+    assert np.sum(fine["star_flux_by_catalog_index"])==pytest.approx(np.sum(fine["star_intensity"]*omega))
+    # A limited-depth run is explicit about discarded Jacobian-variable
+    # area rather than silently claiming the threshold has been met.
+    limited=adaptive_stars(size,0,trace,star,[1.],[5772.],omega,jacobian_rtol=.05)
+    assert limited["jacobian_unresolved_omega"]>0
+    assert limited["jacobian_unresolved_omega"]<=limited["unresolved_star_omega"]
+
+
+def test_tiny_spherical_triangle_area_and_containment():
+    from scipy.spatial import cKDTree
+    from simularity.sky.adaptive import _triangle_area, _triangle_hits
+    # Rotate a tiny right triangle away from axis-aligned coordinates.
+    # Its O(eps^2) solid angle must not be dominated by O(machine-eps)
+    # cancellation, and the source containment solve is nearly singular
+    # if directly using three unit vectors as columns.
+    a=np.array([1.,2.,3.]);a/=np.linalg.norm(a)
+    ex=np.cross(a,[0.,0.,1.]);ex/=np.linalg.norm(ex)
+    ey=np.cross(a,ex)
+    eps=1e-8
+    b=a+eps*ex;b/=np.linalg.norm(b)
+    c=a+eps*ey;c/=np.linalg.norm(c)
+    area=_triangle_area(a,b,c)
+    assert area==pytest.approx(.5*eps*eps,rel=2e-7)
+    s=a+.3*eps*ex+.2*eps*ey;s/=np.linalg.norm(s)
+    rays=[Ray(q,q,1.,"escaped") for q in (a,b,c)]
+    hits=_triangle_hits(cKDTree([s]),np.array([s]),rays,[(0,0),(1,0),(0,1)])
+    assert len(hits)==1
+    np.testing.assert_allclose(hits[0][1],[.3,.2],atol=1e-7,rtol=0)
