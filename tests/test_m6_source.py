@@ -331,3 +331,81 @@ def test_source_model_requires_g_inf():
     model = SourceModel(bridge=PhysicalBridge(3.0e6, 33.0, 0.00775), hit_map=hit_map)
     with pytest.raises(ValueError, match="g_inf"):
         model.binned_photon_flux(np.linspace(1.0, 10.0, 50), SourceParameters())
+
+
+@pytest.mark.parametrize("edge", [0.100, 0.284, 0.400, 0.532, 0.707, 0.867,
+                                  1.303, 1.840, 2.471, 3.210, 4.038, 7.111, 8.331, 10.000])
+def test_absorbed_continuum_bins_additive_at_mm83_boundaries(edge):
+    # Deliberately asymmetric intervals, so quadrature nodes on the whole
+    # interval do not integrate the jump in the correct proportions.
+    lo, hi = edge * 0.999, edge * 1.003
+    # At low energies use an appreciable optical depth without underflow.
+    n_h = 1.0 / float(photoelectric_sigma_cm2(edge))
+    for covering in (1.0, 0.39):
+        trans = lambda e: partial_covering_transmission(e, n_h, covering)
+        whole = _absorbed_power_law_binned([lo, hi], 2.0, 1.0, trans)[0]
+        split = _absorbed_power_law_binned([lo, edge, hi], 2.0, 1.0, trans)
+        expected = quad(lambda e: e**-2 * trans(e), lo, hi, points=[edge],
+                        epsabs=0, epsrel=1e-11)[0]
+        assert whole == pytest.approx(expected, rel=1e-11, abs=0)
+        assert whole == pytest.approx(sum(split), rel=1e-13, abs=0)
+
+
+@pytest.mark.parametrize("column,covering", [(1.779e23, .3901), (1e24, 1.0)])
+def test_absorbed_narrow_core_resolved_shape(column, covering):
+    model = _toy_model(use_partial_covering=True)
+    mu = model.rest_energy / (1 + model.bridge.redshift)
+    sigma = .05
+    edges = mu + sigma * np.arange(-3, 4)
+    p = SourceParameters(k_line=0, k_cont=0, k_narrow=1, sigma_narrow=sigma,
+                         n_h=4.06e20, n_h_pc=column, f_cover=covering)
+    actual = model.components_binned(edges, p)["narrow"]
+    def f(z):
+        e = mu + sigma * z
+        return (np.exp(-z*z/2) / np.sqrt(2*np.pi)
+                * neutral_transmission(e, p.n_h)
+                * partial_covering_transmission(e, column, covering))
+    expected = [quad(f, l, h, epsabs=0, epsrel=1e-11)[0]
+                for l, h in zip(range(-3, 3), range(-2, 4))]
+    assert np.allclose(actual, expected, rtol=1e-11, atol=0)
+    assert actual[0] < actual[-1]
+    assert sum(actual) == pytest.approx(
+        model.components_binned([edges[0], edges[-1]], p)["narrow"][0],
+        rel=1e-12,
+    )
+
+
+@pytest.mark.parametrize("sigma", [0.05, 1e-7])
+def test_absorbed_narrow_core_wide_bin_and_edge(sigma):
+    # Place the centroid on an absorption edge, including an effectively
+    # unresolved line. Its finite width sees both sides of the edge.
+    edge = 7.111
+    model = _toy_model(rest_energy=edge * (1 + _toy_model().bridge.redshift))
+    mu = model.rest_energy / (1 + model.bridge.redshift)
+    p = SourceParameters(k_line=0, k_cont=0, k_narrow=1, sigma_narrow=sigma,
+                         n_h=1e24)
+    edges = [2., 10.]
+    actual = model.components_binned(edges, p)["narrow"][0]
+    z_edge = (edge-mu)/sigma
+    def f(z):
+        return (np.exp(-z*z/2) / np.sqrt(2*np.pi)
+                * neutral_transmission(mu + sigma*z, p.n_h))
+    expected = quad(f, -12., 12., points=[z_edge], epsabs=0, epsrel=1e-11)[0]
+    assert actual == pytest.approx(expected, rel=1e-10, abs=0)
+    split = model.components_binned([2., edge, 10.], p)["narrow"]
+    assert sum(split) == pytest.approx(actual, rel=1e-12)
+
+
+def test_absorbed_narrow_core_centroid_limit_and_exact_unabsorbed():
+    model = _toy_model(use_partial_covering=True)
+    mu = model.rest_energy / (1 + model.bridge.redshift)
+    edges = [2., 10.]
+    params = dict(k_line=0, k_cont=0, k_narrow=1, sigma_narrow=1e-7)
+    absorbed = SourceParameters(**params, n_h=1e24)
+    actual = model.components_binned(edges, absorbed)["narrow"][0]
+    assert actual == pytest.approx(float(neutral_transmission(mu, 1e24)), rel=1e-12)
+    unabsorbed = SourceParameters(**params, n_h=0, n_h_pc=1e24, f_cover=0)
+    assert np.array_equal(model.components_binned(edges, unabsorbed)["narrow"],
+                          gaussian_line_binned(edges, mu, 1e-7, 1))
+    zero = SourceParameters(k_line=0, k_cont=0, k_narrow=0, n_h=1e24)
+    assert np.array_equal(model.components_binned(edges, zero)["narrow"], [0.])
