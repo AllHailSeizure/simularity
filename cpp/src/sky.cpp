@@ -341,9 +341,17 @@ void shift_one_xyz(const double xyz[3], double g, const double* temperature_k, d
 }
 
 double triangle_area_vec(const Vec3& a, const Vec3& b, const Vec3& c) {
-    const double numerator = std::fabs(dot(a, cross(b, c)));
+    const Vec3 ba{b.x-a.x, b.y-a.y, b.z-a.z};
+    const Vec3 ca{c.x-a.x, c.y-a.y, c.z-a.z};
+    const double numerator = std::fabs(dot(a, cross(ba, ca)));
     const double denominator = 1.0 + dot(a, b) + dot(b, c) + dot(c, a);
-    if (!(denominator > 0.0)) {
+    // The negative-denominator quadrant represents valid areas above pi.
+    const auto antipodal = [](const Vec3& p, const Vec3& q) {
+        return p.x == -q.x && p.y == -q.y && p.z == -q.z;
+    };
+    if (numerator == 0.0 ||
+        (denominator <= 8.0 * std::numeric_limits<double>::epsilon() &&
+         (antipodal(a, b) || antipodal(b, c) || antipodal(c, a)))) {
         return 0.0;
     }
     return 2.0 * std::atan2(numerator, denominator);

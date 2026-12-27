@@ -51,7 +51,13 @@ def _orient(a, b, c):
 def _triangle_area(a, b, c):
     numerator = abs(_orient(a,b,c))
     denominator = 1.+float(np.dot(a,b)+np.dot(b,c)+np.dot(c,a))
-    return 2.*np.arctan2(numerator,denominator) if denominator>0 else 0.
+    # The large-angle branch is mathematically valid, but large caps
+    # remain unresolved by the independent dot-product checks below.
+    if numerator == 0. or (denominator <= 8.*np.finfo(float).eps and (
+        np.array_equal(a,-b) or np.array_equal(b,-c) or np.array_equal(c,-a)
+    )):
+        return 0.
+    return 2.*np.arctan2(numerator,denominator)
 
 
 def _jacobian_spread(source, observed):
