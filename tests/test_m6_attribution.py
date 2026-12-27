@@ -1,6 +1,7 @@
 """M6.4 attribution-map and degeneracy-comparison tests."""
 
 from math import radians
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -25,14 +26,12 @@ from simularity.xmm.response import EpicPn
 from simularity.xmm.source import SourceModel, SourceParameters
 from simularity.xmm.units import PhysicalBridge
 
-FIXTURE_DIR = __file__.rsplit("/", 1)[0] + "/fixtures/m6"
+FIXTURE_DIR = Path(__file__).resolve().parent / "fixtures" / "m6"
 
 
 @pytest.fixture(scope="module")
 def epic():
-    from pathlib import Path
-
-    fixture = Path(FIXTURE_DIR)
+    fixture = FIXTURE_DIR
     return EpicPn(
         source=read_pha(fixture / "fixture_src.pha"),
         background=read_pha(fixture / "fixture_bkg.pha"),
