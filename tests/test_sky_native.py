@@ -138,9 +138,42 @@ def test_physical_sky_render_parity_small_grid():
     assert cpp["peak_star_pixel"] == python["peak_star_pixel"]
 
 
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+@pytest.mark.parametrize("theta_o,phi_o", [(math.pi / 2, 0.0), (0.7, 1.1), (0.0, 0.7)])
+def test_weak_field_render_keeps_requested_camera_frame(backend, theta_o, phi_o):
+    size, fov = 5, math.radians(35.0)
+    sky = sky_map_from_array(np.arange(8 * 16 * 3, dtype=float).reshape(8, 16, 3))
+    corners = unlensed_corner_sky(size, fov, theta_o, phi_o)
+    # An off-centre interior star tests orientation as well as pointing.
+    star = corners[1:3, 2:4].mean(axis=(0, 1))
+    star /= np.linalg.norm(star)
+    stars = np.array([star, -star])
+    flux = np.array([1.0, 2.0])
+    kw = dict(theta_o=theta_o, phi_o=phi_o, backend=backend, workers=1)
+    unlensed = render_physical_sky(size, fov, sky, stars, flux, **kw)
+    weak_zero = render_physical_sky(size, fov, sky, stars, flux, lens="weak-field", mass=0.0, **kw)
+    for field in ("corner_sky", "centre_sky", "background_xyz", "star_intensity"):
+        np.testing.assert_allclose(weak_zero[field], unlensed[field], rtol=1e-11, atol=1e-12)
+    assert unlensed["integrated_star_flux"] > 0.9
+    assert weak_zero["peak_star_pixel"] == unlensed["peak_star_pixel"]
+
+    # A nonzero mass must deflect directions radially around the same
+    # observer axis, while preserving the original camera orientation.
+    mass, distance = 1.0, 400.0
+    lensed = render_physical_sky(size, fov, sky, stars, flux, lens="weak-field", mass=mass, distance=distance, **kw)
+    axis = -equatorial_unit_vectors(math.degrees(phi_o), 90.0 - math.degrees(theta_o))
+    cos_theta = np.clip(corners @ axis, -1.0, 1.0)
+    angle = np.arccos(cos_theta)
+    radial = corners - cos_theta[..., None] * axis
+    radial /= np.linalg.norm(radial, axis=-1, keepdims=True)
+    beta = angle - (4.0 * mass / distance) / angle
+    expected = np.cos(beta)[..., None] * axis + np.sin(beta)[..., None] * radial
+    np.testing.assert_allclose(lensed["corner_sky"], expected, rtol=1e-11, atol=1e-12)
+
+
 def test_weak_field_star_xyz_preserves_lens_magnification():
-    sky = synthetic_marker_map(0.0, 0.0, width=32, height=16, peak=0.0, background=0.0)
-    source = np.array([[1.0, 0.0, 0.0]])
+    sky = synthetic_marker_map(180.0, 0.0, width=32, height=16, peak=0.0, background=0.0)
+    source = np.array([[-1.0, 0.0, 0.0]])
     flux = np.array([1.0])
     fov = 6.0 * math.sqrt(4.0 / 400.0)
     unlensed = render_physical_sky(
@@ -167,7 +200,7 @@ def test_weak_field_star_xyz_preserves_lens_magnification():
         rtol=1e-10,
         atol=1e-18,
     )
-    assert float(np.max(lensed["star_xyz"][..., 1])) > float(np.max(unlensed["star_xyz"][..., 1]))
+    assert 0.0 < float(np.max(unlensed["star_xyz"][..., 1])) < float(np.max(lensed["star_xyz"][..., 1]))
     recovered = float(np.sum(lensed["star_xyz"][..., 1] * lensed["observed_omega"]) / JOHNSON_V0_LUX)
     assert recovered == pytest.approx(lensed["integrated_star_flux"], rel=1e-10)
 

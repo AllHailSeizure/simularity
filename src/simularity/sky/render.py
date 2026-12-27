@@ -10,6 +10,7 @@ from simularity.sky.backend import default_workers, require_backend
 from simularity.sky.frames import radec_from_unit_vectors
 from simularity.sky.milkyway import SkyMap
 from simularity.sky.project import (
+    einstein_radius,
     integrate_intensity,
     observed_omega_grid,
     project_stars_quads,
@@ -32,6 +33,22 @@ def pixel_centre_directions(corner_sky) -> np.ndarray:
     if np.any(norms <= 0.0):
         raise ValueError("pixel centre directions must be finite and nonzero")
     return centres / norms
+
+
+def _weak_field_observer_basis(theta_o: float, phi_o: float) -> np.ndarray:
+    # weak_field_corner_sky uses local (1, -x, y) pinhole directions.
+    # flat_sky traces backward along (-e_r + x e_phi - y e_theta).
+    # Map all three camera axes, not just the optical axis, to preserve roll.
+    st, ct = math.sin(theta_o), math.cos(theta_o)
+    sp, cp = math.sin(phi_o), math.cos(phi_o)
+    return np.array(
+        [
+            [-st * cp, -st * sp, -ct],  # -e_r
+            [sp, -cp, 0.0],           # -e_phi
+            [-ct * cp, -ct * sp, st],  # -e_theta
+        ],
+        dtype=float,
+    )
 
 
 def render_physical_sky(
@@ -64,7 +81,14 @@ def render_physical_sky(
     if lens == "unlensed":
         corners = unlensed_corner_sky(size, fov, theta_o, phi_o)
     elif lens == "weak-field":
-        corners = weak_field_corner_sky(size, fov, mass, distance)
+        if mass == 0.0:
+            # Exactly recover the unlensed directions, including the
+            # numerically ambiguous right ascension of a polar pixel.
+            einstein_radius(mass, distance)  # still validate lens parameters
+            corners = unlensed_corner_sky(size, fov, theta_o, phi_o)
+        else:
+            corners = weak_field_corner_sky(size, fov, mass, distance)
+            corners = corners @ _weak_field_observer_basis(theta_o, phi_o)
     else:
         raise ValueError("lens must be 'unlensed' or 'weak-field'")
     centres = pixel_centre_directions(corners)
