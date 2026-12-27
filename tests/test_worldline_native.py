@@ -70,3 +70,22 @@ def test_worldline_sequence_crosses_horizon(tmp_path):
             assert fields["ray_class"][0, 0] == "escaped"
             frequencies.append(fields["g"][0, 0])
     assert abs(frequencies[0] - frequencies[1]) < 1e-4
+
+
+@pytest.mark.parametrize("backend", ["python", "cpp"])
+def test_worldline_startup_callback_failure_is_reported(backend):
+    geometry, source, position = _initial()
+
+    def acceleration(tau):
+        if tau > 0.0:
+            raise ValueError("startup acceleration sentinel")
+        return np.zeros(4)
+
+    result = integrate_worldline(
+        geometry, position, source.u, tetrad=source.frame[1:],
+        tau_max=1., acceleration=acceleration, compute_tides=False, backend=backend,
+    )
+    assert not result.success and result.stop == "failure"
+    assert "startup acceleration sentinel" in result.message
+    np.testing.assert_array_equal(result.tau, [0.])
+    np.testing.assert_array_equal(result.position[0], position)

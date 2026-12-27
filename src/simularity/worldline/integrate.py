@@ -307,6 +307,11 @@ def integrate_worldline(
                 np.asarray(start_state, dtype=float), start_tau, float(tau_max),
                 stop_radius, callback, watch_activation, float(rtol), float(atol), float(max_step),
             )
+            # A native startup failure may precede the first dense-history
+            # entry. Match the reference exception path instead of exposing
+            # an evaluator that cannot even return the initial sample.
+            if not result.success and result.t == start_tau:
+                raise RuntimeError(result.failure or "native worldline integration failed at startup")
             names = ["interior", "activation"] if watch_activation else ["interior"]
             t_events = [np.array([result.t]) if result.event == name else np.empty(0) for name in names]
             y_events = [result.evaluate(result.t)[None, :] if result.event == name else np.empty((0, 20)) for name in names]
