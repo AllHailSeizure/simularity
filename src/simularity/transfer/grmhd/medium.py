@@ -93,8 +93,8 @@ class GrmhdPlasma:
             raise ValueError("species adiabatic indices must exceed 1")
         if self.sigma_cut <= 0.0:
             raise ValueError("sigma_cut must be positive")
-        if self.geometry.flat:
-            raise ValueError("GRMHD dumps require a Kerr geometry")
+        if self.geometry.flat or self.geometry.charge != 0.0:
+            raise ValueError("GRMHD dumps require an uncharged Kerr geometry")
         spin = self.geometry.a / self.geometry.M
         if abs(spin - self.dump.coords.a) > 1.0e-10:
             raise ValueError("geometry spin does not match the dump")
