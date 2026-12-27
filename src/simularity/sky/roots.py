@@ -4,8 +4,9 @@ A tessellation provides seeds, not an exact image position. The actual
 ray map is evaluated at the seed and at centered perturbations in
 two image-plane coordinates. Newton solves two tangent-plane source
 residuals. Acceptance requires an actual escaped source direction
-within the angular residual tolerance, compatible parity, and a
-solid-angle Jacobian stable under halved perturbation. No result is
+within the angular residual tolerance, a small inverse-Jacobian
+position correction, compatible parity throughout the local
+derivative stencil, and a solid-angle Jacobian stable under halved perturbation. No result is
 extrapolated from an invalid ray or accepted solely from a triangle.
 """
 from __future__ import annotations
@@ -83,6 +84,18 @@ def _jacobian(centre, rays, h):
     return mu,signed>0.
 
 
+def _stencil_has_single_parity(centre,rays,h,positive_parity):
+    # Centered derivatives alone can hide a fold inside the stencil.
+    # Check all one-sided derivative pairs against the seed's orientation.
+    # A mixed/zero sign is unresolved, not evidence of a finite root.
+    xp,xm,yp,ym=(r.source for r in rays)
+    dx=((xp-centre.source)/h,(centre.source-xm)/h)
+    dy=((yp-centre.source)/h,(centre.source-ym)/h)
+    sign=1. if positive_parity else -1.
+    return all(sign*float(centre.source@np.cross(a,b))>0.
+               for a in dx for b in dy)
+
+
 def refine_image_roots(trace,scale,seeds,*,ray_budget,residual_tol=1e-8,
                        jacobian_rtol=.005,max_iterations=8):
     """Verify selected image roots; return results/failures/actual ray work.
@@ -144,11 +157,6 @@ def refine_image_roots(trace,scale,seeds,*,ray_budget,residual_tol=1e-8,
                 del active[key]
                 continue
             residual=_angular_error(centre.source,seed.target)
-            if residual<=residual_tol:
-                centres[key]=centre
-                converged[key]=(seed,residual)
-                del active[key]
-                continue
             # Tangent projection is locally one-to-one only on the same
             # hemisphere. The nonlinear angular residual is tested before
             # any root is accepted.
@@ -169,6 +177,16 @@ def refine_image_roots(trace,scale,seeds,*,ray_budget,residual_tol=1e-8,
                 del active[key]
                 continue
             norm=np.linalg.norm(delta)
+            # A source-space residual alone says little about position
+            # near a critical curve. Require the un-clipped Newton step
+            # to be small compared with the local derivative scale.
+            # The final one-sided stencil gate independently rejects a
+            # root whose finite-difference neighbourhood straddles a fold.
+            if residual<=residual_tol and norm<=h*min(.01,jacobian_rtol):
+                centres[key]=centre
+                converged[key]=(seed,residual)
+                del active[key]
+                continue
             if norm>seed.width*.5:
                 delta*=seed.width*.5/norm
             x0,y0,x1,y1=seed.bounds
@@ -213,6 +231,10 @@ def refine_image_roots(trace,scale,seeds,*,ray_budget,residual_tol=1e-8,
                 continue
             if a[1]!=seed.positive_parity or b[1]!=seed.positive_parity:
                 failures[key]="parity"
+                continue
+            if (not _stencil_has_single_parity(centre,coarse,h,seed.positive_parity)
+                    or not _stencil_has_single_parity(centre,fine,h*.5,seed.positive_parity)):
+                failures[key]="jacobian_stencil_parity"
                 continue
             relative=abs(a[0]/b[0]-1.)
             if relative>jacobian_rtol:
