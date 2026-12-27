@@ -5,10 +5,12 @@ the Boyer–Lindquist radial momentum of the future-directed photon, matching
 :func:`simularity.bl.geodesic.potentials.classify_radial`. Capture is decided before any
 integration. Ingoing Kerr–Schild is regular across the future horizon
 ``H⁺`` and singular on the past horizon ``H⁻``, where a backward-traced
-captured ray has ``p_r ~ 1/Δ`` and ``T → -∞``. Captured camera rays are
-therefore not integrated across ``r₊``. They are integrated only when a
-pre-horizon constraint sample is requested, and then stop safely outside
-``r₊``.
+captured ray has ``p_r ~ 1/Δ`` and ``T → -∞``. Exterior captured camera rays are therefore not integrated across ``r₊``.
+They are integrated only when a pre-horizon constraint sample is requested,
+and then stop safely outside ``r₊``. For pure-KS cameras inside H⁺, the
+regular inward future branch can instead trace backward out through H⁺.
+Its invariants use no BL horizon denominator, and nonconnecting rays are
+masked rather than pushed through the coordinate-singular past endpoint.
 
 Escaped rays are integrated backward to ``handoff_r`` on the final outward
 leg and continued with the regular ``u = 1/r`` tail of :mod:`simularity.bl.geodesic.tail`.
@@ -24,7 +26,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from simularity.bl.geodesic.camera import carter_from_state
-from simularity.bl.geodesic.potentials import RayClass, classify_radial
+from simularity.bl.geodesic.potentials import RayClass, classify_radial, radial_offset
 from simularity.bl.geodesic.settings import H_TOL, K_ABS_TOL, K_REL_TOL, K_SWITCH, VALIDATION_ATOL, VALIDATION_RTOL
 from simularity.bl.geodesic.tail import extend_to_infinity
 from simularity.bl.geodesic.trace import default_handoff
@@ -66,6 +68,23 @@ class CartesianConstants:
     Q: float
     K: float
     p_r: float
+    p_theta: float
+    on_axis: bool
+
+
+@dataclass(frozen=True)
+class KSInvariants:
+    """Regular local invariants in ingoing KS, including at either horizon."""
+
+    r: float
+    theta: float
+    psi: float | None
+    E: float
+    L: float
+    Q: float
+    K: float
+    dr_future: float
+    dr_scale: float
     p_theta: float
     on_axis: bool
 
@@ -124,39 +143,28 @@ def _radius_gradient(geometry: Geometry, x: float, y: float, z: float, r: float)
     )
 
 
-def constants_from_ks(
+def invariants_from_ks(
     geometry: Geometry, x: float, y: float, z: float, p_cov
-) -> CartesianConstants:
-    """Killing energy, axial momentum, Carter constant and BL radial momentum."""
+) -> KSInvariants:
+    """Compute E, Lz, Q, K and dr/dλ without a BL horizon denominator."""
     p = np.asarray(p_cov, dtype=float)
+    if p.shape != (4,) or not np.isfinite(p).all():
+        raise ValueError("covariant momentum must have four finite components")
     r, theta, sin_th = bl_colatitude(geometry, x, y, z)
     E = killing_energy(p)
     L = axial_angular_momentum(p, x, y)
     ginv = inverse_metric(geometry, x, y, z)
     velocity = ginv @ p
-    if r == 0.0:
-        raise ValueError("constants are undefined at the Kerr ring r = 0")
-    if geometry.flat and r == 0.0:
-        raise ValueError("flat-space constants need a nonzero radius")
     drx, dry, drz = _radius_gradient(geometry, x, y, z, r)
     dr_dlam = drx * velocity[1] + dry * velocity[2] + drz * velocity[3]
     cos_th = math.cos(theta) if not _exact_axis(x, y) else (1.0 if z >= 0.0 else -1.0)
     sigma = r * r + geometry.a * geometry.a * cos_th * cos_th
-    if geometry.flat:
-        p_r = dr_dlam
-    else:
-        delta = geometry.delta(r)
-        if delta == 0.0:
-            raise ValueError("radial momentum is singular on a horizon")
-        p_r = sigma * dr_dlam / delta
-
     on_axis = _exact_axis(x, y)
     if on_axis:
-        # ρ = sqrt(r²+a²) sin θ, so |dθ/dλ| = |dρ/dλ| / sqrt(r²+a²) on the axis.
         transverse = math.hypot(float(velocity[1]), float(velocity[2]))
         dtheta = transverse / math.sqrt(r * r + geometry.a * geometry.a)
         p_theta = sigma * dtheta
-        phi = None
+        psi = None
         if L != 0.0 and abs(L) > 1e-12 * max(1.0, abs(E)):
             raise ValueError("nonzero axial momentum on the spin axis")
         L = 0.0
@@ -168,15 +176,62 @@ def constants_from_ks(
         dy_dth = (r * sin_psi + geometry.a * cos_psi) * cos_th
         dz_dth = -r * sin_th
         p_theta = float(p[1] * dx_dth + p[2] * dy_dth + p[3] * dz_dth)
-        phi = psi + (0.0 if geometry.flat else delta_phi(geometry, r))
     sine = 1e-300 if on_axis or sin_th == 0.0 else sin_th
     Q, K = carter_from_state(geometry.a, E, L, p_theta, sine, cos_th)
-    return CartesianConstants(r, theta, phi, E, L, Q, K, p_r, p_theta, on_axis)
+    dr_scale = abs(drx * velocity[1]) + abs(dry * velocity[2]) + abs(drz * velocity[3])
+    return KSInvariants(r, theta, psi, E, L, Q, K, dr_dlam, dr_scale, p_theta, on_axis)
+
+
+def constants_from_ks(
+    geometry: Geometry, x: float, y: float, z: float, p_cov
+) -> CartesianConstants:
+    """Exterior BL momenta plus invariant photon constants at one KS event."""
+    inv = invariants_from_ks(geometry, x, y, z, p_cov)
+    if not geometry.flat and inv.r <= geometry.outer_horizon():
+        raise ValueError("BL radial momentum and azimuth require exterior radii")
+    if geometry.flat:
+        p_r = inv.dr_future
+    else:
+        cos_th = math.cos(inv.theta) if not inv.on_axis else (1.0 if z >= 0.0 else -1.0)
+        sigma = inv.r * inv.r + geometry.a * geometry.a * cos_th * cos_th
+        p_r = sigma * inv.dr_future / geometry.delta(inv.r)
+    phi = None if inv.psi is None else inv.psi + (0.0 if geometry.flat else delta_phi(geometry, inv.r))
+    return CartesianConstants(inv.r, inv.theta, phi, inv.E, inv.L, inv.Q, inv.K, p_r, inv.p_theta, inv.on_axis)
+
+
+def crosses_future_horizon(geometry: Geometry, inv: KSInvariants) -> bool:
+    """Can a past-directed interior photon enter this exterior via H+?
+
+    At H+ the conserved contraction with the future horizon generator is
+    proportional to P_+ = E(r_+²+a²) − a Lz. A strictly positive P_+ is
+    required for crossing from the interior in the past direction. The
+    other branch approaches the coordinate-singular past endpoint; it
+    does not see this exterior and must not be numerically forced across.
+    """
+    r_plus = geometry.outer_horizon()
+    # A horizon generator itself has P+ = dr/dλ = 0. When a camera
+    # lies on H+ to roundoff, cancellation in the radial contraction
+    # must not create a fake crossing of that generator.
+    if abs(inv.r - r_plus) <= 8 * math.ulp(r_plus) and abs(inv.dr_future) <= 32 * np.finfo(float).eps * inv.dr_scale:
+        return False
+    P_plus = math.fsum((inv.E * (r_plus - geometry.M) * (r_plus + geometry.M),
+                       radial_offset(geometry.M, geometry.a, inv.E, inv.L)))
+    return bool(P_plus > 0.0 and inv.dr_future < 0.0)
+
+
+def _interior_radial_class(geometry: Geometry, inv: KSInvariants):
+    """Classify sky access from the exterior side of the future horizon."""
+    if not crosses_future_horizon(geometry, inv) or inv.E <= 0.0:
+        return RayClass.CAPTURED, None
+    # P_+ > 0 and the future ray is infalling. Only its radial sign is
+    # needed here; never compute the divergent BL momentum at r_+.
+    return classify_radial(geometry.M, geometry.a, geometry.outer_horizon(),
+                           -abs(inv.E), inv.E, inv.L, inv.Q, geometry.charge)
 
 
 def _q_of_state(geometry: Geometry):
     def q_now(state: np.ndarray) -> float:
-        return constants_from_ks(
+        return invariants_from_ks(
             geometry, float(state[1]), float(state[2]), float(state[3]), state[4:]
         ).Q
 
@@ -402,8 +457,9 @@ def trace_launch(
     geometry = observer.geometry
     x, y, z = observer.event.x, observer.event.y, observer.event.z
     p_cov = np.asarray(p_cov, dtype=float)
+    interior = not geometry.flat and observer.r <= geometry.outer_horizon()
     try:
-        constants = constants_from_ks(geometry, x, y, z, p_cov)
+        constants = (invariants_from_ks if interior else constants_from_ks)(geometry, x, y, z, p_cov)
     except (ValueError, RuntimeError) as err:
         return CartesianTraceResult("unresolved", failure=str(err), chart=CHART_KERR_SCHILD)
 
@@ -417,6 +473,8 @@ def trace_launch(
     )
     if geometry.flat:
         kind, turn = RayClass.ESCAPED, None
+    elif interior:
+        kind, turn = _interior_radial_class(geometry, constants)
     else:
         kind, turn = classify_radial(
             geometry.M,
@@ -430,10 +488,20 @@ def trace_launch(
         )
     result.ray_class = kind.value
     result.turn = turn
+    if interior:
+        result.r_min = constants.r
     if kind is RayClass.CRITICAL:
         return result
     if handoff_r is None:
         handoff_r = default_handoff(constants.r)
+    if interior:
+        if not math.isfinite(handoff_r) or handoff_r <= geometry.outer_horizon():
+            raise ValueError("interior sky handoff must be outside the outer horizon")
+        # A non-crossing ray has no regular extension to the requested sky.
+        # Don't integrate it toward the past-horizon singularity even when
+        # an optional constraint sample is requested.
+        if kind is RayClass.CAPTURED and (turn is None or not sample_captured):
+            return result
 
     if kind is RayClass.CAPTURED and not sample_captured:
         return result
@@ -442,8 +510,17 @@ def trace_launch(
     q_of_state = _q_of_state(geometry)
 
     if kind is RayClass.CAPTURED:
-        stop_r = capture_stop_radius(geometry, constants.r)
+        if interior:
+            r_plus = geometry.outer_horizon()
+            stop_r = r_plus + min(0.05 * geometry.M, 0.5 * (turn - r_plus))
+            if not r_plus < stop_r < turn:
+                return result
+        else:
+            stop_r = capture_stop_radius(geometry, constants.r)
         event = radius_event(geometry, stop_r, direction=-1.0, name="capture_sample")
+        events = [event]
+        if interior:
+            events.append(radius_event(geometry, observer.interior_stop, direction=-1.0, name="interior_stop"))
         integrated = None
         for max_step in _CAPTURED_MAX_STEPS:
             candidate = integrate_hamiltonian(
@@ -454,7 +531,7 @@ def trace_launch(
                 atol=atol,
                 lam_max=lam_max,
                 nfev_max=nfev_max,
-                events=[event],
+                events=events,
                 q_of_state=q_of_state,
                 max_step=max_step,
             )
@@ -479,8 +556,8 @@ def trace_launch(
             result.failure = "captured sample crossed the outer horizon"
         return result
 
-    # Escaped. An already-outward ray past the handoff goes straight to the tail.
-    future_outward = constants.p_r < 0.0
+    # Escaped. An already-outward exterior ray past the handoff goes straight to the tail.
+    future_outward = not interior and constants.p_r < 0.0
     if future_outward and _handoff_ready(geometry, state0, handoff_r):
         result.handoff_r = constants.r
         result.handoff_theta = constants.theta
@@ -505,8 +582,15 @@ def trace_launch(
         return result
 
     r_plus = 0.0 if geometry.flat else geometry.outer_horizon()
-    events = [_handoff_event(geometry, state0, handoff_r)]
-    if not geometry.flat:
+    if interior:
+        # Past-directed photons that see the exterior move out through H+.
+        # Use only the regular Cartesian field and radius events until the
+        # ray is well outside the horizon, where the BL angular tail is safe.
+        events = [radius_event(geometry, handoff_r, direction=1.0, name="handoff"),
+                  radius_event(geometry, observer.interior_stop, direction=-1.0, name="interior_stop")]
+    else:
+        events = [_handoff_event(geometry, state0, handoff_r)]
+    if not geometry.flat and not interior:
         def plunge(_lam, state):
             r = kerr_radius_of(geometry, state)
             floor = r_plus + 1e-8 * max(geometry.M, 1.0)
@@ -530,7 +614,7 @@ def trace_launch(
     )
     result.diagnostics = integrated.diagnostics
     result.r_min = integrated.diagnostics.r_min
-    if integrated.event == "plunge" or (
+    if integrated.event in ("plunge", "interior_stop") or (
         integrated.r is not None and not geometry.flat and integrated.r <= r_plus
     ):
         result.ray_class = "unresolved"

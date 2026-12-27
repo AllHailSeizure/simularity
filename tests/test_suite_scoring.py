@@ -125,9 +125,10 @@ def test_missing_spin_trace_fails_v7_and_writes_report():
             suite.REPORTS = Path(tmp)
             suite.LOGS = Path(tmp)
             suite._write(report, {})
-            text = (Path(tmp) / "validation_report.md").read_text()
+            text = (Path(tmp) / "validation_report.md").read_text(encoding="utf-8")
     finally:
         suite.REPORTS, suite.LOGS = old_reports, old_logs
+    assert "→" in text
     assert "Failures: 1" in text
     assert "| V7 | C3/C5 | fail |" in text
 

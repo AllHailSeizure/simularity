@@ -127,15 +127,16 @@ def _camera_identity(observer) -> dict:
         }
         if observer.bl_event is not None:
             event["bl"] = asdict(observer.bl_event)
-        camera = {
+        identity = {
             "event": event,
             "model": observer.model,
             "beta": np.asarray(observer.beta, dtype=float).tolist(),
             "roll": float(getattr(observer, "roll", 0.0)),
         }
-        if getattr(observer, "stored_ks", False) or observer.model == "ks":
-            camera["frame"] = np.asarray(observer.frame, dtype=float).tolist()
-        return camera
+        if getattr(observer, "stored_ks", False):
+            identity["frame"] = observer.frame.tolist()
+            identity["interior_stop"] = observer.interior_stop
+        return identity
     if isinstance(observer, Observer):
         return {
             "event": asdict(observer.event),

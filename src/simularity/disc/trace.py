@@ -28,6 +28,7 @@ from scipy.integrate import solve_ivp
 from scipy.optimize import brentq
 
 from simularity.bl.geodesic.critical import equatorial_photon_radius
+from simularity.bl.geodesic.potentials import exterior_roots
 from simularity.bl.geodesic.settings import VALIDATION_ATOL, VALIDATION_RTOL
 from simularity.bl.geodesic.trace import default_handoff
 from simularity.bl.observer.observer import Observer
@@ -35,7 +36,7 @@ from simularity.ks.camera import CartesianObserver
 from simularity.ks.charts import KSEvent, ks_to_bl
 from simularity.ks.geometry import Geometry, inverse_metric, kerr_radius
 from simularity.ks.integrator import hamiltonian_rhs, kerr_radius_of, pack_state
-from simularity.ks.trace import constants_from_ks
+from simularity.ks.trace import constants_from_ks, crosses_future_horizon, invariants_from_ks
 from simularity.ks.backend import BACKEND_CPP, BACKEND_PYTHON, native_module, native_observer, require_backend
 from simularity.disc.disc import ThinDisc, ks_disc_four_velocity, require_uncharged_kerr
 
@@ -167,7 +168,7 @@ def _max_step(geometry: Geometry, state: np.ndarray) -> float:
     """Cap the DOP853 step near the photon shell and the outer horizon."""
     radius = kerr_radius_of(geometry, state)
     mass = geometry.M
-    gap = radius - geometry.outer_horizon()
+    gap = abs(radius - geometry.outer_horizon())
     if gap < 0.2 * mass:
         return max(1.0e-4 * mass, 0.2 * gap)
     if radius < 6.0 * mass:
@@ -181,7 +182,7 @@ def _chunk_span(geometry: Geometry, state: np.ndarray) -> float:
     """Affine window that lets ``max_step`` refresh as the radius changes."""
     radius = kerr_radius_of(geometry, state)
     mass = geometry.M
-    gap = radius - geometry.outer_horizon()
+    gap = abs(radius - geometry.outer_horizon())
     if gap < 0.2 * mass:
         return max(0.02 * mass, 2.0 * gap)
     if radius < 8.0 * mass:
@@ -412,6 +413,8 @@ def _equatorial_radial_hit(
         _radius_event(geometry, r_inner, direction=-1.0, name="inner"),
         _radius_event(geometry, r_outer, direction=1.0, name="outer"),
     ]
+    if radius0 <= geometry.outer_horizon():
+        events.append(_radius_event(geometry, observer.interior_stop, direction=-1.0, name="interior"))
     if radius0 > disc.r_out:
         events.append(_radius_event(geometry, disc.r_out, direction=-1.0, name="outer_edge"))
     elif radius0 < disc.r_isco:
@@ -492,6 +495,19 @@ def trace_disc_hit(
         raise ValueError("covariant momentum must have four components")
 
     state = pack_state(camera.event.T, camera.event.x, camera.event.y, camera.event.z, p_cov)
+    interior = camera.r <= geometry.outer_horizon()
+    if interior:
+        inv = invariants_from_ks(geometry, camera.event.x, camera.event.y, camera.event.z, p_cov)
+        if not crosses_future_horizon(geometry, inv):
+            return _miss(0)
+        # A near-horizon radial turn below the luminous annulus can never
+        # meet the disc. Classify that miss before the ray swings back into
+        # the past-horizon coordinate singularity. This is also valid for
+        # negative Killing energy inside the ergosphere.
+        turns = exterior_roots(geometry.M, geometry.a, inv.E, inv.L, inv.Q,
+                               geometry.outer_horizon(), geometry.charge)
+        if turns and turns[0] < disc.r_isco:
+            return _miss(0)
     z0 = float(state[3])
     pz0 = float(state[7])
     if abs(z0) <= _Z_ATOL and abs(pz0) <= _PZ_ATOL:
@@ -531,6 +547,8 @@ def trace_disc_hit(
             _radius_event(geometry, r_inner, direction=-1.0, name="inner"),
             _radius_event(geometry, r_outer, direction=1.0, name="outer"),
         ]
+        if interior:
+            events.append(_radius_event(geometry, camera.interior_stop, direction=-1.0, name="interior"))
         sol = _integrate_segment(geometry, state, lam, lam_max, events, rtol, atol)
         if sol.status < 0:
             return _miss(order, DISC_STATUS_SOLVER_FAILURE)
@@ -575,7 +593,7 @@ def trace_disc_hit(
             ignore_launch_plane = False
             continue
 
-        if event_name in ("inner", "outer"):
+        if event_name in ("inner", "outer", "interior"):
             return _miss(order)
         if lam_end >= lam_max - 1e-12:
             return _miss(order, DISC_STATUS_AFFINE_LIMIT)
