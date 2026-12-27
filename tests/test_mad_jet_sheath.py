@@ -277,3 +277,25 @@ def test_native_sheath_kappa_mask_dark_and_does_not_dispatch_subclasses():
         assert resolve_grmhd_backend("native", custom) == "python"
         with pytest.raises(ValueError, match="requires Python transfer"):
             native_grmhd_medium(custom)
+
+
+def test_native_mad_instance_interpolation_override_keeps_python_render(monkeypatch):
+    _native_mad_or_skip()
+    from simularity.transfer.camera import far_field_observer, render_medium_image
+    from simularity.transfer.synchrotron import KappaSynchrotronEmission
+
+    plasma = MadJetSheathPlasma(make_dump(), GEOMETRY, m_unit_g=1e24)
+    medium = MadJetSheathMedium(plasma, emission=KappaSynchrotronEmission(GEOMETRY, 3.5))
+    observer = far_field_observer(GEOMETRY, 100., 30.)
+    kwargs = dict(size=1, fov_m=2., r_g_cm=plasma.units.r_g_cm, distance_cm=1e25,
+                  nu_obs_hz=43e9, workers=1)
+    emitting = render_medium_image(observer, medium, backend="native", **kwargs)
+    assert emitting.intensity_nu[0, 0] > 0.0
+    monkeypatch.setattr(plasma, "interpolated_primitives", lambda *xyz: None)
+    for backend in ("auto", "native", "cpp", "python"):
+        assert resolve_grmhd_backend(backend, medium) == "python"
+    with pytest.raises(ValueError, match="requires Python transfer"):
+        native_grmhd_medium(medium)
+    dark = render_medium_image(observer, medium, backend="native", **kwargs)
+    np.testing.assert_array_equal(dark.intensity_nu, np.zeros((1, 1)))
+    np.testing.assert_array_equal(dark.optical_depth, np.zeros((1, 1)))
