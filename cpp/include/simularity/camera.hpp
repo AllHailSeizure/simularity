@@ -43,6 +43,15 @@ public:
         double roll = 0.0
     );
 
+    static CartesianObserver from_ks(
+        Geometry geometry,
+        double T,
+        double x,
+        double y,
+        double z,
+        const Mat4& frame
+    );
+
     LocalLaunch launch(const Vec3& direction) const;
     Vec3 pointing(bool outward = false) const;
 
@@ -62,6 +71,7 @@ public:
     std::optional<BLEvent> bl_event;
 
 private:
+    CartesianObserver(Geometry geometry, KSEvent event, Mat4 frame);
     void init_from_bl();
     void init_axis(const std::string& model, std::optional<Vec3> beta);
 };

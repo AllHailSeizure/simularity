@@ -196,3 +196,39 @@ def test_cli_success_marks_tracked_run_complete_only_after_sidecars(tmp_path):
     assert status["state"] == "completed"
     loaded = load_archive(run_dir, require_complete=True)
     assert loaded.sidecar_config == loaded.config
+
+
+@pytest.mark.parametrize("sequence", [False, True])
+def test_status_read_retries_only_transient_permission_error(tmp_path, monkeypatch, sequence):
+    """A Windows atomically replaced status can briefly deny readers too."""
+    from simularity.sequence import read_sequence_status
+    from simularity.sequence.schema import SequenceError
+    import simularity.launcher as launcher
+
+    path = tmp_path / ("sequence_status.json" if sequence else "run_status.json")
+    path.write_text('{"state": "completed"}', encoding="utf-8")
+    read_status = read_sequence_status if sequence else read_run_status
+    original = Path.read_text
+    calls = []
+
+    def flaky_read(self, *args, **kwargs):
+        if self == path:
+            calls.append(self)
+            if len(calls) == 1:
+                raise PermissionError("simulated replacement sharing lock")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", flaky_read)
+    monkeypatch.setattr(launcher.time, "sleep", lambda _: None)
+    assert read_status(tmp_path)["state"] == "completed"
+    assert len(calls) == 2
+
+    def always_blocked(self, *args, **kwargs):
+        calls.append(self)
+        raise PermissionError("persistent denied read")
+
+    calls.clear()
+    monkeypatch.setattr(Path, "read_text", always_blocked)
+    with pytest.raises(SequenceError if sequence else PermissionError):
+        read_status(tmp_path)
+    assert len(calls) == 20

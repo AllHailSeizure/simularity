@@ -21,7 +21,11 @@ COORDINATE_KEYS = ("T", "x", "y", "z")
 SCENE_KEYS = ("M", "spin", "charge", "disc", "sky", "grmhd")
 DISC_KEYS = ("enabled", "r_out")
 SKY_KEYS = ("catalog", "map")
-GRMHD_KEYS = ("path", "time")
+GRMHD_CALIBRATION_KEYS = (
+    "mass_msun", "distance_pc", "m_unit_g", "freq_hz",
+    "r_high", "r_low", "sigma_cut",
+)
+GRMHD_KEYS = ("path", "time", *GRMHD_CALIBRATION_KEYS)
 
 _SCHEMA = load_sequence_schema()
 
@@ -99,6 +103,12 @@ def _validate_grmhd(grmhd: Any) -> dict[str, Any]:
     validated: dict[str, Any] = {"path": path}
     if "time" in payload:
         validated["time"] = _finite_number(payload["time"], "scene.grmhd.time")
+    for key in GRMHD_CALIBRATION_KEYS:
+        if key in payload:
+            value = _finite_number(payload[key], f"scene.grmhd.{key}")
+            if value <= 0.0:
+                raise SequenceError(f"scene.grmhd.{key} must be positive")
+            validated[key] = value
     return validated
 
 

@@ -220,3 +220,88 @@ def test_fixture_is_real_verified_scan():
     intra = [record for record in table.records if {record.station_1, record.station_2} == {"AA", "AP"}]
     assert intra
     assert intra[0].amplitude_jy == pytest.approx(1.2, abs=0.05)
+
+
+def test_amplitude_populations_preserve_rows_and_sse():
+    from simularity.instruments.eht.data import VisibilityRecord
+    from simularity.instruments.eht.diagnostics import amplitude_diagnostics
+
+    records = [
+        VisibilityRecord("0", "AP", "AA", 0, 0, 1.3, 0, 0.01),
+        VisibilityRecord("1", "JC", "SM", 0, 0, 1.1, 0, 0.01),
+        VisibilityRecord("1", "AA", "LM", 1e9, 0, 0.1, 0, 0.01),
+        VisibilityRecord("2", "LM", "AA", -1e9, 0, 0.3, 0, 0.01),
+    ]
+    residuals = amplitude_diagnostics(records, [0.5, 0.5, 0.2j, 0.2j])
+    assert residuals["intra_site"]["count"] == 2
+    assert residuals["inter_site"]["count"] == 2
+    assert residuals["intra_site"]["sse_jy2"] == pytest.approx(1.0)
+    assert residuals["inter_site"]["sse_jy2"] == pytest.approx(0.02)
+    assert residuals["all"]["sse_jy2"] == pytest.approx(1.02)
+    assert residuals["all"]["rms_jy"] == pytest.approx(math.sqrt(1.02 / 4))
+    assert residuals["baselines"]["AA-LM"]["count"] == 2
+    assert set(residuals["baselines"]) == {"AA-AP", "AA-LM", "JC-SM"}
+    only_intra = amplitude_diagnostics(records[:2], [0.5, 0.5])
+    assert only_intra["inter_site"]["rms_jy"] is None
+    with pytest.raises(ValueError, match="per observed row"):
+        amplitude_diagnostics(records, [0.5])
+
+
+def test_closure_flags_thermal_errors_and_undefined_phase():
+    from simularity.instruments.eht.data import VisibilityRecord
+    from simularity.instruments.eht.diagnostics import closure_diagnostics
+
+    records = [
+        VisibilityRecord("1", "AA", "AP", 0, 0, 1.0, 0, 0.1),
+        VisibilityRecord("1", "AP", "LM", 2e9, 0, 0.1, 0, 0.1),
+        VisibilityRecord("1", "LM", "AA", -2e9, 0, 1.0, 0, 0.1),
+        VisibilityRecord("2", "AA", "AZ", 1e9, 0, 1.0, -170, 0.1),
+        VisibilityRecord("2", "AZ", "LM", 1e9, 0, 1.0, 0, 0.1),
+        VisibilityRecord("2", "LM", "AA", -2e9, 0, 1.0, 0, 0.1),
+    ]
+    model = [1, 1, 1, np.exp(1j * math.radians(170)), 1, 1]
+    result = closure_diagnostics(records, model)
+    assert result["n_timestamps"] == 2
+    assert result["populations"]["all"]["triangle_count"] == 2
+    assert result["populations"]["both_flags"]["triangle_count"] == 1
+    assert result["populations"]["neither_flag"]["triangle_count"] == 1
+    weak, good = result["rows"]
+    assert weak["contains_weak_baseline"]
+    assert weak["thermal_sigma_deg_approx"] is None
+    assert good["thermal_sigma_deg_approx"] == pytest.approx(math.degrees(math.sqrt(0.03)))
+    assert good["residual_deg"] == pytest.approx(-20.0)
+    assert result["nontrivial_triangles"]["AA-AZ-LM"]["count"] == 1
+    zero = closure_diagnostics(records, [1, 1, 1, 0, 1, 1])
+    assert zero["populations"]["all"]["triangle_count"] == 2
+    assert zero["populations"]["all"]["count"] == 1
+    assert zero["rows"][1]["residual_deg"] is None
+    with pytest.raises(ValueError, match="duplicate"):
+        closure_diagnostics(records + records[:1], model + model[:1])
+
+
+def test_eht_diagnostic_bundle_keeps_exact_model_samples(tmp_path):
+    import csv
+    from PIL import Image
+    from simularity.instruments.eht.diagnostics import write_comparison_bundle
+
+    table = read_visibility_csv(FIXTURE_CSV)
+    model = np.asarray([record.visibility * 0.4123456789012 for record in table.records])
+    result = write_comparison_bundle(tmp_path, table.records, model)
+    amplitude = result["amplitude"]
+    assert amplitude["all"]["count"] == len(table)
+    assert amplitude["intra_site"]["count"] == 2
+    assert amplitude["all"]["sse_jy2"] == pytest.approx(
+        amplitude["intra_site"]["sse_jy2"] + amplitude["inter_site"]["sse_jy2"]
+    )
+    with (tmp_path / "visibility_samples.csv").open() as handle:
+        rows = list(csv.DictReader(handle))
+    recovered = [complex(float(row["model_real_jy"]), float(row["model_imag_jy"])) for row in rows]
+    assert np.array_equal(model, recovered)
+    phases = json.loads((tmp_path / "closure_samples.json").read_text())
+    assert len(phases) == result["closure"]["populations"]["all"]["triangle_count"]
+    assert json.loads((tmp_path / "comparison_summary.json").read_text()) == result
+    with Image.open(tmp_path / "visibility_amplitudes.png") as image:
+        assert image.size == (1200, 800)
+    for name in result["plotted_nontrivial_triangles"]:
+        with Image.open(tmp_path / f"closure_{name}.png") as image:
+            assert image.size == (1200, 800)

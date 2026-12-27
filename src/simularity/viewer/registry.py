@@ -33,7 +33,9 @@ from simularity.transfer.units import (
 )
 from simularity.viewer.archive import (
     as_archive,
+    camera_from_config,
     config_fov_rad,
+    is_sequence_frame,
     image_shape,
     present_fields,
     reject_manifest_mutation,
@@ -257,9 +259,13 @@ def _hit_map_from_archive(archive: LoadedArchive) -> DiscHitMap:
         xs, ys, omega = pinhole_grid(width, height, fov)
     fov_value = scalar_field(archive, "fov")
     camera_radius = scalar_field(archive, "camera_radius")
-    if camera_radius is None and "r" in archive.config:
-        camera_radius = float(archive.config["r"])
     geometric_mass = scalar_field(archive, "geometric_mass")
+    if is_sequence_frame(archive.config):
+        camera = camera_from_config(archive.config)
+        camera_radius = camera.r
+        geometric_mass = camera.geometry.M
+    elif camera_radius is None and "r" in archive.config:
+        camera_radius = float(archive.config["r"])
     g_inf = None if "g_inf" not in arrays else np.asarray(arrays["g_inf"], dtype=float)
     status = None if "status" not in arrays else np.asarray(arrays["status"])
     return DiscHitMap(
@@ -349,6 +355,23 @@ def _eht_physical_scale(archive: LoadedArchive, params: Mapping[str, Any]) -> tu
     return mass, distance_pc
 
 
+def _eht_camera_geometry(archive: LoadedArchive) -> tuple[float, float]:
+    if is_sequence_frame(archive.config):
+        camera = camera_from_config(archive.config)
+        camera_radius = camera.r
+        geometric_mass = camera.geometry.M
+    else:
+        camera_radius = float(archive.config.get("r", 0.0) or 0.0)
+        geometric_mass = scalar_field(archive, "geometric_mass")
+        if geometric_mass is None or geometric_mass <= 0.0:
+            geometric_mass = 1.0
+    if not math.isfinite(camera_radius) or camera_radius <= 0.0:
+        raise ValueError("EHT angular scale requires a positive camera radius")
+    if not math.isfinite(geometric_mass) or geometric_mass <= 0.0:
+        raise ValueError("EHT angular scale requires a positive geometric mass")
+    return camera_radius, geometric_mass
+
+
 def _eht_pixel_scale(
     archive: LoadedArchive,
     *,
@@ -364,12 +387,7 @@ def _eht_pixel_scale(
     _height, width = image_shape(archive)
     fov = config_fov_rad(archive.config)
     spacing = 2.0 * math.tan(0.5 * fov) / float(width)
-    camera_radius = float(archive.config.get("r", 0.0) or 0.0)
-    if camera_radius <= 0.0:
-        raise ValueError("EHT angular scale requires a positive camera radius")
-    geometric_mass = scalar_field(archive, "geometric_mass")
-    if geometric_mass is None or geometric_mass <= 0.0:
-        geometric_mass = 1.0
+    camera_radius, geometric_mass = _eht_camera_geometry(archive)
     pixel_m = (camera_radius / geometric_mass) * spacing
     r_g_cm = gravitational_radius_cm_from_msun(mass_msun)
     distance_cm = float(distance_pc) * PARSEC_CM
@@ -399,8 +417,7 @@ def _render_eht(archive: LoadedArchive, **params) -> ProjectionResult:
     convolved_temperature = convolve_circular_gaussian(
         temperature, fwhm_rad=beam_fwhm_rad, pixel_rad=pixel_rad
     )
-    camera_radius = float(archive.config.get("r", 0.0) or 0.0)
-    geometric_mass = scalar_field(archive, "geometric_mass") or 1.0
+    camera_radius, geometric_mass = _eht_camera_geometry(archive)
     height, width = intensity.shape
     _, _, omega = pinhole_grid(width, height, fov)
     r_g_cm = gravitational_radius_cm_from_msun(mass)

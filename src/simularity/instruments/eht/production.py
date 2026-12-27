@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
 import platform
 import sys
@@ -26,11 +25,12 @@ from simularity.instruments.eht.beam import (
     uas_to_radians,
 )
 from simularity.instruments.eht.closure import (
-    baseline_lookup,
     scan_closure_phases,
-    triangle_closure_phases,
 )
 from simularity.instruments.eht.data import read_visibility_csv
+from simularity.instruments.eht.diagnostics import (
+    closure_diagnostics, is_intra_site, write_comparison_bundle,
+)
 from simularity.instruments.eht.display import (
     closure_phase_figure,
     false_color_temperature,
@@ -133,53 +133,17 @@ def model_visibilities(image, records, flux_scale: float):
     return scaled, vis
 
 
-def _triangle_longest_baseline_glambda(row: dict) -> float:
-    lengths = []
-    for key in ("u_ij", "u_jk", "u_ki"):
-        u, v = row[key]
-        lengths.append(math.hypot(u, v) / 1.0e9)
-    return max(lengths)
-
-
 def compare_closure_phases(table, model_lookup: dict) -> dict:
-    observed = scan_closure_phases(table)
-    model_rows = []
-    residuals = []
-    times = []
-    seen = set()
-    for record in table.records:
-        if record.time_utc not in seen:
-            seen.add(record.time_utc)
-            times.append(record.time_utc)
-    for time_utc in times:
-        scan = tuple(record for record in table.records if record.time_utc == time_utc)
-        lookup = baseline_lookup(scan)
-        for row in triangle_closure_phases(scan):
-            i, j, k = row["stations"]
-            v_ij = model_lookup[(time_utc, i, j)]
-            v_jk = model_lookup[(time_utc, j, k)]
-            v_ki = model_lookup[(time_utc, k, i)]
-            model_phase = float(np.angle(v_ij * v_jk * v_ki))
-            obs_phase = float(row["closure_phase_rad"])
-            delta = float(np.angle(np.exp(1j * (model_phase - obs_phase))))
-            residuals.append(delta)
-            model_rows.append(
-                {
-                    "stations": [i, j, k],
-                    "time_utc": time_utc,
-                    "longest_baseline_glambda": _triangle_longest_baseline_glambda(row),
-                    "observed_closure_phase_deg": math.degrees(obs_phase),
-                    "model_closure_phase_deg": math.degrees(model_phase),
-                    "residual_deg": math.degrees(delta),
-                }
-            )
-    residual = np.asarray(residuals, dtype=float)
+    """Compare model closure phases using the exact observed timestamps."""
+    values = [model_lookup[(r.time_utc, r.station_1, r.station_2)] for r in table.records]
+    closure = closure_diagnostics(table.records, values)
+    stats = closure["populations"]["all"]
     return {
-        "n_triangles": len(model_rows),
-        "median_abs_residual_deg": float(np.median(np.abs(np.degrees(residual)))) if residual.size else None,
-        "rms_residual_deg": float(np.sqrt(np.mean(residual ** 2)) * 180.0 / math.pi) if residual.size else None,
-        "rows": model_rows,
-        "observed_rows": observed,
+        "n_triangles": stats["triangle_count"],
+        "median_abs_residual_deg": stats["median_abs_deg"],
+        "rms_residual_deg": stats["rms_deg"],
+        "rows": closure["rows"],
+        "observed_rows": scan_closure_phases(table),
     }
 
 
@@ -364,6 +328,20 @@ def _write_report(payload: dict) -> None:
         f"Runtime: {payload['runtime_s']:.1f} s.",
         "",
     ]
+    if "diagnostics" in comparison:
+        diagnostics = comparison["diagnostics"]
+        populations = diagnostics["amplitude"]
+        lines.extend(["## Baseline population comparison", "",
+                      "| Population | Rows | RMS (Jy) | SSE (Jy²) |",
+                      "|---|---:|---:|---:|"])
+        for label in ("all", "intra_site", "inter_site"):
+            row = populations[label]
+            rms = "N/A" if row["rms_jy"] is None else f"{row['rms_jy']:.6f}"
+            lines.append(f"| {label} | {row['count']} | {rms} | {row['sse_jy2']:.6f} |")
+        lines.extend(["", diagnostics["interpretation"],
+                      "See data/eht_m87/diagnostics for per-baseline metrics, exact-time "
+                      "closure diagnostics, and full-precision sampled model visibilities.",
+                      "Scan-averaged comparison convention: " + diagnostics["scan_convention_reference"], ""])
     REPORT_MD.parent.mkdir(parents=True, exist_ok=True)
     REPORT_MD.write_text("\n".join(lines), encoding="utf-8")
     REPORT_JSON.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -393,6 +371,8 @@ def run_production(*, workers: int | None = None) -> dict:
     model_amp = visibility_amplitudes(model_vis)
     amp_residual = model_amp - obs_amp
 
+    diagnostics = write_comparison_bundle(DATA_DIR / "diagnostics", table.records, model_vis)
+
     model_lookup = {}
     for record, visibility in zip(table.records, model_vis):
         model_lookup[(record.time_utc, record.station_1, record.station_2)] = complex(visibility)
@@ -405,14 +385,15 @@ def run_production(*, workers: int | None = None) -> dict:
         obs_amp_jy=obs_amp,
         model_uv_glambda=obs_uv,
         model_amp_jy=model_amp,
+        intra_site_mask=[is_intra_site(record) for record in table.records],
         title="M87* April 11 2017 visibility amplitudes",
     )
     closure_phase_figure(
         RENDER_DIR / "eht_m87_closure_phase.png",
-        obs_uv_glambda=[row["longest_baseline_glambda"] for row in closure["rows"]],
-        obs_phase_deg=[row["observed_closure_phase_deg"] for row in closure["rows"]],
-        model_uv_glambda=[row["longest_baseline_glambda"] for row in closure["rows"]],
-        model_phase_deg=[row["model_closure_phase_deg"] for row in closure["rows"]],
+        obs_uv_glambda=[row["longest_baseline_glambda"] for row in closure["rows"] if row["residual_deg"] is not None],
+        obs_phase_deg=[row["observed_closure_phase_deg"] for row in closure["rows"] if row["residual_deg"] is not None],
+        model_uv_glambda=[row["longest_baseline_glambda"] for row in closure["rows"] if row["residual_deg"] is not None],
+        model_phase_deg=[row["model_closure_phase_deg"] for row in closure["rows"] if row["residual_deg"] is not None],
         title="M87* April 11 2017 closure phases",
     )
 
@@ -438,6 +419,7 @@ def run_production(*, workers: int | None = None) -> dict:
             "frequency_ghz": table.frequency_ghz,
             "median_abs_amp_residual_jy": float(np.median(np.abs(amp_residual))),
             "rms_amp_residual_jy": float(np.sqrt(np.mean(amp_residual ** 2))),
+            "diagnostics": diagnostics,
             "n_triangles": closure["n_triangles"],
             "median_abs_residual_deg": closure["median_abs_residual_deg"],
             "rms_residual_deg": closure["rms_residual_deg"],
