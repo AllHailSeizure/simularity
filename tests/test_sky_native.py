@@ -9,7 +9,8 @@ import pytest
 
 from simularity.sky.backend import native_available
 from simularity.sky.frames import equatorial_unit_vectors
-from simularity.sky.milkyway import synthetic_marker_map
+from simularity.ks.backend import native_module
+from simularity.sky.milkyway import sky_map_from_array, synthetic_marker_map
 from simularity.sky.project import (
     integrate_intensity,
     observed_omega_grid,
@@ -42,6 +43,30 @@ def test_milky_way_sample_parity():
         rtol=1e-12,
         atol=1e-12,
     )
+
+
+@pytest.mark.parametrize("coordinate", ["ra", "dec"])
+@pytest.mark.parametrize("invalid", [np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize("workers", [1, 2])
+def test_nonfinite_sky_coordinates_raise(coordinate, invalid, workers):
+    sky = synthetic_marker_map(40.0, -10.0, width=16, height=8)
+    ra = np.array([0.0, invalid if coordinate == "ra" else 0.0])
+    dec = np.array([0.0, invalid if coordinate == "dec" else 0.0])
+    for backend in ("python", "cpp"):
+        with pytest.raises(ValueError, match="RA and Dec must be finite"):
+            sky.sample_xyz(ra, dec, backend=backend, workers=workers)
+    # Exercise the underlying binding too, bypassing the Python preflight.
+    with pytest.raises(ValueError, match="RA and Dec must be finite"):
+        native_module().sample_sky_xyz(sky.pixels, ra, dec, ra_increases_left=True, workers=workers)
+
+
+def test_milky_way_rounded_wrap_at_south_pole():
+    pixels = np.arange(4 * 8 * 3, dtype=float).reshape(4, 8, 3)
+    sky = sky_map_from_array(pixels)
+    ra = np.nextafter(157.5, np.inf)
+    for backend in ("python", "cpp"):
+        sampled = sky.sample_xyz(ra, -90.0, backend=backend)
+        np.testing.assert_allclose(sampled, pixels[-1, 0], rtol=0.0, atol=1e-12)
 
 
 def test_doppler_planck_shift_parity():

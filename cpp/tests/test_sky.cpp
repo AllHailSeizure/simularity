@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -40,6 +41,32 @@ int main() {
     double sampled[3] = {0.0, 0.0, 0.0};
     sample_equirectangular_xyz(pixels.data(), 4, 8, true, &ra, &dec, 1, sampled, 1);
     check(std::isfinite(sampled[1]), "polar sample is finite");
+
+    const double seam_ra = std::nextafter(157.5, std::numeric_limits<double>::infinity());
+    const double south_pole = -90.0;
+    sample_equirectangular_xyz(pixels.data(), 4, 8, true, &seam_ra, &south_pole, 1, sampled, 1);
+    check_near(sampled[1], 24.0, 1e-12, "rounded wrap at final row samples column zero");
+
+    for (double invalid : {std::numeric_limits<double>::quiet_NaN(),
+                           std::numeric_limits<double>::infinity(),
+                           -std::numeric_limits<double>::infinity()}) {
+        for (bool invalid_ra : {true, false}) {
+            for (int workers : {1, 2}) {
+                const double ra_bad[2] = {0.0, invalid_ra ? invalid : 0.0};
+                const double dec_bad[2] = {0.0, invalid_ra ? 0.0 : invalid};
+                double bad_out[6] = {};
+                bool threw = false;
+                try {
+                    sample_equirectangular_xyz(
+                        pixels.data(), 4, 8, true, ra_bad, dec_bad, 2, bad_out, workers
+                    );
+                } catch (const std::invalid_argument&) {
+                    threw = true;
+                }
+                check(threw, "non-finite sky coordinate throws");
+            }
+        }
+    }
 
     double xyz[3] = {0.2, 0.5, 0.3};
     double g = 1.0;

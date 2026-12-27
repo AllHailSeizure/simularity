@@ -165,6 +165,9 @@ double wrap_deg(double ra) {
 void pixel_coordinates(
     double ra_deg, double dec_deg, int width, int height, bool ra_increases_left, double& x, double& y
 ) {
+    if (!std::isfinite(ra_deg) || !std::isfinite(dec_deg)) {
+        throw std::invalid_argument("sky RA and Dec must be finite");
+    }
     const double ra = wrap_deg(ra_deg);
     const double dec = clip(dec_deg, -90.0, 90.0);
     if (ra_increases_left) {
@@ -181,6 +184,11 @@ void bilinear_sample(
     x = std::fmod(x, static_cast<double>(width));
     if (x < 0.0) {
         x += static_cast<double>(width);
+    }
+    // Adding width to a tiny negative x can round exactly to width.
+    // The periodic pixel at that coordinate is column zero, not one-past-end.
+    if (x >= static_cast<double>(width)) {
+        x = 0.0;
     }
     y = clip(y, 0.0, static_cast<double>(height - 1));
     const int x0 = static_cast<int>(std::floor(x));

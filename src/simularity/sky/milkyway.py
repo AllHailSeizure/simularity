@@ -157,6 +157,8 @@ def _pixel_coordinates(
 def _bilinear_sample(image: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
     height, width = image.shape[:2]
     x = np.mod(x, width)
+    # A tiny negative x may wrap to exactly width through rounding.
+    x = np.where(x >= width, 0.0, x)
     y = np.clip(y, 0.0, height - 1.0)
     x0 = np.floor(x).astype(int)
     y0 = np.floor(y).astype(int)
@@ -208,6 +210,8 @@ class SkyMap:
         ra = np.asarray(ra_deg, dtype=float)
         dec = np.asarray(dec_deg, dtype=float)
         ra, dec = np.broadcast_arrays(ra, dec)
+        if not np.all(np.isfinite(ra)) or not np.all(np.isfinite(dec)):
+            raise ValueError("sky RA and Dec must be finite")
         backend = require_backend(backend)
         if backend == BACKEND_CPP:
             from simularity.ks.backend import native_module
