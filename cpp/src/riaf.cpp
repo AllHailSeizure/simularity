@@ -633,6 +633,11 @@ FluidState RiafPlasma::fluid_state(double x, double y, double z) const {
 RiafMedium::RiafMedium(RiafPlasma plasma_)
     : plasma(std::move(plasma_)), emission(plasma.geometry) {}
 
+RiafMedium::RiafMedium(RiafPlasma plasma_, KappaSynchrotronEmission kappa_emission_)
+    : plasma(std::move(plasma_)),
+      emission(plasma.geometry),
+      kappa_emission(std::move(kappa_emission_)) {}
+
 FluidState RiafMedium::fluid_state(double x, double y, double z) const {
     return plasma.fluid_state(x, y, z);
 }
@@ -640,6 +645,9 @@ FluidState RiafMedium::fluid_state(double x, double y, double z) const {
 TransferCoefficients RiafMedium::coefficients(
     const FluidState& fluid, const Vec4& k_cov, double nu_hz
 ) const {
+    if (kappa_emission.has_value()) {
+        return kappa_emission->coefficients(fluid, k_cov, nu_hz);
+    }
     return emission.coefficients(fluid, k_cov, nu_hz);
 }
 

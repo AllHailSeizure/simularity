@@ -15,7 +15,10 @@ import numpy as np
 
 from simularity.ks.geometry import Geometry
 from simularity.transfer.fluid import FluidState, TransferCoefficients
-from simularity.transfer.synchrotron import ThermalSynchrotronEmission
+from simularity.transfer.synchrotron import (
+    KappaSynchrotronEmission,
+    ThermalSynchrotronEmission,
+)
 
 
 class ElectronDistribution(Protocol):
@@ -82,3 +85,10 @@ def bind_electron_distribution(
 def thermal_synchrotron_distribution(geometry: Geometry) -> ThermalSynchrotronEmission:
     """Default thermal synchrotron evaluator bound to one spacetime."""
     return ThermalSynchrotronEmission(geometry)
+
+
+def kappa_synchrotron_distribution(
+    geometry: Geometry, kappa: float, kappa_width: float | None = None
+) -> KappaSynchrotronEmission:
+    """Kappa-distribution synchrotron evaluator bound to one spacetime."""
+    return KappaSynchrotronEmission(geometry, kappa, kappa_width)
