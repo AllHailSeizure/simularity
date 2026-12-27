@@ -40,9 +40,15 @@ def spherical_triangle_area(a, b, c) -> float:
     a = np.asarray(a, dtype=float)
     b = np.asarray(b, dtype=float)
     c = np.asarray(c, dtype=float)
-    numerator = abs(float(np.dot(a, np.cross(b, c))))
+    # Difference vectors retain precision for tiny triangles. A nonzero
+    # determinant and negative denominator describe a valid area > pi;
+    # only a degenerate great-circle triangle lacks a unique interior.
+    numerator = abs(float(np.dot(a, np.cross(b - a, c - a))))
     denominator = 1.0 + float(np.dot(a, b) + np.dot(b, c) + np.dot(c, a))
-    if denominator <= 0.0:
+    if numerator == 0.0 or (denominator <= 8.0 * np.finfo(float).eps and (
+        np.array_equal(a, -b) or np.array_equal(b, -c) or np.array_equal(c, -a)
+    )):
+        # An antipodal edge has no unique minor arc.
         return 0.0
     return 2.0 * math.atan2(numerator, denominator)
 
@@ -373,19 +379,12 @@ def quad_solid_angle_grid(corner_directions, *, backend: str | None = None, work
     return omega
 
 
-def observed_omega_grid(size: int, fov: float) -> np.ndarray:
-    """Pinhole pixel solid angles for a square camera."""
-    half = math.tan(0.5 * fov)
-    edges = np.linspace(-half, half, size + 1)
-    omega = np.empty((size, size), dtype=float)
-    for j in range(size):
-        y = 0.5 * (edges[j] + edges[j + 1])
-        dy = edges[j + 1] - edges[j]
-        for i in range(size):
-            x = 0.5 * (edges[i] + edges[i + 1])
-            dx = edges[i + 1] - edges[i]
-            omega[j, i] = pixel_solid_angle_pinhole(x, y, dx, dy)
-    return omega
+def observed_omega_grid(size: int, fov: float, *, backend: str | None = None,
+                        workers: int | None = None) -> np.ndarray:
+    """Exact finite pinhole pixel solid angles, not midpoint Jacobians."""
+    return quad_solid_angle_grid(
+        pinhole_corner_directions(size, fov), backend=backend, workers=workers
+    )
 
 
 def integrate_intensity(intensity, omega) -> float:

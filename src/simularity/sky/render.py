@@ -101,7 +101,7 @@ def render_physical_sky(
         backend=backend,
         workers=workers,
     )
-    omega_obs = observed_omega_grid(size, fov)
+    omega_obs = observed_omega_grid(size, fov, backend=backend, workers=workers)
     omega_src = quad_solid_angle_grid(corners, backend=backend, workers=workers)
     star_intensity = project_stars_quads(
         star_vectors,
