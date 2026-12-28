@@ -156,6 +156,9 @@ jobs:
           cmake -S build/grite-consumer-source -B build/grite-consumer -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/build/grite-relocated"
           cmake --build build/grite-consumer --config Release
           ctest --test-dir build/grite-consumer -C Release --output-on-failure
+          exe="$PWD/build/grite-relocated/bin/grite"
+          if [ "$RUNNER_OS" = "Windows" ]; then exe="$exe.exe"; fi
+          cmake "-DGRITE_EXE=$exe" -P cpp/tests/cli_smoke.cmake
 
   tests:
     # Keep the exact required check name used by the master ruleset

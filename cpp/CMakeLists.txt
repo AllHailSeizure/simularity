@@ -102,6 +102,23 @@ if(GRITE_BUILD_TESTS)
     add_test(NAME simularity_sky_tests COMMAND simularity_sky_tests)
 endif()
 
+# The standalone application belongs to the engine, not the Python wheel.
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(_grite_cli_default ON)
+else()
+    set(_grite_cli_default OFF)
+endif()
+option(GRITE_BUILD_CLI "Build the native GRITE command-line application" ${_grite_cli_default})
+if(GRITE_BUILD_CLI)
+    add_executable(grite_cli cli/main.cpp)
+    set_target_properties(grite_cli PROPERTIES OUTPUT_NAME grite)
+    target_link_libraries(grite_cli PRIVATE GRITE::core)
+    if(GRITE_BUILD_TESTS)
+        add_test(NAME grite_cli_tests COMMAND "${CMAKE_COMMAND}"
+            "-DGRITE_EXE=$<TARGET_FILE:grite_cli>" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_smoke.cmake")
+    endif()
+endif()
+
 # Standalone builds install a relocatable CMake package by default. A
 # Simularity wheel build explicitly disables this to avoid shipping native
 # development files in the Python distribution.
@@ -112,6 +129,9 @@ else()
 endif()
 option(GRITE_INSTALL "Install GRITE headers, archive and CMake package" ${_grite_install_default})
 if(GRITE_INSTALL)
+    if(GRITE_BUILD_CLI)
+        install(TARGETS grite_cli RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    endif()
     set(grite_config_dir "${CMAKE_INSTALL_LIBDIR}/cmake/GRITE")
     install(TARGETS simularity_core EXPORT GRITETargets
         ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
