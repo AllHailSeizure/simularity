@@ -85,3 +85,14 @@ def test_native_pixel_inspector_does_not_call_reference_history(tmp_path, monkey
         assert inspection.history.r[-1] == pytest.approx(inspection.hit_r, abs=1e-7)
     else:
         assert inspection.metadata["ray_history"]["asymptotic_tail_not_sampled"]
+
+
+def test_application_default_does_not_fall_back_to_reference(monkeypatch):
+    from simularity.transfer import backend as transfer
+    from simularity.sky import backend as sky
+    monkeypatch.setattr(transfer, "native_available", lambda: False)
+    monkeypatch.setattr(transfer, "native_grmhd_available", lambda: False)
+    monkeypatch.setattr(sky, "native_available", lambda: False)
+    for fn in (transfer.require_backend, transfer.resolve_grmhd_backend, sky.require_backend):
+        with pytest.raises(ImportError):
+            fn(None)

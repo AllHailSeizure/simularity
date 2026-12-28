@@ -1892,6 +1892,73 @@ PYBIND11_MODULE(_native, m) {
     );
 
     m.def(
+        "integrate_transfer_ray_state",
+        [](const Geometry& geometry,
+           const py::array& state0,
+           const py::array& observer_u,
+           const TransferMedium& medium,
+           double r_g_cm,
+           double nu_obs_hz,
+           double r_obs,
+           double r_stop,
+           const py::object& r_escape,
+           double tau_cut,
+           double rtol,
+           double atol,
+           double lam_max,
+           int n_sub,
+           const py::object& r_emit) {
+            TransferOptions options;
+            options.r_g_cm = r_g_cm;
+            options.nu_obs_hz = nu_obs_hz;
+            options.r_obs = r_obs;
+            options.r_stop = r_stop;
+            if (!r_escape.is_none()) {
+                options.r_escape = py::cast<double>(r_escape);
+            }
+            options.tau_cut = tau_cut;
+            options.rtol = rtol;
+            options.atol = atol;
+            options.lam_max = lam_max;
+            options.n_sub = n_sub;
+            if (!r_emit.is_none()) {
+                options.r_emit = py::cast<double>(r_emit);
+            }
+            const auto packed = numpy_to_state(state0);
+            const HamiltonianState state = HamiltonianState::from_array(packed.data());
+            const Vec4 velocity = numpy_to_vec4(observer_u);
+            RayTransferResult ray;
+            {
+                py::gil_scoped_release release;
+                ray = integrate_ray(geometry, state, velocity, medium, options);
+            }
+            py::dict out;
+            out["intensity_invariant"] = ray.intensity_invariant;
+            out["optical_depth"] = ray.optical_depth;
+            out["intensity_nu"] = ray.intensity_nu;
+            out["stop"] = ray.stop;
+            out["n_steps"] = ray.n_steps;
+            out["r_min"] = ray.r_min;
+            return out;
+        },
+        py::arg("geometry"),
+        py::arg("state0"),
+        py::arg("observer_u"),
+        py::arg("medium"),
+        py::arg("r_g_cm"),
+        py::arg("nu_obs_hz"),
+        py::arg("r_obs"),
+        py::arg("r_stop"),
+        py::arg("r_escape") = py::none(),
+        py::arg("tau_cut") = kDefaultTauCut,
+        py::arg("rtol") = kDefaultTransferRtol,
+        py::arg("atol") = kDefaultTransferAtol,
+        py::arg("lam_max") = 2.0e4,
+        py::arg("n_sub") = 1,
+        py::arg("r_emit") = py::none()
+    );
+
+    m.def(
         "render_transfer_batch",
         [](const CartesianObserver& observer,
            const py::array& xs,

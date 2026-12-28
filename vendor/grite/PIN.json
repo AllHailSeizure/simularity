@@ -1,10 +1,10 @@
 {
-  "commit": "21373d897cadedbd3855c35f357c77f9b0c67f3e",
+  "commit": "f483c89c79d217efa1915281c085fdbfd9692a44",
   "files": {
     "CMakeLists.txt": "607abe6a7e4bea38cb9316cb2d469e89765bc9366a8d43c097517beb88e93d9e",
     "LICENSE": "a3913383d441a69f5b29dc24e37daed463eec237c760c19c444fb0237f0f7da7",
     "SOURCE_PROVENANCE.md": "6066d49a861746162ec03f387ee1d1578d585ad3ed3456c065676348ecb39391",
-    "bindings/native.cpp": "7b3f1a6ebb374e192db88761a72d586b4dfd489a800f15e64a647dcc80d10a6c",
+    "bindings/native.cpp": "f3325abc1a6b51792fda38a8accb8df569e7836cff5278a8966de7758f5d031b",
     "cmake/GRITEConfig.cmake.in": "d185497641d83212020692e2828dc06ef5a2c4e397849828704ee915b5f435a4",
     "cmake/version.hpp.in": "27b8a0888256471f622d1050dadab6a99fc112eab6f769e139ab2d286703d31e",
     "include/simularity/batch.hpp": "c67f9ffa8feb554f06ca73d23b3ea0da22c4052e0237830e020c357e1cffebfe",

@@ -343,7 +343,7 @@ def test_multithreaded_native_output_is_deterministic(tmp_path):
     np.testing.assert_array_equal(serial.optical_depth, parallel.optical_depth)
 
 
-def test_custom_python_distribution_falls_back_to_python(tmp_path):
+def test_custom_python_distribution_uses_native_callback_transfer(tmp_path):
     dump = _dump(tmp_path, COORD_MKS)
     geometry = Geometry(1.0, SPIN)
     plasma = _plasma(dump, geometry)
@@ -356,7 +356,7 @@ def test_custom_python_distribution_falls_back_to_python(tmp_path):
             return TransferCoefficients(1.25e-16, 2.5e-18)
 
     medium = GrmhdMedium(plasma, emission=_MockDistribution())
-    assert resolve_grmhd_backend("native", medium) == "python"
+    assert resolve_grmhd_backend("native", medium) == "cpp"
     python_image = _render(medium, geometry, backend="python", workers=1)
     native_request = _render(medium, geometry, backend="native", workers=1)
     _assert_image_parity(python_image, native_request)
