@@ -1,3 +1,3 @@
-"""Boyer–Lindquist checkerboard renderer for the Kerr–Newman family."""
+"""Boyerâ€“Lindquist checkerboard renderer for the Kerrâ€“Newman family."""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
