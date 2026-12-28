@@ -1,8 +1,7 @@
 """Backend selection for physical-sky sampling and star projection.
 
-``backend="python"`` is the NumPy/SciPy reference. ``backend="cpp"`` uses the
-C++20 helpers in ``simularity.ks._native``. The default is ``cpp`` when the
-native extension exports the sky helpers, otherwise ``python``.
+``backend="cpp"`` uses the bundled GRITE C++20 helpers. Reference
+verification lives in standalone GRITE; no Python fallback is available.
 """
 
 from __future__ import annotations

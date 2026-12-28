@@ -68,7 +68,28 @@ jobs:
         run: python3 -m pip install --no-build-isolation -e ".[ui]"
 
       - name: Verify pinned GRITE source
-        run: python scripts/vendor_grite.py --verify
+        id: grite_pin
+        run: |
+          python scripts/vendor_grite.py --verify
+          echo "revision=$(python -c 'import json; print(json.load(open("vendor/grite/PIN.json"))["commit"])')" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout independent GRITE verification at the exact source pin
+        uses: actions/checkout@v4
+        with:
+          repository: AllHailSeizure/grite
+          ref: ${{ steps.grite_pin.outputs.revision }}
+          path: build/grite-reference
+          persist-credentials: false
+
+      - name: Verify worldline adapter against the independent pinned reference
+        env:
+          GRITE_REFERENCE_PARITY: '1'
+          PYTHONPATH: ${{ github.workspace }}/build/grite-reference/validation/python
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          test "$(git -C build/grite-reference rev-parse HEAD)" = "${{ steps.grite_pin.outputs.revision }}"
+          python -c "from grite_reference.worldline import integrate_worldline; from simularity.transfer.backend import native_available; assert native_available()"
+          python -m pytest tests/test_worldline_native.py -k test_native_worldline_matches_reference -v
 
       - name: Run unit tests
         env:

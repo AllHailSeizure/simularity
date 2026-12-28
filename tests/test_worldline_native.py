@@ -1,5 +1,6 @@
 """Cross-horizon native/reference integration and sequence parity."""
 
+import os
 import numpy as np
 import pytest
 
@@ -22,7 +23,25 @@ def _initial():
     position = np.array([source.event.T, source.event.x, source.event.y, source.event.z])
     return geometry, source, position
 
-
+@pytest.mark.skipif(os.environ.get("GRITE_REFERENCE_PARITY") != "1", reason="requires the separately checked out pinned GRITE Python reference")
+@pytest.mark.parametrize("acceleration", [None, np.array([0., .01, 0., 0.]),
+                                         lambda tau: np.array([0., .01 if tau > .5 else 0., 0., 0.])])
+def test_native_worldline_matches_reference(acceleration):
+    geometry, source, position = _initial()
+    kw = dict(tetrad=source.frame[1:], tau_max=2.2, interior_margin=.6,
+              sample_times=[.3, .7, 1.5658, 1.5660], max_step=.05,
+              acceleration=acceleration, compute_tides=False)
+    from grite_reference.ks.geometry import Geometry as ReferenceGeometry
+    from grite_reference.worldline import integrate_worldline as reference_worldline
+    a = reference_worldline(ReferenceGeometry(1.0, 0.9), position, source.u, backend="python", **kw)
+    b = integrate_worldline(geometry, position, source.u, backend="cpp", **kw)
+    assert a.success and b.success
+    assert a.stop == b.stop
+    np.testing.assert_allclose(a.tau, b.tau, rtol=0, atol=2e-10)
+    np.testing.assert_allclose(a.position, b.position, rtol=0, atol=2e-10)
+    np.testing.assert_allclose(a.four_velocity, b.four_velocity, rtol=0, atol=2e-10)
+    np.testing.assert_allclose(a.spatial_tetrad, b.spatial_tetrad, rtol=0, atol=2e-10)
+    assert max(s.tetrad_error for s in b.samples) < 1e-11
 
 
 def test_worldline_sequence_crosses_horizon(tmp_path):
