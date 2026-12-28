@@ -26,6 +26,15 @@ constexpr double kKRelTol = 1e-10;
 constexpr double kKSwitch = 1e-4;
 constexpr const char* kBudgetExhausted = "field-evaluation budget exhausted";
 
+// Both plain and recorded traces accept the same nonzero finite direction.
+inline std::optional<Vec3> normalized_view_direction(const Vec3& direction) {
+    const double norm = std::sqrt(
+        direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]
+    );
+    if (!std::isfinite(norm) || norm == 0.0) return std::nullopt;
+    return Vec3{direction[0] / norm, direction[1] / norm, direction[2] / norm};
+}
+
 inline bool exact_axis(double x, double y) { return x == 0.0 && y == 0.0; }
 
 inline bool radius_reached(double r, double target) {
@@ -512,16 +521,13 @@ CartesianTraceResult trace_observer(
     const TraceOptions& options,
     Observer& step_observer
 ) {
-    const double norm = std::sqrt(
-        direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]
-    );
-    if (!std::isfinite(norm) || norm == 0.0) {
+    const auto unit = trace_detail::normalized_view_direction(direction);
+    if (!unit) {
         CartesianTraceResult result;
         result.failure = "expected a nonzero three-direction";
         return result;
     }
-    const Vec3 unit{direction[0] / norm, direction[1] / norm, direction[2] / norm};
-    const LocalLaunch launch = observer.launch(unit);
+    const LocalLaunch launch = observer.launch(*unit);
     return trace_launch(observer, launch.p_cov, options, step_observer);
 }
 

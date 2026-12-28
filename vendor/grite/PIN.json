@@ -1,9 +1,9 @@
 {
-  "commit": "f483c89c79d217efa1915281c085fdbfd9692a44",
+  "commit": "6a96570bd816e6ca4db1da836a7c5c9e2ac3b95c",
   "files": {
     "CMakeLists.txt": "607abe6a7e4bea38cb9316cb2d469e89765bc9366a8d43c097517beb88e93d9e",
     "LICENSE": "a3913383d441a69f5b29dc24e37daed463eec237c760c19c444fb0237f0f7da7",
-    "SOURCE_PROVENANCE.md": "6066d49a861746162ec03f387ee1d1578d585ad3ed3456c065676348ecb39391",
+    "SOURCE_PROVENANCE.md": "f59f8acd913a92f4679cecc740d3fd92906148f4e55a5fe5c6908f984f995d2a",
     "bindings/native.cpp": "f3325abc1a6b51792fda38a8accb8df569e7836cff5278a8966de7758f5d031b",
     "cmake/GRITEConfig.cmake.in": "d185497641d83212020692e2828dc06ef5a2c4e397849828704ee915b5f435a4",
     "cmake/version.hpp.in": "27b8a0888256471f622d1050dadab6a99fc112eab6f769e139ab2d286703d31e",
@@ -33,7 +33,7 @@
     "include/simularity/tail.hpp": "cbbdebe5c7ac047db968f642efe546bc7bd696387fe04a733f1bd2bb69899005",
     "include/simularity/thermal_table.hpp": "f19401eda89aba7a0af931e5de1a17d503d90fdb4b09aade0398b886a18d71d8",
     "include/simularity/trace.hpp": "97552f30391a395f9594eba6f807f8f231585ee7a849c60dd5a51d72230bae36",
-    "include/simularity/trace_impl.hpp": "42f08d31d58dcad695cfb2512915b9b1d6eadaa8783d2fc7de64da437c926cf5",
+    "include/simularity/trace_impl.hpp": "4aefc5cffef61a240946e2ff2debcea46cba82c05c553abdae4a57ac42afa30a",
     "include/simularity/transfer.hpp": "f56dd4cda33ce26dc5f5242ee55fb6fc752c49278f27ab31c840180a662a38ea",
     "include/simularity/transfer_units.hpp": "13c849e11df8a559152a37e96a5e4aeeffa478b2fdf19555ab8611de1bb22ad9",
     "include/simularity/worldline.hpp": "d098c874c85c75071089e9d01e18ce93bf2c2e6b9c9fb198113e7baaf171bae3",
@@ -65,7 +65,7 @@
     "src/tail.cpp": "85b522c8fcc1264fbb947c7abd1726959b99920b1207f940baef25e61c9663b3",
     "src/thermal_table.cpp": "0df53f46d1a694c4aab27b0c84ba49059350225ce57893c2dc25f2b6539a8168",
     "src/thermal_table_data.hpp": "dc65afc11375b2a83e851d1396f2349bfcd93ed9263cd6a5aa1a9688d6bea978",
-    "src/trace.cpp": "ca8dbe3dbbe0513f955327b55c2446eeecd0ecb9a3368826c9a4d2137b246f30",
+    "src/trace.cpp": "cea6afbf3d4ae23330d9d9f8df0c3a52ab4c0550129c29fa17e8bfba64d25d87",
     "src/transfer.cpp": "ca84fc15fab470cd049dde153692edfe3ef95decaa0b96f8cdd92b645edfb0e4",
     "src/transfer_units.cpp": "4a93643556745b7d4f0b4db4e2343961ea1ce290c0857e5e65cd9ec30966b4ee",
     "src/worldline.cpp": "1bb366a05f094e9e7f605fde2eab7bfc667fc836499b22a9400bdc94baf9be89"

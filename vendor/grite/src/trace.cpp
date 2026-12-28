@@ -25,8 +25,13 @@ CartesianTraceHistory trace_observer_history(
     const Vec3& direction,
     const TraceOptions& options
 ) {
-    const LocalLaunch launch = observer.launch(direction);
     CartesianTraceHistory history;
+    const auto unit = trace_detail::normalized_view_direction(direction);
+    if (!unit) {
+        history.result.failure = "expected a nonzero three-direction";
+        return history;
+    }
+    const LocalLaunch launch = observer.launch(*unit);
     const auto& event = observer.event;
     history.samples.push_back({0.0, pack_state(event.T, event.x, event.y, event.z, launch.p_cov)});
     AcceptedHistoryObserver recorder{history.samples};
