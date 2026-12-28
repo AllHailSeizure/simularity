@@ -13,7 +13,7 @@ from simularity.viewer import inspect_pixel
 from tests.test_sequence_runner import CALIBRATION, _dump
 
 
-@pytest.mark.parametrize("backend", ["python", "cpp"])
+@pytest.mark.parametrize("backend", ["cpp"])
 def test_grmhd_sequence_inspector_replays_pixel_and_checks_source(tmp_path, backend):
     if backend == "cpp" and not native_grmhd_available():
         pytest.skip("native GRMHD extension not available")

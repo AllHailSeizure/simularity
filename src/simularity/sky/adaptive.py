@@ -171,7 +171,7 @@ def _triangle_hits(tree, vectors, rays, keys):
 
 
 def adaptive_stars(size, depth, trace, star_vectors, star_flux, temperatures, omega, *,
-                   distortion=.15, jacobian_rtol=None, backend="python", ray_budget=2000000,
+                   distortion=.15, jacobian_rtol=None, backend="cpp", ray_budget=2000000,
                    root_ray_budget=0, root_residual_tol=1e-8, root_jacobian_rtol=.005):
     """Return adaptive stellar flux/radiance and explicit resolved areas.
 

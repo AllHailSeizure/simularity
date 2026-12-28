@@ -45,7 +45,7 @@ def test_matched_workflow(monkeypatch, tmp_path):
     monkeypatch.setattr(matched, "render_riaf_230ghz", riaf)
     out = tmp_path / "run"
     args = ["--dump", str(dump), "--eht-dir", str(tmp_path), "--output-dir",
-            str(out), "--size", "8", "--backend", "python", "--workers", "1",
+            str(out), "--size", "8", "--backend", "native", "--workers", "1",
             "--rtol", "1e-7", "--atol", "1e-9"]
     assert matched.main(args) == 0
     for field in ("size", "workers", "rtol", "atol", "tau_cut", "backend"):
@@ -83,5 +83,5 @@ def test_wrong_dump_fails_before_render(tmp_path):
     with pytest.raises(ValueError, match="pinned SANE"):
         matched.main(["--dump", str(path), "--eht-dir", str(tmp_path),
                       "--output-dir", str(tmp_path / "run"), "--size", "8",
-                      "--backend", "python"])
+                      "--backend", "native"])
     assert not (tmp_path / "run").exists()

@@ -188,7 +188,7 @@ def test_real_sequence_cli_to_png_assembly(tmp_path):
     config.write_text(dumps_sequence({"schema_version": 1, "frames": frames}), encoding="utf-8")
     directory = tmp_path / "run"
     assert main(["sequence", "--config", str(config), "--output-dir", str(directory),
-                 "--size", "2", "--backend", "python"]) == 0
+                 "--size", "2", "--backend", "cpp"]) == 0
     output = tmp_path / "png"
     assert main(["assemble", "--sequence-dir", str(directory), "--output-dir", str(output),
                  "--view", "human_eye", "--nd", "2", "--exposure", "0.5"]) == 0

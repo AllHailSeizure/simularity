@@ -20,7 +20,7 @@ from simularity.sky.render import render_traced_sky
 from simularity.sky.schema import StarCatalog, empty_stars, unit_vectors
 from simularity.viewer.sequence import SequenceDirectory, SequencePlayback, assemble_sequence
 
-SETTINGS = {"size": 2, "fov": 20., "yaw": 160., "backend": "python",
+SETTINGS = {"size": 2, "fov": 20., "yaw": 160., "backend": "cpp",
             "rtol": 1e-8, "atol": 1e-10, "workers": 1}
 
 
@@ -71,7 +71,7 @@ def test_actual_traced_sky_and_viewer_relative_assets(tmp_path):
     assert status["state"] == "completed" and status["completed_frames"] == [0, 1]
     original = StarCatalog.load(catalog)
     expected_map = load_milkyway_map(path=sky_map)
-    options = {"backend": "python", "rtol": SETTINGS["rtol"], "atol": SETTINGS["atol"],
+    options = {"backend": "cpp", "rtol": SETTINGS["rtol"], "atol": SETTINGS["atol"],
                "workers": 1, "yaw": math.radians(SETTINGS["yaw"])}
     radiances = []
     for i, frame in enumerate(sequence["frames"]):

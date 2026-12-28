@@ -17,7 +17,6 @@ from simularity.ks.backend import native_module
 from simularity.ks.camera import CartesianObserver
 from simularity.sequence.runner import _dump_sha256
 from simularity.transfer.backend import native_camera, native_medium
-from simularity.transfer.camera import _trace_pixel
 from simularity.transfer.gold2020 import GOLD_HORIZON_GAP_M
 from simularity.transfer.grmhd.medium import GrmhdMedium, GrmhdPlasma
 from simularity.transfer.integrator import DEFAULT_TAU_CUT
@@ -86,20 +85,14 @@ def retrace_volume_pixel(
             "atol": float(config["atol"]),
         }
         backend = config["backend"]
-        if backend == "python":
-            intensity, tau = _trace_pixel((
-                camera, medium, x, y, common["r_g_cm"], common["nu_obs_hz"],
-                common["tau_cut"], common["rtol"], common["atol"], 1,
-            ))
-        elif backend == "cpp":
-            r_stop = geometry.outer_horizon() + GOLD_HORIZON_GAP_M * geometry.M
-            payload = native_module().render_transfer_batch(
-                native_camera(camera), np.array([x]), np.array([y]), native_medium(medium),
-                **common, workers=1, r_stop=r_stop, r_emit=medium.r_max * geometry.M, n_sub=1,
-            )
-            intensity, tau = payload["intensity_nu"][0], payload["optical_depth"][0]
-        else:
-            return {"status": "unverified", "reason": "archive backend is unsupported"}
+        if backend != "cpp":
+            return {"status": "unverified", "reason": "archive uses retired reference transfer backend"}
+        r_stop = geometry.outer_horizon() + GOLD_HORIZON_GAP_M * geometry.M
+        payload = native_module().render_transfer_batch(
+            native_camera(camera), np.array([x]), np.array([y]), native_medium(medium),
+            **common, workers=1, r_stop=r_stop, r_emit=medium.r_max * geometry.M, n_sub=1,
+        )
+        intensity, tau = payload["intensity_nu"][0], payload["optical_depth"][0]
         if not all(math.isfinite(float(v)) and float(v) >= 0 for v in (intensity, tau)):
             return {"status": "unverified", "reason": "transfer replay produced invalid values"}
         return {

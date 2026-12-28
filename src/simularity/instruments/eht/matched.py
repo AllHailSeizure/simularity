@@ -30,7 +30,7 @@ from simularity.instruments.eht.production import (
     COMPACT_FLUX_JY, PLASMA_KWARGS, load_observed, model_visibilities,
 )
 from simularity.instruments.eht.visibility import sky_coords_from_calibrated
-from simularity.ks.benchmark import hardware_record
+from simularity.runtime_provenance import hardware_record
 from simularity.transfer.camera import calibrate_transfer_image, render_riaf_230ghz
 from simularity.transfer.grmhd import provenance
 from simularity.transfer.grmhd.benchmark import (
@@ -113,7 +113,7 @@ def main(argv=None) -> int:
     parser.add_argument("--eht-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--size", type=int, required=True)
-    parser.add_argument("--backend", choices=("native", "python"), required=True)
+    parser.add_argument("--backend", choices=("native",), required=True)
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--rtol", type=float, default=DEFAULT_RTOL)
     parser.add_argument("--atol", type=float, default=DEFAULT_ATOL)

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import math
 import os
-from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 
 import numpy as np
@@ -23,7 +22,6 @@ from simularity.ks.geometry import Geometry
 from simularity.ks.backend import default_workers, native_module
 from simularity.transfer.backend import (
     BACKEND_CPP,
-    grmhd_custom_emission,
     native_camera,
     native_medium,
     require_backend,
@@ -44,8 +42,6 @@ from simularity.transfer.integrator import (
     DEFAULT_ATOL,
     DEFAULT_RTOL,
     DEFAULT_TAU_CUT,
-    integrate_ray,
-    launch_state,
 )
 from simularity.transfer.units import (
     GOLD_DISTANCE_CM,
@@ -118,75 +114,10 @@ def impact_parameter_grid(
     return x, y, omega, dx, dy
 
 
-def _trace_pixel(payload):
-    """Worker entry: one camera pixel. Kept top-level so processes can pickle it."""
-    observer, medium, x, y, r_g_cm, nu_obs_hz, tau_cut, rtol, atol, n_sub = payload
-    geometry = observer.geometry
-    camera_radius = observer.r
-    r_stop = 0.0 if geometry.flat else geometry.outer_horizon() + GOLD_HORIZON_GAP_M * geometry.M
-    direction = pinhole_view(float(x), float(y))
-    state0 = launch_state(observer, direction)
-    r_emit = getattr(medium, "r_max", None)
-    mass_geom = geometry.M if geometry.M > 0.0 else 1.0
-    if r_emit is not None:
-        r_emit = float(r_emit) * mass_geom
-    # A far-field round trip is about 2 r_o; keep a margin for lensed paths.
-    lam_max = max(2.0e4, 4.0 * camera_radius)
-    ray = integrate_ray(
-        geometry,
-        state0,
-        observer.u,
-        medium,
-        r_g_cm=r_g_cm,
-        nu_obs_hz=nu_obs_hz,
-        r_obs=camera_radius,
-        r_stop=r_stop,
-        r_escape=camera_radius,
-        tau_cut=tau_cut,
-        rtol=rtol,
-        atol=atol,
-        lam_max=lam_max,
-        n_sub=n_sub,
-        r_emit=r_emit,
-        backend="python",
-    )
-    if ray.stop in {"affine_limit", "solver_failure"}:
-        raise RuntimeError(
-            f"camera ray at ({x}, {y}) stopped with {ray.stop} before capture or escape"
-        )
-    return ray.intensity_nu, ray.optical_depth
-
-
 # Each process owns a single read-only observer/medium/configuration. With spawn
 # the medium is serialized once at process startup; with fork the immutable
 # dump can stay copy-on-write. Pixel tasks contain just two scalar coordinates.
 _WORKER_TRANSFER_CONTEXT: tuple | None = None
-
-
-def _init_transfer_worker(context: tuple) -> None:
-    global _WORKER_TRANSFER_CONTEXT
-    _WORKER_TRANSFER_CONTEXT = context
-
-
-def _trace_worker_pixel(xy: tuple[float, float]):
-    """Reconstruct the serial ray arguments from this worker's run context."""
-    context = _WORKER_TRANSFER_CONTEXT
-    if context is None:
-        raise RuntimeError("transfer worker has no initialized render context")
-    return _trace_pixel((*context[:2], *xy, *context[2:]))
-
-
-def _trace_python_pixels(jobs, workers: int):
-    if workers == 1 or len(jobs) == 1:
-        return [_trace_pixel(job) for job in jobs]
-    # Every job shares the same observer, medium, and transfer options.
-    # Keep only the per-pixel coordinates in the process queue.
-    context = (*jobs[0][:2], *jobs[0][4:])
-    pixels = (job[2:4] for job in jobs)
-    with ProcessPoolExecutor(
-        max_workers=workers, initializer=_init_transfer_worker, initargs=(context,),
-    ) as pool:
-        return list(pool.map(_trace_worker_pixel, pixels, chunksize=1))
 
 
 def render_medium_image(
@@ -224,46 +155,30 @@ def render_medium_image(
     xs, ys, omega_local, _dx, _dy = impact_parameter_grid(size, fov_m, camera_radius)
     intensity = np.zeros((size, size), dtype=float)
     tau = np.zeros((size, size), dtype=float)
-    if backend == BACKEND_CPP:
-        workers = default_workers(workers)
-        r_stop = 0.0 if geometry.flat else geometry.outer_horizon() + GOLD_HORIZON_GAP_M * geometry.M
-        r_emit = getattr(medium, "r_max", None)
-        mass_geom = geometry.M if geometry.M > 0.0 else 1.0
-        if r_emit is not None:
-            r_emit = float(r_emit) * mass_geom
-        native = native_module()
-        payload = native.render_transfer_batch(
-            native_camera(observer),
-            np.ascontiguousarray(xs.reshape(-1), dtype=float),
-            np.ascontiguousarray(ys.reshape(-1), dtype=float),
-            native_medium(medium),
-            r_g_cm=r_g_cm,
-            nu_obs_hz=nu_obs_hz,
-            tau_cut=tau_cut,
-            rtol=rtol,
-            atol=atol,
-            workers=workers,
-            r_stop=r_stop,
-            r_emit=r_emit,
-            n_sub=n_sub,
-        )
-        intensity = np.asarray(payload["intensity_nu"], dtype=float).reshape(size, size)
-        tau = np.asarray(payload["optical_depth"], dtype=float).reshape(size, size)
-    else:
-        jobs = [
-            (observer, medium, float(xs[j, i]), float(ys[j, i]), r_g_cm, nu_obs_hz, tau_cut, rtol, atol, n_sub)
-            for j in range(size)
-            for i in range(size)
-        ]
-        if workers is None:
-            workers = max(1, os.cpu_count() or 1)
-        if workers < 1:
-            raise ValueError("workers must be positive")
-        results = _trace_python_pixels(jobs, workers)
-        for index, (intensity_nu, optical_depth) in enumerate(results):
-            j, i = divmod(index, size)
-            intensity[j, i] = intensity_nu
-            tau[j, i] = optical_depth
+    workers = default_workers(workers)
+    r_stop = 0.0 if geometry.flat else geometry.outer_horizon() + GOLD_HORIZON_GAP_M * geometry.M
+    r_emit = getattr(medium, "r_max", None)
+    mass_geom = geometry.M if geometry.M > 0.0 else 1.0
+    if r_emit is not None:
+        r_emit = float(r_emit) * mass_geom
+    native = native_module()
+    payload = native.render_transfer_batch(
+        native_camera(observer),
+        np.ascontiguousarray(xs.reshape(-1), dtype=float),
+        np.ascontiguousarray(ys.reshape(-1), dtype=float),
+        native_medium(medium),
+        r_g_cm=r_g_cm,
+        nu_obs_hz=nu_obs_hz,
+        tau_cut=tau_cut,
+        rtol=rtol,
+        atol=atol,
+        workers=workers,
+        r_stop=r_stop,
+        r_emit=r_emit,
+        n_sub=n_sub,
+    )
+    intensity = np.asarray(payload["intensity_nu"], dtype=float).reshape(size, size)
+    tau = np.asarray(payload["optical_depth"], dtype=float).reshape(size, size)
     # The finite camera records local solid angles ΔΩ. The sky solid angle
     # of the same pixel at distance D is ΔΩ × ((r_o / M) r_g / D)².
     # Flat space uses the same unit geometric mass as the affine conversion.

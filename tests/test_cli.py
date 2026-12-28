@@ -15,7 +15,7 @@ def test_help(capsys):
 
 def test_config_round_trip_and_default_output(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    assert main(["run", "--backend", "python", "--size", "1", "--yaw", "180"]) == 0
+    assert main(["run", "--backend", "cpp", "--size", "1", "--yaw", "180"]) == 0
     original = json.loads((tmp_path / "config.json").read_text())
     assert original["schema_version"] == 1
     assert original["provenance"]["package"] == "simularity"
@@ -84,7 +84,7 @@ def test_invalid_config(config, message, tmp_path, capsys):
 
 def test_disc_archive(tmp_path):
     assert main([
-        "run", "--backend", "python", "--size", "1", "--disc", "--theta", "60",
+        "run", "--backend", "cpp", "--size", "1", "--disc", "--theta", "60",
         "--yaw", "10", "--output-dir", str(tmp_path),
     ]) == 0
     with np.load(tmp_path / "fields.npz", allow_pickle=False) as archive:

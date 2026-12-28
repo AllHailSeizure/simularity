@@ -11,7 +11,7 @@ from simularity.ks.backend import native_module
 
 BACKEND_PYTHON = "python"
 BACKEND_CPP = "cpp"
-BACKENDS = (BACKEND_PYTHON, BACKEND_CPP)
+BACKENDS = (BACKEND_CPP,)
 
 
 def native_available() -> bool:
@@ -30,7 +30,7 @@ def require_backend(backend: str | None) -> str:
     if backend is None:
         backend = default_backend()
     if backend not in BACKENDS:
-        raise ValueError("backend must be 'python' or 'cpp'")
+        raise ValueError("Simularity uses bundled GRITE; reference verification moved to GRITE")
     if backend == BACKEND_CPP and not native_available():
         raise ImportError(
             "backend='cpp' requires the compiled simularity.ks._native sky helpers"

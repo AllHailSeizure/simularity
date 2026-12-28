@@ -22,7 +22,7 @@ from PIL import Image, ImageDraw
 from simularity.bl.geodesic.render_identity import repository_root, source_commit
 from simularity.bl.observer.observer import Event
 from simularity.ks.backend import BACKEND_CPP, BACKEND_PYTHON, default_workers
-from simularity.ks.benchmark import core_hours, hardware_record, speedup_factor
+from simularity.runtime_provenance import core_hours, hardware_record
 from simularity.ks.camera import CartesianObserver
 from simularity.disc.disc import ThinDisc
 from simularity.disc.display import (
@@ -285,30 +285,13 @@ def convergence_check(config: dict, sizes=CONVERGENCE_SIZES, *, workers: int | N
     return {"config": config["name"], "rows": rows, "passed": passed}
 
 
-def benchmark_pair(config: dict, size: int = BENCHMARK_SIZE, *, workers: int | None = None) -> dict:
-    python_map, python_timing = trace_configuration(
-        config, size, backend=BACKEND_PYTHON, workers=1
-    )
-    cpp_map, cpp_timing = trace_configuration(
-        config, size, backend=BACKEND_CPP, workers=workers
-    )
-    hit_match = bool(np.array_equal(python_map.hit, cpp_map.hit))
-    g_err = None
-    both = python_map.hit & cpp_map.hit
-    if np.any(both):
-        g_err = float(np.max(np.abs(python_map.g[both] - cpp_map.g[both])))
-    return {
-        "config": config["name"],
-        "size": int(size),
-        "python": python_timing,
-        "cpp": cpp_timing,
-        "wall_speedup": speedup_factor(python_timing["wall_seconds"], cpp_timing["wall_seconds"]),
-        "core_speedup": speedup_factor(python_timing["core_seconds"], cpp_timing["core_seconds"]),
-        "hit_match": hit_match,
-        "g_max_abs": g_err,
-        "n_hit_python": int(np.count_nonzero(python_map.hit)),
-        "n_hit_cpp": int(np.count_nonzero(cpp_map.hit)),
-    }
+def benchmark_native(config: dict, size: int = BENCHMARK_SIZE, *, workers: int | None = None) -> dict:
+    hit_map, timing = trace_configuration(config, size, backend=BACKEND_CPP, workers=workers)
+    from simularity.disc.observables import require_resolved_hit_map
+    require_resolved_hit_map(hit_map)
+    return {"config": config["name"], "size": int(size), "cpp": timing,
+            "n_hit_cpp": int(np.count_nonzero(hit_map.hit)), "resolved": True,
+            "reference_verification": "GRITE validation"}
 
 
 def _relative(path: Path, root: Path) -> str:
@@ -426,26 +409,16 @@ def write_markdown(payload: dict, path: Path, root: Path) -> None:
     lines.extend(
         [
             "",
-            "## Timing: `backend=\"cpp\"` versus `backend=\"python\"`",
+            "## GRITE execution timing",
             "",
-            "| Config | size | Python wall (s) | C++ wall (s) | wall speedup | Python core-hours | C++ core-hours | core speedup | hit match | max abs Δg |",
-            "|---|---:|---:|---:|---:|---:|---:|---:|---|---:|",
+            "| Config | size | GRITE wall (s) | GRITE core-hours | resolved |",
+            "|---|---:|---:|---:|---|",
         ]
     )
     for row in payload["benchmarks"]:
         lines.append(
-            "| {name} | {size}² | {pw:.3f} | {cw:.3f} | {ws} | {pc:.5f} | {cc:.5f} | {cs} | {hit} | {gerr} |".format(
-                name=row["config"],
-                size=row["size"],
-                pw=row["python"]["wall_seconds"],
-                cw=row["cpp"]["wall_seconds"],
-                ws="—" if row["wall_speedup"] is None else f"{row['wall_speedup']:.2f}×",
-                pc=row["python"]["core_hours"],
-                cc=row["cpp"]["core_hours"],
-                cs="—" if row["core_speedup"] is None else f"{row['core_speedup']:.2f}×",
-                hit="yes" if row["hit_match"] else "no",
-                gerr="—" if row["g_max_abs"] is None else f"{row['g_max_abs']:.3e}",
-            )
+            f"| {row['config']} | {row['size']}² | {row['cpp']['wall_seconds']:.3f} | "
+            f"{row['cpp']['core_hours']:.5f} | {'yes' if row['resolved'] else 'no'} |"
         )
     lines.extend(
         [
@@ -604,7 +577,7 @@ def run_suite(
         workers=workers,
     )
     benchmarks = [
-        benchmark_pair(config, size=benchmark_size, workers=workers) for config in benchmark_configs
+        benchmark_native(config, size=benchmark_size, workers=workers) for config in benchmark_configs
     ]
 
     png_paths = list(figure_dir.glob("*.png"))
@@ -616,7 +589,7 @@ def run_suite(
         for row in matrix_rows
     )
     hits_ok = all(row["timing"]["n_hit"] > 0 for row in matrix_rows)
-    bench_ok = all(row["hit_match"] and (row["g_max_abs"] or 0.0) < 5.0e-6 for row in benchmarks)
+    bench_ok = all(row["resolved"] for row in benchmarks)
     kerr_row = next((row for row in matrix_rows if row["name"].startswith("a0.998") and row["inclination"] != "face_on"), None)
     schw_row = next((row for row in matrix_rows if row["name"].startswith("a0_") and row["inclination"] != "face_on"), None)
     red_wing_ok = True
@@ -627,7 +600,7 @@ def run_suite(
         {"name": "png figures valid", "value": int(png_ok), "limit": 1, "passed": png_ok},
         {"name": "every configuration hits the disc", "value": int(hits_ok), "limit": 1, "passed": hits_ok},
         {"name": "Fe Kα resolution convergence", "value": int(convergence["passed"]), "limit": 1, "passed": convergence["passed"]},
-        {"name": "C++ / Python hit-mask and g parity", "value": int(bench_ok), "limit": 1, "passed": bench_ok},
+        {"name": "GRITE benchmark frames resolved", "value": int(bench_ok), "limit": 1, "passed": bench_ok},
         {"name": "default RGB uses physical visible-band scaling", "value": int(display_ok), "limit": 1, "passed": display_ok},
         {"name": "high-spin red wing extends below Schwarzschild", "value": int(red_wing_ok), "limit": 1, "passed": red_wing_ok},
     ]

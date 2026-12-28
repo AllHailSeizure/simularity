@@ -18,7 +18,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from simularity.bl.geodesic.configs import CONFIGS
-from simularity.bl.geodesic.integrator import SCIPY_VERSION
+from scipy import __version__ as SCIPY_VERSION
 
 
 PACKAGE_DIR = Path(__file__).resolve().parents[2]

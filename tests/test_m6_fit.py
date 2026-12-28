@@ -101,48 +101,30 @@ def test_hitmap_cache_identity_is_lossless_and_backend_aware(tmp_path, monkeypat
 
     monkeypatch.setattr("simularity.xmm.fit.trace_disc_image", fake_trace)
     cache_dir = tmp_path / "shared"
-    python_cache = HitMapCache(
-        cache_dir, r_o=40.0, size=2, half_width=8.0, backend=BACKEND_PYTHON
-    )
-    cpp_cache = HitMapCache(
-        cache_dir, r_o=40.0, size=2, half_width=8.0, backend=BACKEND_CPP
-    )
-
-    assert python_cache._path(0.9, 30.0) != cpp_cache._path(0.9, 30.0)
-    assert python_cache._key(0.9000001, 30.0) != python_cache._key(0.9000002, 30.0)
-    assert python_cache._key(0.9, 30.0000001) != python_cache._key(0.9, 30.0000002)
-
-    python_cache.get(0.9, 30.0)
-    assert calls == [BACKEND_PYTHON]
-    python_cache.get(0.9, 30.0)  # memory hit
-    assert calls == [BACKEND_PYTHON]
-
-    cpp_cache.get(0.9, 30.0)
-    assert calls == [BACKEND_PYTHON, BACKEND_CPP]
-
-    python_cache.get(0.9000001, 30.0)
-    python_cache.get(0.9000002, 30.0)
-    python_cache.get(0.9, 30.0000001)
-    python_cache.get(0.9, 30.0000002)
+    with pytest.raises(ValueError, match="GRITE"):
+        HitMapCache(cache_dir, r_o=40.0, size=2, half_width=8.0, backend=BACKEND_PYTHON)
+    monkeypatch.setattr("simularity.ks.render._native_engine_identity", lambda: "a" * 64)
+    cache = HitMapCache(cache_dir, r_o=40.0, size=2, half_width=8.0, backend=BACKEND_CPP)
+    assert cache._key(0.9000001, 30.0) != cache._key(0.9000002, 30.0)
+    assert cache._key(0.9, 30.0000001) != cache._key(0.9, 30.0000002)
+    cache.get(0.9, 30.0)
+    cache.get(0.9, 30.0)
+    assert calls == [BACKEND_CPP]
+    monkeypatch.setattr("simularity.ks.render._native_engine_identity", lambda: "b" * 64)
+    rebuilt = HitMapCache(cache_dir, r_o=40.0, size=2, half_width=8.0, backend=BACKEND_CPP)
+    assert cache._path(0.9, 30.0) != rebuilt._path(0.9, 30.0)
+    rebuilt.get(0.9, 30.0)
+    assert calls == [BACKEND_CPP, BACKEND_CPP]
+    for a, theta in ((.9000001,30.),(.9000002,30.),(.9,30.0000001),(.9,30.0000002)):
+        cache.get(a, theta)
     assert len(calls) == 6
-
-    versioned = HitMapCache(
-        cache_dir,
-        r_o=40.0,
-        size=2,
-        half_width=8.0,
-        backend=BACKEND_PYTHON,
-        tracer_version=HITMAP_TRACER_VERSION + "-next",
-    )
+    versioned = HitMapCache(cache_dir, r_o=40.0, size=2, half_width=8.0,
+                            backend=BACKEND_CPP, tracer_version=HITMAP_TRACER_VERSION + "-next")
     versioned.get(0.9, 30.0)
     assert len(calls) == 7
-
-    reloaded = HitMapCache(
-        cache_dir, r_o=40.0, size=2, half_width=8.0, backend=BACKEND_PYTHON
-    )
-    reloaded.get(0.9, 30.0)  # disk hit
-    assert len(calls) == 7
-    reloaded.get(0.9, 30.0)  # memory hit after reload
+    reloaded = HitMapCache(cache_dir, r_o=40.0, size=2, half_width=8.0, backend=BACKEND_CPP)
+    reloaded.get(0.9, 30.0)
+    reloaded.get(0.9, 30.0)
     assert len(calls) == 7
 
 

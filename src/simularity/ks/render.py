@@ -215,67 +215,47 @@ def render(
     arrays = {k: np.full(shape, np.nan) for k in FIELDS}
     arrays["ray_class"] = np.empty(shape, dtype="U10")
     arrays["rgb"] = np.empty((*shape, 3), dtype=np.uint8)
-    if backend == "cpp" and chart == CHART_KERR_SCHILD:
-        directions = np.empty((size * size, 3), dtype=float)
-        index = 0
-        for j, i in np.ndindex(shape):
-            x, y = pinhole_xy(i, j, size, size, fov)
-            directions[index] = pinhole_view(x, y, outward=outward, yaw=yaw)
-            index += 1
-        batch = trace_batch(
-            camera,
-            directions,
-            workers=default_workers(workers),
-            rtol=rtol,
-            atol=atol,
-            handoff_r=handoff_r,
-            backend=backend,
-        )
-        rays = results_from_batch(batch)
-        index = 0
-        for j, i in np.ndindex(shape):
-            ray = rays[index]
-            g = 1.0 / ray.E if ray.ray_class == "escaped" and ray.E else np.nan
-            if ray.failure or (
-                ray.ray_class == "escaped"
-                and (
-                    ray.theta is None
-                    or ray.phi is None
-                    or ray.E <= 0.0
-                    or not np.isfinite([ray.theta, ray.phi, ray.E]).all()
-                )
-            ):
-                ray.ray_class = "unresolved"
-                g = np.nan
-            arrays["ray_class"][j, i] = ray.ray_class
-            arrays["rgb"][j, i] = sky_colour(ray.theta, ray.phi, ray.ray_class)
-            if ray.ray_class == "escaped":
-                for key, value in zip(FIELDS, (ray.theta, ray.phi, g, g**4, g)):
-                    arrays[key][j, i] = value
-            index += 1
-        # Keep the batch integration counts so callers can report measured work
-        # without tracing the frame a second time.
-        arrays["n_steps"] = np.asarray(batch["n_steps"], dtype=int)
-        arrays["n_eval"] = np.asarray(batch["n_eval"], dtype=int)
-        return arrays
-    if workers is not None:
-        default_workers(workers)
+    directions = np.empty((size * size, 3), dtype=float)
+    index = 0
     for j, i in np.ndindex(shape):
         x, y = pinhole_xy(i, j, size, size, fov)
-        ray, g = trace(
-            camera,
-            pinhole_view(x, y, outward=outward, yaw=yaw),
-            rtol,
-            atol,
-            chart=chart,
-            handoff_r=handoff_r,
-            backend=backend,
-        )
+        directions[index] = pinhole_view(x, y, outward=outward, yaw=yaw)
+        index += 1
+    batch = trace_batch(
+        camera,
+        directions,
+        workers=default_workers(workers),
+        rtol=rtol,
+        atol=atol,
+        handoff_r=handoff_r,
+        backend=backend,
+    )
+    rays = results_from_batch(batch)
+    index = 0
+    for j, i in np.ndindex(shape):
+        ray = rays[index]
+        g = 1.0 / ray.E if ray.ray_class == "escaped" and ray.E else np.nan
+        if ray.failure or (
+            ray.ray_class == "escaped"
+            and (
+                ray.theta is None
+                or ray.phi is None
+                or ray.E <= 0.0
+                or not np.isfinite([ray.theta, ray.phi, ray.E]).all()
+            )
+        ):
+            ray.ray_class = "unresolved"
+            g = np.nan
         arrays["ray_class"][j, i] = ray.ray_class
         arrays["rgb"][j, i] = sky_colour(ray.theta, ray.phi, ray.ray_class)
         if ray.ray_class == "escaped":
             for key, value in zip(FIELDS, (ray.theta, ray.phi, g, g**4, g)):
                 arrays[key][j, i] = value
+        index += 1
+    # Keep the batch integration counts so callers can report measured work
+    # without tracing the frame a second time.
+    arrays["n_steps"] = np.asarray(batch["n_steps"], dtype=int)
+    arrays["n_eval"] = np.asarray(batch["n_eval"], dtype=int)
     return arrays
 
 

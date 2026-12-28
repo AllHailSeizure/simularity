@@ -20,7 +20,6 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 import numpy as np
-from scipy.integrate import solve_ivp
 
 from simularity.ks.geometry import (
     Geometry,
@@ -28,7 +27,6 @@ from simularity.ks.geometry import (
     kerr_radius,
     metric,
 )
-from simularity.ks.integrator import hamiltonian_rhs_metric
 from simularity.worldline.connection import (
     christoffel,
     kerr_radius_of,
@@ -210,8 +208,8 @@ def integrate_worldline(
     ``backend="cpp"`` integrates each phase and its dense samples natively;
     tidal diagnostics use the same reference postprocessing.
     """
-    if backend not in {"python", "cpp"}:
-        raise ValueError("backend must be 'python' or 'cpp'")
+    if backend != "cpp":
+        raise ValueError("Simularity worldlines use GRITE; Python reference moved to GRITE validation")
     position = np.asarray(position, dtype=float)
     if position.shape != (4,) or not np.all(np.isfinite(position)):
         raise ValueError("position must be a finite (T, x, y, z) vector")
@@ -239,99 +237,36 @@ def integrate_worldline(
     momentum0 = g0 @ four_velocity
     state0 = _pack_state(position, momentum0, spatial)
 
-    def rhs(tau, state):
-        pos, mom, triad = _unpack_state(state)
-        x, y, z = float(pos[1]), float(pos[2]), float(pos[3])
-        ginv = inverse_metric(geometry, x, y, z)
-        u = ginv @ mom
-        acc = enforce_acceleration_orthogonality(
-            geometry,
-            pos,
-            u,
-            _evaluate_acceleration(acceleration, float(tau), pos, u),
-        )
-        _, dp_geo = hamiltonian_rhs_metric(geometry, x, y, z, mom)
-        g = metric(geometry, x, y, z)
-        dp = dp_geo + g @ acc
-        gamma = christoffel(geometry, x, y, z)
-        transported = np.empty((3, 4))
-        for i in range(3):
-            transported[i] = -np.einsum("mab,a,b->m", gamma, u, triad[i])
-            transported[i] += float(acc @ g @ triad[i]) * u
-        return np.concatenate([u, dp, transported.reshape(12)])
-
-    def make_radius_event(stop_radius):
-        def radius_event(_tau, state):
-            return kerr_radius(
-                float(state[1]), float(state[2]), float(state[3]), geometry.a
-            ) - stop_radius
-
-        radius_event.terminal = True
-        radius_event.direction = -1.0
-        return radius_event
-
-    def activation_event(tau, state):
-        # A phase boundary, not a mutation during a trial RHS call. Its sign
-        # depends solely on the supplied state and proper time, so root
-        # localization can evaluate either side in any order.
-        pos, mom, _ = _unpack_state(state)
-        u = inverse_metric(geometry, *pos[1:4]) @ mom
-        acc = enforce_acceleration_orthogonality(
-            geometry,
-            pos,
-            u,
-            _evaluate_acceleration(acceleration, float(tau), pos, u),
-        )
-        return -1.0 if _acceleration_is_nonzero(acc) else 1.0
-
-    activation_event.terminal = True
-    activation_event.direction = -1.0
-
     powered_stop = interior_stop_radius(
         geometry, accelerated=True, margin=interior_margin
     )
 
     def solve_segment(start_tau, start_state, stop_radius, *, watch_activation):
-        if backend == "cpp":
-            from simularity.ks.backend import native_module
+        from simularity.ks.backend import native_module
 
-            native = native_module()
-            if acceleration is None:
-                callback = None
-            elif callable(acceleration):
-                callback = lambda tau, pos, u: _evaluate_acceleration(acceleration, tau, pos, u)
-            else:
-                callback = np.asarray(acceleration, dtype=float)
-            result = native.integrate_worldline_segment(
-                native.Geometry(geometry.M, geometry.a, geometry.charge),
-                np.asarray(start_state, dtype=float), start_tau, float(tau_max),
-                stop_radius, callback, watch_activation, float(rtol), float(atol), float(max_step),
-            )
-            # A native startup failure may precede the first dense-history
-            # entry. Match the reference exception path instead of exposing
-            # an evaluator that cannot even return the initial sample.
-            if not result.success and result.t == start_tau:
-                raise RuntimeError(result.failure or "native worldline integration failed at startup")
-            names = ["interior", "activation"] if watch_activation else ["interior"]
-            t_events = [np.array([result.t]) if result.event == name else np.empty(0) for name in names]
-            y_events = [result.evaluate(result.t)[None, :] if result.event == name else np.empty((0, 20)) for name in names]
-            return SimpleNamespace(t=np.array([start_tau, result.t]), t_events=t_events,
-                                   y_events=y_events, sol=result.evaluate,
-                                   success=result.success, message=result.failure)
-        events = [] if geometry.flat else [make_radius_event(stop_radius)]
-        if watch_activation:
-            events.append(activation_event)
-        return solve_ivp(
-            rhs,
-            (start_tau, float(tau_max)),
-            start_state,
-            method="DOP853",
-            rtol=float(rtol),
-            atol=float(atol),
-            events=events,
-            dense_output=True,
-            max_step=float(max_step),
+        native = native_module()
+        if acceleration is None:
+            callback = None
+        elif callable(acceleration):
+            callback = lambda tau, pos, u: _evaluate_acceleration(acceleration, tau, pos, u)
+        else:
+            callback = np.asarray(acceleration, dtype=float)
+        result = native.integrate_worldline_segment(
+            native.Geometry(geometry.M, geometry.a, geometry.charge),
+            np.asarray(start_state, dtype=float), start_tau, float(tau_max),
+            stop_radius, callback, watch_activation, float(rtol), float(atol), float(max_step),
         )
+        # A native startup failure may precede the first dense-history
+        # entry. Match the reference exception path instead of exposing
+        # an evaluator that cannot even return the initial sample.
+        if not result.success and result.t == start_tau:
+            raise RuntimeError(result.failure or "native worldline integration failed at startup")
+        names = ["interior", "activation"] if watch_activation else ["interior"]
+        t_events = [np.array([result.t]) if result.event == name else np.empty(0) for name in names]
+        y_events = [result.evaluate(result.t)[None, :] if result.event == name else np.empty((0, 20)) for name in names]
+        return SimpleNamespace(t=np.array([start_tau, result.t]), t_events=t_events,
+                               y_events=y_events, sol=result.evaluate,
+                               success=result.success, message=result.failure)
 
     if sample_times is None:
         t_eval = np.linspace(0.0, float(tau_max), int(n_samples))

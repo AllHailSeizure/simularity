@@ -185,11 +185,11 @@ def test_cli_checkerboard_and_thin_disc_archives(tmp_path):
     checker = tmp_path / "checker"
     disc = tmp_path / "disc"
     assert main([
-        "run", "--backend", "python", "--size", "1", "--yaw", "180",
+        "run", "--backend", "cpp", "--size", "1", "--yaw", "180",
         "--output-dir", str(checker),
     ]) == 0
     assert main([
-        "run", "--backend", "python", "--size", "1", "--disc", "--theta", "60",
+        "run", "--backend", "cpp", "--size", "1", "--disc", "--theta", "60",
         "--output-dir", str(disc),
     ]) == 0
 

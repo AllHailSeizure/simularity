@@ -365,70 +365,31 @@ def trace_disc_image(
     redshift = np.full((height, width), np.nan)
     mu_em = np.full((height, width), np.nan)
     order = np.zeros((height, width), dtype=int)
-    if backend == BACKEND_CPP:
-        native = native_module()
-        directions = np.empty((height * width, 3), dtype=float)
-        index = 0
-        for j, i in np.ndindex(height, width):
-            directions[index] = pinhole_view(float(xs[j, i]), float(ys[j, i]), yaw=yaw)
-            index += 1
-        batch = native.trace_disc_batch(
-            native_observer(camera),
-            directions,
-            disc.M,
-            disc.a_star,
-            disc.r_out,
-            workers=default_workers(workers),
-            rtol=rtol,
-            atol=atol,
-            handoff_r=handoff_r,
-        )
-        hit = np.asarray(batch["hit"], dtype=bool).reshape(height, width)
-        radius = np.asarray(batch["r"], dtype=float).reshape(height, width)
-        phi = np.asarray(batch["phi"], dtype=float).reshape(height, width)
-        redshift = np.asarray(batch["g"], dtype=float).reshape(height, width)
-        redshift_inf = np.asarray(batch["g_inf"], dtype=float).reshape(height, width)
-        mu_em = np.asarray(batch["mu_em"], dtype=float).reshape(height, width)
-        order = np.asarray(batch["order"], dtype=int).reshape(height, width)
-        status = np.asarray(batch["status"], dtype="U16").reshape(height, width)
-        return DiscHitMap(
-            hit,
-            radius,
-            phi,
-            redshift,
-            mu_em,
-            order,
-            xs,
-            ys,
-            omega,
-            float(fov),
-            redshift_inf,
-            float(camera.r),
-            status,
-            float(disc.M),
-        )
-    redshift_inf = np.full((height, width), np.nan)
-    status = np.full((height, width), "miss", dtype="U16")
+    native = native_module()
+    directions = np.empty((height * width, 3), dtype=float)
+    index = 0
     for j, i in np.ndindex(height, width):
-        record = trace_disc_hit(
-            camera,
-            pinhole_view(float(xs[j, i]), float(ys[j, i]), yaw=yaw),
-            disc,
-            rtol=rtol,
-            atol=atol,
-            handoff_r=handoff_r,
-            backend=backend,
-        )
-        order[j, i] = record.order
-        status[j, i] = record.status
-        if not record.hit:
-            continue
-        hit[j, i] = True
-        radius[j, i] = record.r
-        phi[j, i] = record.phi
-        redshift[j, i] = record.g
-        redshift_inf[j, i] = record.g_inf
-        mu_em[j, i] = record.mu_em
+        directions[index] = pinhole_view(float(xs[j, i]), float(ys[j, i]), yaw=yaw)
+        index += 1
+    batch = native.trace_disc_batch(
+        native_observer(camera),
+        directions,
+        disc.M,
+        disc.a_star,
+        disc.r_out,
+        workers=default_workers(workers),
+        rtol=rtol,
+        atol=atol,
+        handoff_r=handoff_r,
+    )
+    hit = np.asarray(batch["hit"], dtype=bool).reshape(height, width)
+    radius = np.asarray(batch["r"], dtype=float).reshape(height, width)
+    phi = np.asarray(batch["phi"], dtype=float).reshape(height, width)
+    redshift = np.asarray(batch["g"], dtype=float).reshape(height, width)
+    redshift_inf = np.asarray(batch["g_inf"], dtype=float).reshape(height, width)
+    mu_em = np.asarray(batch["mu_em"], dtype=float).reshape(height, width)
+    order = np.asarray(batch["order"], dtype=int).reshape(height, width)
+    status = np.asarray(batch["status"], dtype="U16").reshape(height, width)
     return DiscHitMap(
         hit,
         radius,

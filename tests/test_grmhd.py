@@ -396,7 +396,7 @@ def test_integrator_accepts_grmhd_medium(mks_dump):
         r_escape=100.0,
         lam_max=800.0,
         r_emit=R_OUT,
-        backend="python",
+        backend="cpp",
     )
     assert math.isfinite(ray.intensity_nu)
     assert math.isfinite(ray.optical_depth)

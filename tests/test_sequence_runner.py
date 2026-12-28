@@ -37,7 +37,7 @@ TINY = {
     "size": 1,
     "fov": 60.0,
     "yaw": 180.0,
-    "backend": "python",
+    "backend": "cpp",
     "rtol": 1e-8,
     "atol": 1e-10,
     "workers": 1,
@@ -134,7 +134,7 @@ def test_cli_sequence_parses_config_and_output_dir(tmp_path, capsys):
         "sequence",
         "--config", str(config),
         "--output-dir", str(output),
-        "--backend", "python",
+        "--backend", "cpp",
         "--size", "1",
         "--yaw", "180",
     ]) == 0
@@ -169,7 +169,7 @@ def test_sequence_command_and_detached_launch(tmp_path):
     launched = launch_detached_sequence(
         config,
         output_dir=tmp_path / "detached",
-        extra_args=("--backend", "python", "--size", "1", "--yaw", "180"),
+        extra_args=("--backend", "cpp", "--size", "1", "--yaw", "180"),
     )
     deadline = time.time() + 30
     status = read_sequence_status(launched.directory)
@@ -182,7 +182,7 @@ def test_sequence_command_and_detached_launch(tmp_path):
     assert launched.directory.is_absolute()
     loaded = load_archive(frame_directory(launched.directory, 0))
     assert loaded.config["size"] == 1
-    assert loaded.config["backend"] == "python"
+    assert loaded.config["backend"] == "cpp"
 
 
 def test_stored_ks_camera_matches_generated_tetrad():
@@ -281,7 +281,7 @@ def test_real_grmhd_sequence_uses_distinct_dumps_and_validates_resume(tmp_path):
     output = tmp_path / "frames"
     assert main([
         "sequence", "--config", str(source), "--output-dir", str(output),
-        "--size", "1", "--fov", "5", "--backend", "python",
+        "--size", "1", "--fov", "5", "--backend", "cpp",
         "--rtol", str(settings["rtol"]), "--atol", str(settings["atol"]),
     ]) == 0
     assert read_sequence_status(output)["state"] == "completed"
@@ -385,10 +385,10 @@ def test_stored_ks_tetrad_changes_export_cache_identity(tmp_path):
         inward.geometry, inward.event.x, inward.event.y, inward.event.z,
         opposite, T=inward.event.T,
     )
-    first = export(tmp_path, inward, 1, np.pi / 3, backend="python")
+    first = export(tmp_path, inward, 1, np.pi / 3, backend="cpp")
     with np.load(tmp_path / "fields.npz") as archive:
         first_identity = archive["identity"].item()
-    second = export(tmp_path, outward, 1, np.pi / 3, backend="python")
+    second = export(tmp_path, outward, 1, np.pi / 3, backend="cpp")
     with np.load(tmp_path / "fields.npz") as archive:
         second_identity = archive["identity"].item()
     assert first_identity != second_identity

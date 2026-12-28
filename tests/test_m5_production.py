@@ -139,10 +139,7 @@ def test_write_markdown_includes_validation_table(tmp_path):
                 "size": 8,
                 "python": {"wall_seconds": 2.0, "core_hours": 0.001},
                 "cpp": {"wall_seconds": 0.1, "core_hours": 0.0001},
-                "wall_speedup": 20.0,
-                "core_speedup": 10.0,
-                "hit_match": True,
-                "g_max_abs": 1.0e-9,
+                "resolved": True,
             }
         ],
         "figures": {

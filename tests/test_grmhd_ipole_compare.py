@@ -145,7 +145,7 @@ def test_cli_integration_with_synthetic_external_image(tmp_path,monkeypatch,caps
         _ipole_fixture(out/"ipole.h5",expected_jy=ref)
 
     def renderer(path, **kwargs):
-        assert kwargs["backend"] == "python" and kwargs["size"] == 2
+        assert kwargs["backend"] == "native" and kwargs["size"] == 2
         _,_,omega,_,_ = impact_parameter_grid(2,spec.fov_m(),spec.rcam_m)
         conversion = omega * (spec.rcam_m*spec.r_g_cm/spec.distance_cm)**2 / 1e-23
         intensity = ref/conversion
@@ -156,7 +156,7 @@ def test_cli_integration_with_synthetic_external_image(tmp_path,monkeypatch,caps
     monkeypatch.setattr(benchmark.subprocess,"run",producer)
     monkeypatch.setattr(benchmark,"render_grmhd_230ghz",renderer)
     args=["--dump",str(dump),"--ipole",str(binary),"--output-dir",str(out),
-          "--size","2","--ipole-eps","0.01","--backend","python"]
+          "--size","2","--ipole-eps","0.01","--backend","native"]
     assert benchmark.main([*args,"--prepare-only"]) == 0
     assert not out.exists()
     assert json.loads(capsys.readouterr().out)["status"] == "preflight_only"

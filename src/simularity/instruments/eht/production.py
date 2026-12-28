@@ -43,7 +43,7 @@ from simularity.instruments.eht.visibility import (
     sky_coords_from_calibrated,
     visibility_amplitudes,
 )
-from simularity.ks.benchmark import hardware_record, speedup_factor
+from simularity.runtime_provenance import hardware_record
 from simularity.transfer.camera import render_gold_test, render_riaf_230ghz
 from simularity.transfer.gold2020 import GOLD_EXACT_FLUX_JY, GOLD_PRODUCTION_SIZE
 from simularity.transfer.units import M87_INCLINATION_DEG
@@ -153,12 +153,6 @@ def gold_summary(*, workers: int | None = None) -> dict:
         cpp_image, cpp_timing = _time_call(
             render_gold_test, index=index, size=GOLD_PRODUCTION_SIZE, workers=workers, backend="cpp"
         )
-        python_image, python_timing = _time_call(
-            render_gold_test, index=index, size=PARITY_SIZE, workers=workers, backend="python"
-        )
-        cpp_parity, _ = _time_call(
-            render_gold_test, index=index, size=PARITY_SIZE, workers=workers, backend="cpp"
-        )
         exact = GOLD_EXACT_FLUX_JY[index]
         rows.append(
             {
@@ -166,51 +160,31 @@ def gold_summary(*, workers: int | None = None) -> dict:
                 "exact_flux_jy": exact,
                 "cpp_128_flux_jy": float(cpp_image.flux_jy),
                 "cpp_128_rel_error": abs(cpp_image.flux_jy - exact) / exact,
-                "python_16_flux_jy": float(python_image.flux_jy),
-                "cpp_16_flux_jy": float(cpp_parity.flux_jy),
-                "parity_rel_flux": abs(cpp_parity.flux_jy - python_image.flux_jy)
-                / max(abs(python_image.flux_jy), 1.0e-30),
                 "cpp_128_timing": cpp_timing,
-                "python_16_timing": python_timing,
             }
         )
-    return {"production_size": GOLD_PRODUCTION_SIZE, "parity_size": PARITY_SIZE, "tests": rows}
+    return {"production_size": GOLD_PRODUCTION_SIZE, "reference_verification": "GRITE validation", "tests": rows}
 
 
-def transfer_speedup(*, workers: int | None = None) -> dict:
-    kwargs = dict(
-        size=SPEEDUP_SIZE,
-        inclination_deg=M87_INCLINATION_DEG,
-        workers=workers,
-        plasma_kwargs=PLASMA_KWARGS,
-    )
-    python_map, python_timing = _time_call(render_riaf_230ghz, backend="python", **kwargs)
-    cpp_map, cpp_timing = _time_call(render_riaf_230ghz, backend="cpp", **kwargs)
-    return {
-        "size": SPEEDUP_SIZE,
-        "python": python_timing,
-        "cpp": cpp_timing,
-        "wall_speedup": speedup_factor(python_timing["wall_seconds"], cpp_timing["wall_seconds"]),
-        "core_speedup": speedup_factor(python_timing["core_seconds"], cpp_timing["core_seconds"]),
-        "python_flux_jy": float(python_map.image.flux_jy),
-        "cpp_flux_jy": float(cpp_map.image.flux_jy),
-        "flux_rel_diff": abs(cpp_map.image.flux_jy - python_map.image.flux_jy)
-        / max(abs(python_map.image.flux_jy), 1.0e-30),
-    }
+def native_timing(*, workers: int | None = None) -> dict:
+    image, timing = _time_call(render_riaf_230ghz, backend="cpp", size=SPEEDUP_SIZE,
+                               inclination_deg=M87_INCLINATION_DEG, workers=workers,
+                               plasma_kwargs=PLASMA_KWARGS)
+    return {"size": SPEEDUP_SIZE, "cpp": timing, "cpp_flux_jy": float(image.image.flux_jy),
+            "reference_verification": "GRITE validation"}
 
 
 def _write_report(payload: dict) -> None:
     gold_lines = [
-        "| Test | Exact flux (Jy) | C++ 128² flux (Jy) | rel. error | Python 16² flux (Jy) | C++ 16² flux (Jy) | py/cpp rel. flux |",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        "| Test | Exact flux (Jy) | GRITE 128² flux (Jy) | rel. error |",
+        "|---|---:|---:|---:|",
     ]
     for row in payload["gold"]["tests"]:
         gold_lines.append(
             f"| {row['index']} | {row['exact_flux_jy']:.4f} | {row['cpp_128_flux_jy']:.4f} | "
-            f"{row['cpp_128_rel_error']:.3e} | {row['python_16_flux_jy']:.4f} | "
-            f"{row['cpp_16_flux_jy']:.4f} | {row['parity_rel_flux']:.3e} |"
+            f"{row['cpp_128_rel_error']:.3e} |"
         )
-    speed = payload["speedup"]
+    speed = payload["native_timing"]
     hardware = payload["hardware"]
     comparison = payload["comparison"]
     lines = [
@@ -223,13 +197,13 @@ def _write_report(payload: dict) -> None:
         "## Gold et al. (2020) Tests 1–5",
         "",
         "Native C++20 fluxes are measured on the published 128² grid.",
-        "Python/C++ parity is measured on a matched 16² grid so the reference",
-        "solver finishes on the same machine. Exact fluxes are Gold et al.",
+        "Independent solver parity is maintained in the GRITE validation suite.",
+        "Exact fluxes are Gold et al.",
         "Table 2.",
         "",
         *gold_lines,
         "",
-        "## C++20 versus Python speedup",
+        "## GRITE execution timing",
         "",
         f"- CPU: {hardware.get('cpu_model', '')}",
         f"- Logical cores: {hardware.get('logical_cores', '')}",
@@ -243,12 +217,8 @@ def _write_report(payload: dict) -> None:
         "",
         "| Backend | wall (s) | core-hours | flux (Jy) |",
         "|---|---:|---:|---:|",
-        f"| python | {speed['python']['wall_seconds']:.3f} | {speed['python']['core_hours']:.5f} | {speed['python_flux_jy']:.5f} |",
         f"| cpp | {speed['cpp']['wall_seconds']:.3f} | {speed['cpp']['core_hours']:.5f} | {speed['cpp_flux_jy']:.5f} |",
         "",
-        f"- Wall-time speedup: {speed['wall_speedup']:.2f}×",
-        f"- Core-hour speedup: {speed['core_speedup']:.2f}×",
-        f"- Flux relative difference: {speed['flux_rel_diff']:.3e}",
         "",
         "## Data provenance (pinned)",
         "",
@@ -398,7 +368,7 @@ def run_production(*, workers: int | None = None) -> dict:
     )
 
     gold = gold_summary(workers=workers)
-    speedup = transfer_speedup(workers=workers)
+    timing = native_timing(workers=workers)
     payload = {
         "hardware": hardware_record(workers, "production 512² RIAF render in memory"),
         "provenance": provenance.metadata(),
@@ -425,7 +395,7 @@ def run_production(*, workers: int | None = None) -> dict:
             "rms_residual_deg": closure["rms_residual_deg"],
         },
         "gold": gold,
-        "speedup": speedup,
+        "native_timing": timing,
         "runtime_s": time.perf_counter() - started,
         "platform": platform.platform(),
     }

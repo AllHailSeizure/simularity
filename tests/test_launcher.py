@@ -34,7 +34,7 @@ def _tiny_config(**overrides):
         "yaw": 180.0,
         "disc": False,
         "disc_r_out": 20.0,
-        "backend": "python",
+        "backend": "cpp",
         "rtol": 1e-8,
         "atol": 1e-10,
         "workers": 1,
@@ -71,7 +71,7 @@ def test_unique_run_directory_refuses_overwrite(tmp_path):
 def test_interrupted_replace_never_mixes_generations_or_marks_complete(tmp_path):
     run_dir = tmp_path / "reused"
     assert main([
-        "run", "--backend", "python", "--size", "1", "--yaw", "180",
+        "run", "--backend", "cpp", "--size", "1", "--yaw", "180",
         "--output-dir", str(run_dir),
     ]) == 0
     first = load_archive(run_dir)
@@ -100,7 +100,7 @@ def test_interrupted_replace_never_mixes_generations_or_marks_complete(tmp_path)
     try:
         with pytest.raises(SystemExit):
             main([
-                "run", "--backend", "python", "--size", "1", "--yaw", "0",
+                "run", "--backend", "cpp", "--size", "1", "--yaw", "0",
                 "--output-dir", str(run_dir),
             ])
     finally:
@@ -150,7 +150,7 @@ def test_detached_launch_completes_tiny_run(tmp_path):
         "provenance": loaded.config["provenance"],
     }
     assert retrace_verification(loaded.config, current) == "verified"
-    assert retrace_verification(loaded.config, {**current, "backend": "cpp"}) == "unverified"
+    assert retrace_verification(loaded.config, {**current, "backend": "python"}) == "unverified"
     assert launched.log_path.is_file()
     assert os.path.isdir(launched.directory)
     assert launched.directory.is_absolute()
@@ -190,7 +190,7 @@ def test_cli_success_marks_tracked_run_complete_only_after_sidecars(tmp_path):
         encoding="utf-8",
     )
     assert main([
-        "run", "--backend", "python", "--size", "1", "--output-dir", str(run_dir),
+        "run", "--backend", "cpp", "--size", "1", "--output-dir", str(run_dir),
     ]) == 0
     status = read_run_status(run_dir)
     assert status["state"] == "completed"

@@ -36,7 +36,7 @@ def qapp():
 def geodesic_archive(tmp_path):
     directory = tmp_path / "geodesic"
     assert main([
-        "run", "--backend", "python", "--size", "4", "--output-dir", str(directory),
+        "run", "--backend", "cpp", "--size", "4", "--output-dir", str(directory),
     ]) == 0
     return directory
 
@@ -45,7 +45,7 @@ def geodesic_archive(tmp_path):
 def thin_disc_archive(tmp_path):
     directory = tmp_path / "disc"
     assert main([
-        "run", "--backend", "python", "--size", "4", "--disc", "--theta", "60",
+        "run", "--backend", "cpp", "--size", "4", "--disc", "--theta", "60",
         "--output-dir", str(directory),
     ]) == 0
     return directory
@@ -190,7 +190,7 @@ def _write_uncalibrated_volume(path):
             "yaw": 0.0,
             "disc": False,
             "disc_r_out": 20.0,
-            "backend": "python",
+            "backend": "cpp",
             "rtol": 1e-8,
             "atol": 1e-10,
             "workers": 1,
@@ -297,7 +297,7 @@ def test_setup_detached_launch_survives_window_close(qapp, tmp_path):
     window.tabs.setCurrentWidget(window.setup_panel)
     setup = window.setup_panel
     setup.size.setValue(1)
-    setup.backend.setCurrentText("python")
+    setup.backend.setCurrentText("cpp")
     setup.yaw.setValue(180.0)
     setup.output_dir.setText(str(tmp_path / "runs"))
     launched = setup.launch()
