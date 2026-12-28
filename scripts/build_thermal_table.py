@@ -90,9 +90,10 @@ def emit(work,root):
         # C++ and Python parse the same canonical comma-separated integer resource.
         for j in range(i,min(i+4096,len(data)),12):
             lines.append('    '+', '.join(str(int(v)) for v in data[j:min(j+12,i+4096,len(data))])+',')
-        (dest/name).write_text('\n'.join(lines)+'\n')
+        (cxx/name).write_text('\n'.join(lines)+'\n')
     meta=f'''"""Generated thermal table metadata; see scripts/build_thermal_table.py."""
     from importlib.resources import files
+    from pathlib import Path
 
     SCALE = 100000
     CHECKSUM = "{checksum}"
@@ -104,10 +105,32 @@ def emit(work,root):
     FINE_BOUNDS = ((12.75, 20.0), (44.375, 63.125))
     DOMAIN_BOUNDS = ((0.002, 0.2), (13.0, 20.0), (45.0, 62.5))
     _FILES = {tuple(chunks)!r}
+
+
+    def _value_root():
+        # An actual source checkout always reads its canonical native files;
+        # do not prefer potentially stale data from an old editable build.
+        checkout = Path(__file__).resolve().parents[3]
+        source = checkout / "cpp" / "src"
+        if (checkout / "cpp" / "CMakeLists.txt").is_file() and (
+            checkout / "pyproject.toml"
+        ).is_file():
+            if all((source / name).is_file() for name in _FILES):
+                return source
+            raise FileNotFoundError("incomplete source thermal coefficient table")
+
+        # Installed wheels carry exact copies, independent of any checkout.
+        packaged = files(__package__)
+        if all(packaged.joinpath(name).is_file() for name in _FILES):
+            return packaged
+        raise FileNotFoundError("incomplete packaged thermal coefficient table")
+
+
+    _ROOT = _value_root()
     LOG_VALUES = tuple(
         int(value)
         for name in _FILES
-        for line in files(__package__).joinpath(name).read_text(encoding="ascii").splitlines()
+        for line in _ROOT.joinpath(name).read_text(encoding="ascii").splitlines()
         if not line.startswith("//")
         for value in line.split(",") if value.strip()
     )
@@ -131,7 +154,7 @@ def emit(work,root):
     inline constexpr std::array<std::int32_t,'''+str(len(data))+'''> log_values={
     '''
     head='\n'.join(line[4:] if line.startswith('    ') else line for line in head.splitlines()).rstrip()+'\n'
-    for name in chunks:head+=f'#include "../../src/simularity/transfer/{name}"\n'
+    for name in chunks:head+=f'#include "{name}"\n'
     head+='};\n}\n'
     (cxx/'thermal_table_data.hpp').write_text(head)
     print('checksum',checksum,'values',len(data),'chunks',chunks)

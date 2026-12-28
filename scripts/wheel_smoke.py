@@ -7,7 +7,9 @@ Run this from outside the source tree after ``pip install`` of a wheel:
 
 from __future__ import annotations
 
+import hashlib
 import json
+import struct
 import os
 import shutil
 import subprocess
@@ -70,6 +72,19 @@ def main() -> int:
     _assert_installed(simularity.transfer, "simularity.transfer")
     _assert_installed(simularity.instruments.eht, "simularity.instruments.eht")
     _assert_installed(simularity.xmm, "simularity.xmm")
+
+    # Wheel must carry the Python validation resource, not rely on checkout
+    # paths or a machine-specific source directory.
+    from simularity.transfer import _thermal_table_data as table_data
+    from importlib.resources import files as resource_files
+    if any(not resource_files("simularity.transfer").joinpath(name).is_file()
+           for name in table_data._FILES):
+        raise SystemExit("wheel is missing frozen thermal coefficient data")
+    digest = hashlib.sha256(struct.pack("<" + "i" * len(table_data.LOG_VALUES),
+                                       *table_data.LOG_VALUES)).hexdigest()
+    if digest != table_data.CHECKSUM:
+        raise SystemExit("wheel thermal coefficient checksum mismatch")
+
     native_path = _assert_installed(native, "simularity.ks._native")
     if native_path.suffix not in {".so", ".pyd", ".dylib"}:
         raise SystemExit(f"simularity.ks._native has unexpected suffix: {native_path}")
