@@ -125,6 +125,38 @@ jobs:
       - name: Run unit tests
         run: python -m pytest
 
+  native_package:
+    name: Native GRITE package (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build and test isolated C++ source
+        shell: bash
+        run: |
+          cmake -E copy_directory cpp build/grite-source
+          cmake -S build/grite-source -B build/grite-native -DCMAKE_BUILD_TYPE=Release -DGRITE_BUILD_TESTS=ON -DGRITE_INSTALL=ON -DCMAKE_DISABLE_FIND_PACKAGE_Python=TRUE -DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE -DCMAKE_DISABLE_FIND_PACKAGE_pybind11=TRUE
+          cmake --build build/grite-native --config Release --parallel 2
+          ctest --test-dir build/grite-native -C Release --output-on-failure
+          cmake --install build/grite-native --config Release --prefix "$PWD/build/grite-install"
+
+      - name: Relocate the native package and verify a separate installed consumer
+        shell: bash
+        run: |
+          cmake -E rename build/grite-install build/grite-relocated
+          cmake -E copy_directory cpp/tests/installed_consumer build/grite-consumer-source
+          cmake -S build/grite-consumer-source -B build/grite-consumer -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/build/grite-relocated"
+          cmake --build build/grite-consumer --config Release
+          ctest --test-dir build/grite-consumer -C Release --output-on-failure
+
   tests:
     # Keep the exact required check name used by the master ruleset
     # and the shared automerge workflow. Skipped, cancelled, or failing
@@ -132,13 +164,15 @@ jobs:
     name: Tests
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    needs: [linux_tests, windows_tests]
+    needs: [linux_tests, windows_tests, native_package]
     if: ${{ always() }}
     steps:
-      - name: Require both platform suites to pass
+      - name: Require both platform suites and native package matrix to pass
         env:
           LINUX_RESULT: ${{ needs.linux_tests.result }}
           WINDOWS_RESULT: ${{ needs.windows_tests.result }}
+          NATIVE_PACKAGE_RESULT: ${{ needs.native_package.result }}
         run: |
           echo "Linux: $LINUX_RESULT; Windows: $WINDOWS_RESULT"
-          test "$LINUX_RESULT" = success && test "$WINDOWS_RESULT" = success
+          echo "GRITE native package: $NATIVE_PACKAGE_RESULT"
+          test "$LINUX_RESULT" = success && test "$WINDOWS_RESULT" = success && test "$NATIVE_PACKAGE_RESULT" = success
