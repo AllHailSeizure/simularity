@@ -457,7 +457,7 @@ def trace_disc_hit(
     atol: float = VALIDATION_ATOL,
     handoff_r: float | None = None,
     lam_max: float = 1.0e6,
-    backend: str = BACKEND_PYTHON,
+    backend: str = BACKEND_CPP,
     nfev_max: int = 250000,
 ) -> DiscHit:
     """Trace one camera ray backward and return the first opaque disc hit.

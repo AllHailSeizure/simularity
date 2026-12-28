@@ -96,3 +96,11 @@ def test_application_default_does_not_fall_back_to_reference(monkeypatch):
     for fn in (transfer.require_backend, transfer.resolve_grmhd_backend, sky.require_backend):
         with pytest.raises(ImportError):
             fn(None)
+
+
+def test_native_backend_does_not_silently_dispatch_bl_reference():
+    from simularity.ks.backend import trace_observer
+    from simularity.ks.render import trace
+    for fn in (trace_observer, trace):
+        with pytest.raises(ValueError, match="Kerr-Schild"):
+            fn(None, None, chart="boyer-lindquist", backend="cpp")

@@ -7,6 +7,7 @@ the future horizon.
 
 from simularity.ks.axial import axial_observer, inclination_sequence, run_axial_checks
 from simularity.ks.camera import CartesianObserver, LocalLaunch
+from simularity.ks.backend import trace_launch, trace_observer
 from simularity.ks.configs import AXIAL_CONFIGS, C7_AXIAL, C7_AXIAL_SOUTH
 from simularity.ks.critical import axial_curve_for_observer, axial_shadow_angle
 from simularity.ks.integrator import hamiltonian_rhs, hamiltonian_rhs_metric, integrate_hamiltonian
@@ -15,8 +16,6 @@ from simularity.ks.trace import (
     CHART_KERR_SCHILD,
     constants_from_ks,
     invariants_from_ks,
-    trace_launch,
-    trace_observer,
 )
 from simularity.ks.charts import (
     BLEvent,

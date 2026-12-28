@@ -349,7 +349,7 @@ def trace_disc_image(
     rtol: float = VALIDATION_RTOL,
     atol: float = VALIDATION_ATOL,
     handoff_r: float | None = None,
-    backend: str = "python",
+    backend: str = "cpp",
     workers: int | None = None,
     pixel_shift: tuple[float, float] = (0.0, 0.0),
 ) -> DiscHitMap:
