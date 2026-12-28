@@ -2,3 +2,5 @@
 tests/fixtures/eht/april11_lo_scan.csv -text
 # Schema bytes must be canonical across source checkouts and wheels.
 src/simularity/schemas/*.json text eol=lf
+# GRITE pinned source snapshot must retain exact upstream bytes on Windows.
+vendor/grite/** -text
