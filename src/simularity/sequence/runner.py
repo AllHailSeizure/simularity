@@ -23,7 +23,7 @@ import numpy as np
 
 from simularity.bl.geodesic.render_identity import code_identity, package_version, source_commit
 from simularity.bl.geodesic.settings import VALIDATION_ATOL, VALIDATION_RTOL
-from simularity.ks.backend import BACKENDS, BACKEND_CPP
+from simularity.ks.backend import BACKENDS, BACKEND_CPP, native_engine_provenance
 from simularity.ks.camera import CartesianObserver
 from simularity.ks.integrator import SCIPY_VERSION
 from simularity.ks.render import _native_engine_identity, render
@@ -160,6 +160,7 @@ def renderer_provenance(backend: str) -> dict[str, Any]:
     }
     if backend == BACKEND_CPP:
         provenance["native"] = _native_engine_identity()
+        provenance["grite"] = native_engine_provenance()
     return provenance
 
 

@@ -29,3 +29,23 @@ def test_compiled_engine_matches_installed_pin(monkeypatch, tmp_path):
     manifest.unlink()
     with pytest.raises(RuntimeError, match="missing or invalid"):
         backend.native_engine_provenance()
+
+
+def test_retrace_requires_exact_compiled_engine_identity():
+    from simularity.manifest import retrace_verification
+
+    old = {"backend": "cpp", "rtol": 1e-10, "atol": 1e-12,
+           "provenance": {"package": "simularity", "version": "0.3.0",
+                          "commit": "app-commit"}}
+    assert retrace_verification(old, old) == "unverified"
+    config = {**old, "provenance": {**old["provenance"],
+                                   "grite": {"name": "GRITE", "version": "0.1.0",
+                                             "revision": "a" * 40},
+                                   "native": "1" * 64}}
+    assert retrace_verification(config, config) == "verified"
+    changed = {**config, "provenance": {**config["provenance"], "native": "2" * 64}}
+    assert retrace_verification(config, changed) == "unverified"
+    changed = {**config, "provenance": {**config["provenance"],
+                                      "grite": {**config["provenance"]["grite"],
+                                                "revision": "b" * 40}}}
+    assert retrace_verification(config, changed) == "unverified"

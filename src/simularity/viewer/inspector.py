@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 from scipy.integrate import solve_ivp
 
-from simularity.bl.geodesic.render_identity import package_version, source_commit
+from simularity.engine_provenance import application_provenance
 from simularity.bl.geodesic.trace import default_handoff
 from simularity.disc.disc import ThinDisc
 from simularity.disc.trace import (
@@ -119,11 +119,7 @@ def current_retrace_identity(config: dict[str, Any]) -> dict[str, Any]:
         "provenance": (
             renderer_provenance(str(config.get("backend", "python")))
             if is_sequence_frame(config)
-            else {
-                "package": "simularity",
-                "version": package_version(),
-                "commit": source_commit(),
-            }
+            else application_provenance(config.get("backend"))
         ),
     }
 

@@ -28,6 +28,7 @@ from simularity.ks.backend import (
     BACKEND_PYTHON,
     default_workers,
     native_module,
+    native_engine_provenance,
     require_backend,
     results_from_batch,
     trace_batch,
@@ -178,8 +179,10 @@ def render_identity(
         "intensity_inf": 1.0,
         "temperature_inf": 1.0,
     }
-    if backend == BACKEND_CPP:
+    # The legacy BL chart dispatches to the reference even when cpp is requested.
+    if backend == BACKEND_CPP and chart == CHART_KERR_SCHILD:
         identity["native"] = _native_engine_identity()
+        identity["grite"] = native_engine_provenance()
     return identity
 
 

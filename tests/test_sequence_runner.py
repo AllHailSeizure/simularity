@@ -422,6 +422,7 @@ def test_native_rebuild_changes_sequence_frame_identity(monkeypatch):
     frame = _sequence(1)["frames"][0]
     settings = {**TINY, "backend": "cpp"}
     monkeypatch.setattr(runner_mod, "_native_engine_identity", lambda: "native-hash-a")
+    monkeypatch.setattr(runner_mod, "native_engine_provenance", lambda: {"name": "GRITE", "version": "0.1.0", "revision": "a" * 40})
     first = frame_config(frame, index=0, settings=settings)["provenance"]
     monkeypatch.setattr(runner_mod, "_native_engine_identity", lambda: "native-hash-b")
     second = frame_config(frame, index=0, settings=settings)["provenance"]
