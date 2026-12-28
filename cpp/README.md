@@ -27,6 +27,27 @@ Use the same compatible compiler, runtime, architecture and build configuration 
 
 In the Simularity parent build, `SIMULARITY_BUILD_TESTS` still controls the same ten native test executables. The optional Python bridge links `GRITE::core`; C++ headers and archive are not installed into Simularity wheels.
 
+## Native command-line interface
+
+Standalone builds additionally produce an installed `grite` executable (optional `GRITE_BUILD_CLI`; disabled by default when embedded in Simularity). No Python, configuration generator or external astrophysical dataset is needed for these examples:
+
+```sh
+grite --version
+grite trace --r 10 --observer static --pointing outward
+grite trace --r 10 --pointing inward
+grite trace --mass 1 --a 0.9 --charge 0 --r 10 --theta-deg 90 --dx 0 --dy 0 --dz 1
+grite slab --j-nu 1e-18 --alpha-nu 4e-14 --nu-hz 2.3e11 --path-cm 1e11 --steps 48
+grite gold --test 1 --size 2 --workers 1
+```
+
+Use the executable in the CMake install prefix's `bin/` directory (on Windows append `.exe`). `--help` lists all options; trace accepts finite geometric parameters in G=c=1 units, theta/phi in degrees and either a cardinal local pointing or three finite nonzero direction components. The CLI is a subset of the native API, not a restriction on what downstream C++ clients can do (e.g. arbitrary tetrads, custom transfer media, and snapshot grids remain library interfaces).
+
+Each numerical invocation prints one JSON object, schema version 1, with engine version, inputs and output. Trace includes classification, shifted frequency ratio, optional sky angles in radians, invariants and diagnostics; inapplicable fields are JSON null. An unresolved/invalid result is marked `resolved: false` with exit 3 rather than an invented direction. A physically captured ray is distinct from an integration failure. The slab returns invariant intensity `I_nu / nu^3` and optical depth, with explicit optical-depth cutoff status.
+
+Gold runs use the existing analytic benchmark medium, camera and scale constants; the requested grid size is mandatory and never silently reduced. Incident `I_nu` in cgs per Hz per sr, dimensionless optical depth, and the native termination status per pixel are returned as flattened row-major arrays with shape [height,width], alpha increasing and beta decreasing. Camera radius and field span are in M units (geometric mass 1). The raw data are not integrated fluxes, simulated detector outputs, or evidence of astrophysical accretion evolution. The example is a small engine-level verification run, not the published production-resolution benchmark. File decoding, WCS/instrument calibration and comparisons remain the consumer's responsibility.
+
+Exit 0 means the requested operation completed, exit 2 means invalid input/unsupported CLI option, exit 3 means numerical failure. An error is reported to stderr; no partial Gold image is emitted if a ray failed. The CLI test exercises the analytic Schwarzschild and slab cases, strict cutoff, a small Gold grid, thread consistency and malformed arguments. The release pipeline also exercises the installed executable after relocating its prefix.
+
 ## Native API inventory and contracts
 
 | Concern | Headers and entry points | Boundary and assumptions |
