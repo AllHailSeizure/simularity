@@ -196,7 +196,7 @@ def integrate_worldline(
     interior_margin: float | None = None,
     compute_tides: bool = True,
     max_step: float = np.inf,
-    backend: str = "python",
+    backend: str = "cpp",
 ) -> WorldlineResult:
     """Integrate a timelike observer and Fermi–Walker tetrad.
 

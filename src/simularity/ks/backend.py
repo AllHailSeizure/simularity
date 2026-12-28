@@ -226,12 +226,14 @@ def trace_observer(
     sample_captured: bool = False,
     lam_max: float = 1.0e6,
     nfev_max: int = 250_000,
-    backend: str = BACKEND_PYTHON,
+    backend: str = BACKEND_CPP,
 ) -> CartesianTraceResult:
     backend = require_backend(backend)
     if chart not in CHARTS:
         raise ValueError("chart must be 'kerr-schild' or 'boyer-lindquist'")
-    if backend == BACKEND_PYTHON or chart == CHART_BOYER_LINDQUIST:
+    if chart == CHART_BOYER_LINDQUIST and backend == BACKEND_CPP:
+        raise ValueError("GRITE traces the Kerr-Schild chart; Boyer-Lindquist reference verification belongs in GRITE development tooling")
+    if backend == BACKEND_PYTHON:
         return python_trace_observer(
             observer,
             direction,
@@ -268,7 +270,7 @@ def trace_launch(
     sample_captured: bool = False,
     lam_max: float = 1.0e6,
     nfev_max: int = 250_000,
-    backend: str = BACKEND_PYTHON,
+    backend: str = BACKEND_CPP,
 ) -> CartesianTraceResult:
     backend = require_backend(backend)
     if backend == BACKEND_PYTHON:

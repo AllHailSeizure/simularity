@@ -166,7 +166,7 @@ def test_escaped_sky_matches_boyer_lindquist(event, direction):
     assert ray_bl.ray_class == ray_ks.ray_class == "escaped"
     assert great_circle(ray_ks.theta, ray_ks.phi, ray_bl.theta, ray_bl.phi) < 1e-8
     assert g_ks == pytest.approx(g_bl, rel=0, abs=1e-12)
-    selectable, _ = trace(bl, direction, RTOL, ATOL, chart=CHART_BOYER_LINDQUIST)
+    selectable, _ = trace(bl, direction, RTOL, ATOL, backend="python", chart=CHART_BOYER_LINDQUIST)
     assert selectable.ray_class == "escaped"
     assert great_circle(selectable.theta, selectable.phi, ray_bl.theta, ray_bl.phi) < 1e-12
 
@@ -178,11 +178,11 @@ def test_boyer_lindquist_chart_honors_requested_handoff_radius():
     bl = Observer(event, "static")
     direction = (1.0, 0.0, 0.0)
     requested, _ = trace(
-        bl, direction, RTOL, ATOL, chart=CHART_BOYER_LINDQUIST, handoff_r=40.0
+        bl, direction, RTOL, ATOL, backend="python", chart=CHART_BOYER_LINDQUIST, handoff_r=40.0
     )
     assert requested.ray_class == "escaped" and requested.failure is None
     assert requested.handoff_r == pytest.approx(40.0)
-    default, _ = trace(bl, direction, RTOL, ATOL, chart=CHART_BOYER_LINDQUIST)
+    default, _ = trace(bl, direction, RTOL, ATOL, backend="python", chart=CHART_BOYER_LINDQUIST)
     assert default.ray_class == "escaped"
     assert default.handoff_r == pytest.approx(200.0)
     sampled, g = trace(
@@ -190,7 +190,7 @@ def test_boyer_lindquist_chart_honors_requested_handoff_radius():
         (-1.0, 0.0, 0.0),
         RTOL,
         ATOL,
-        chart=CHART_BOYER_LINDQUIST,
+        backend="python", chart=CHART_BOYER_LINDQUIST,
         sample_captured=True,
     )
     assert sampled.ray_class == "captured" and np.isnan(g)
@@ -500,7 +500,7 @@ def test_cache_identity_invalidates_on_chart_or_charge(tmp_path):
     reused = export(tmp_path, camera, 2, pi / 2, chart=CHART_KERR_SCHILD, rtol=1e-8, atol=1e-10)
     np.testing.assert_allclose(reused["g"], first["g"], equal_nan=True)
     switched = export(
-        tmp_path, camera, 2, pi / 2, chart=CHART_BOYER_LINDQUIST, rtol=1e-8, atol=1e-10
+        tmp_path, camera, 2, pi / 2, backend="python", chart=CHART_BOYER_LINDQUIST, rtol=1e-8, atol=1e-10
     )
     with np.load(tmp_path / "fields.npz") as cached:
         assert "boyer-lindquist" in cached["identity"].item()

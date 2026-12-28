@@ -79,12 +79,14 @@ def trace(
     handoff_r: float | None = None,
     sample_captured: bool = False,
     nfev_max: int = 250_000,
-    backend: str = BACKEND_PYTHON,
+    backend: str = BACKEND_CPP,
 ):
     """Trace one camera ray. Returns ``(result, g)`` with ``g`` masked unless escaped."""
     if chart not in CHARTS:
         raise ValueError("chart must be 'kerr-schild' or 'boyer-lindquist'")
     backend = require_backend(backend)
+    if backend == BACKEND_CPP and chart == CHART_BOYER_LINDQUIST:
+        raise ValueError("GRITE traces the Kerr-Schild chart, not the Boyer-Lindquist reference")
     try:
         result = backend_trace_observer(
             observer,
@@ -157,8 +159,10 @@ def render_identity(
     rtol: float,
     atol: float,
     handoff_r: float | None,
-    backend: str = BACKEND_PYTHON,
+    backend: str = BACKEND_CPP,
 ) -> dict:
+    if backend == BACKEND_CPP and chart == CHART_BOYER_LINDQUIST:
+        raise ValueError("GRITE traces the Kerr-Schild chart, not the Boyer-Lindquist reference")
     provenance = cache_provenance()
     identity = {
         "schema": 2,
@@ -179,7 +183,6 @@ def render_identity(
         "intensity_inf": 1.0,
         "temperature_inf": 1.0,
     }
-    # The legacy BL chart dispatches to the reference even when cpp is requested.
     if backend == BACKEND_CPP and chart == CHART_KERR_SCHILD:
         identity["native"] = _native_engine_identity()
         identity["grite"] = native_engine_provenance()
@@ -197,7 +200,7 @@ def render(
     rtol=VALIDATION_RTOL,
     atol=VALIDATION_ATOL,
     handoff_r: float | None = None,
-    backend: str = BACKEND_PYTHON,
+    backend: str = BACKEND_CPP,
     workers: int | None = None,
 ):
     if not 0 < fov < pi or size < 1:
@@ -205,6 +208,8 @@ def render(
     if chart not in CHARTS:
         raise ValueError("chart must be 'kerr-schild' or 'boyer-lindquist'")
     backend = require_backend(backend)
+    if backend == BACKEND_CPP and chart == CHART_BOYER_LINDQUIST:
+        raise ValueError("GRITE traces the Kerr-Schild chart, not the Boyer-Lindquist reference")
     camera = observer if chart == CHART_BOYER_LINDQUIST else _as_cartesian_observer(observer)
     shape = (size, size)
     arrays = {k: np.full(shape, np.nan) for k in FIELDS}
@@ -286,7 +291,7 @@ def export(
     atol=VALIDATION_ATOL,
     handoff_r: float | None = None,
     resume=True,
-    backend: str = BACKEND_PYTHON,
+    backend: str = BACKEND_CPP,
     workers: int | None = None,
 ):
     """Write a masked float64 archive whose identity includes chart and charge."""
