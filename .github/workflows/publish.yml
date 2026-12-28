@@ -134,9 +134,11 @@ jobs:
           required = (
               'CMakeLists.txt',
               'pyproject.toml',
-              'cpp/bindings/native.cpp',
-              'cpp/src/trace.cpp',
-              'cpp/include/simularity/trace.hpp',
+              'vendor/grite/PIN.json',
+              'scripts/vendor_grite.py',
+              'vendor/grite/bindings/native.cpp',
+              'vendor/grite/src/trace.cpp',
+              'vendor/grite/include/simularity/trace.hpp',
               'scripts/wheel_smoke.py',
               'src/simularity/ks/__init__.py',
           )

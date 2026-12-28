@@ -51,6 +51,31 @@ def native_module():
     return native
 
 
+def native_engine_provenance() -> dict[str, str]:
+    """Identify and verify the actual loaded, bundled GRITE binary."""
+    import json
+    import re
+    from pathlib import Path
+
+    native = native_module()
+    version = getattr(native, "grite_version", None)
+    revision = getattr(native, "grite_revision", None)
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise RuntimeError("loaded GRITE extension has no valid engine version")
+    if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise RuntimeError("loaded GRITE extension has no pinned source revision")
+    pin_path = Path(native.__file__).resolve().parents[1] / "grite" / "PIN.json"
+    try:
+        pin = json.loads(pin_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError("installed GRITE source pin is missing or invalid") from exc
+    if (not isinstance(pin, dict) or pin.get("schema_version") != 1
+            or pin.get("upstream") != "https://github.com/AllHailSeizure/grite"
+            or pin.get("commit") != revision):
+        raise RuntimeError("loaded GRITE binary does not match installed source pin")
+    return {"name": "GRITE", "version": version, "revision": revision}
+
+
 def native_observer(observer):
     """Convert a Python camera into the matching ``simularity.ks._native.CartesianObserver``."""
     native = native_module()
