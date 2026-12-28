@@ -22,7 +22,7 @@ def upstream(tmp_path):
     git(repo, "config", "user.email", "fixture@example.invalid")
     git(repo, "config", "core.autocrlf", "false")
     git(repo, "remote", "add", "origin", vendor.UPSTREAM + ".git")
-    for name in vendor.REQUIRED | {"src/example.cpp", "tests/ignored.cpp", "validation/ignored.py"}:
+    for name in vendor.REQUIRED | {"src/example.cpp", "tests/test_core.cpp", "cli/main.cpp", "validation/ignored.py"}:
         p = repo / name
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes((name+"\n").encode())
@@ -37,7 +37,8 @@ def test_exact_import_verify_and_exclusions(tmp_path, upstream):
     assert vendor.import_snapshot(repo, commit, dest) == commit
     assert vendor.verify_snapshot(dest) == commit
     assert (dest / "src/example.cpp").read_bytes() == b"src/example.cpp\n"
-    assert not (dest / "tests").exists()
+    assert (dest / "tests/test_core.cpp").read_bytes() == b"tests/test_core.cpp\n"
+    assert (dest / "cli/main.cpp").read_bytes() == b"cli/main.cpp\n"
     assert not (dest / "validation").exists()
 
 

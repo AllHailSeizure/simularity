@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 UPSTREAM = "https://github.com/AllHailSeizure/grite"
-ROOTS = ("src", "include", "cmake", "bindings")
+ROOTS = ("src", "include", "cmake", "bindings", "cli", "tests")
 FILES = ("CMakeLists.txt", "LICENSE", "SOURCE_PROVENANCE.md")
 REQUIRED = {*FILES, "src/thermal_table_data.hpp", "include/simularity/trace.hpp",
             "cmake/GRITEConfig.cmake.in", "cmake/version.hpp.in", "bindings/native.cpp"}
@@ -54,7 +54,7 @@ def check_names(names: set[str]) -> None:
 
 
 def read_tracked_files(repo: Path, commit: str) -> dict[str, bytes]:
-    """Verify exact tracked blobs; exclude CLI, tests and optional Python verification."""
+    """Verify exact tracked blobs; include native CI tests; exclude optional Python verification."""
     if not SHA.fullmatch(commit):
         raise ValueError("provide a full lowercase 40-digit Git commit SHA, not a tag or branch")
     if git(repo, "remote", "get-url", "origin").decode().strip().rstrip("/").casefold() not in REMOTES:
