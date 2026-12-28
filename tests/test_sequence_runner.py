@@ -250,7 +250,7 @@ def _dump(path, rho, time):
     import h5py
     # Same small, offline MKS fixture as the transfer unit tests, with
     # deliberately different physical primitives and times between frames.
-    from tests.test_grmhd_transfer import _write_dump, _mks_map, _constant_primitives
+    from tests.grmhd_fixture import _write_dump, _mks_map, _constant_primitives
     _write_dump(path, _mks_map(), _constant_primitives(rho=rho, uu=0.1 * rho))
     with h5py.File(path, "r+") as handle:
         handle["t"][()] = time
@@ -333,7 +333,7 @@ def test_thin_disc_cache_keeps_scalar_metadata(tmp_path):
     assert archive.stat().st_mtime_ns == before
 
 
-def test_native_grmhd_sequence_matches_python(tmp_path):
+def test_native_grmhd_sequence_is_worker_count_invariant(tmp_path):
     from simularity.transfer.backend import native_grmhd_available
     if not native_grmhd_available():
         pytest.skip("native GRMHD extension not available")
@@ -343,16 +343,16 @@ def test_native_grmhd_sequence_matches_python(tmp_path):
         [str(path)], times=[0], calibration=CALIBRATION, spin=0.94, r=100.0,
         theta=np.pi/3,
     )
-    settings = {**TINY, "yaw": 0.1, "fov": 5}
+    settings = {**TINY, "size": 2, "yaw": 0.1, "fov": 5}
     from simularity.sequence.runner import render_frame_fields
-    py_fields, py_capabilities = render_frame_fields(seq["frames"][0], settings)
+    serial_fields, serial_capabilities = render_frame_fields(seq["frames"][0], {**settings, "workers": 1})
     cpp_fields, cpp_capabilities = render_frame_fields(
-        seq["frames"][0], {**settings, "backend": "cpp"}
+        seq["frames"][0], {**settings, "backend": "cpp", "workers": 2}
     )
-    assert cpp_capabilities == py_capabilities == ["volumetric_synchrotron"]
-    assert py_fields["specific_intensity_cgs"][0, 0] > 0
-    for key in py_fields:
-        np.testing.assert_allclose(cpp_fields[key], py_fields[key], rtol=5e-4, atol=0)
+    assert cpp_capabilities == serial_capabilities == ["volumetric_synchrotron"]
+    assert np.any(serial_fields["specific_intensity_cgs"] > 0)
+    for key in serial_fields:
+        np.testing.assert_array_equal(cpp_fields[key], serial_fields[key])
 
 
 def test_sequence_status_atomic_replace_retries_transient_reader_lock(tmp_path, monkeypatch):

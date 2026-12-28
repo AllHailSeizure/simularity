@@ -16,7 +16,7 @@ from simularity.transfer.grmhd.plasma import native_four_vectors
 @pytest.fixture
 def dump_path(tmp_path):
     pytest.importorskip("h5py")
-    from tests.test_grmhd_transfer import _constant_primitives, _mks_map, _write_dump
+    from tests.grmhd_fixture import _constant_primitives, _mks_map, _write_dump
 
     return _write_dump(
         tmp_path / "sample.h5", _mks_map(), _constant_primitives(b=(.01, 0., .01))

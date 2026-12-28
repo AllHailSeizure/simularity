@@ -157,7 +157,7 @@ def main(argv=None) -> int:
     out.mkdir(parents=True, exist_ok=False)
     started = time.perf_counter()
     grmhd = render_grmhd_230ghz(
-        args.dump, benchmark=spec, backend=args.backend, **kwargs,
+        args.dump, benchmark=spec, backend="cpp", **kwargs,
     )
     calibrated = calibrate_transfer_image(
         grmhd, r_g_cm=spec.r_g_cm, distance_cm=spec.distance_cm,
