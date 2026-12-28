@@ -1,6 +1,6 @@
 # Simularity
 
-Simularity traces light around black holes with mass, spin, and electric charge. It renders thin accretion discs, integrates volumetric radiative transfer, and compares those images with public X-ray and millimetre-VLBI data.
+Simularity is a virtual observatory for relativistic astrophysics. It renders thin accretion discs, analytic and snapshot-based volumetric emission, and physical sky scenes, then compares synthetic measurements with public X-ray and millimetre-VLBI data. Its bundled C++20 engine, **GRITE** (General Relativistic Imaging and Transfer Engine), traces photons and integrates radiative transfer independently of Simularity.
 
 ![Nearly edge-on thin disc around a high-spin Kerr black hole](https://raw.githubusercontent.com/AllHailSeizure/simularity/master/renders/m5/a0.998_edge_on_rgb.png)
 
@@ -10,7 +10,7 @@ Simularity traces light around black holes with mass, spin, and electric charge.
 pip install simularity
 ```
 
-Requires Python 3.11 or later. Prebuilt wheels cover CPython 3.11–3.13 on Linux x86_64, macOS, and Windows AMD64. From a checkout, run `pip install -e '.[dev]'`; that build needs a C++20 compiler. XMM-Newton OGIP spectra need `pip install 'simularity[xmm]'`.
+Requires Python 3.11 or later. The native GRITE solver is bundled into the wheel; no separate GRITE installation is needed. Source builds verify and compile the exact pinned snapshot in `vendor/grite/PIN.json`, without fetching source at build time. Prebuilt wheels cover CPython 3.11–3.13 on Linux x86_64, macOS, and Windows AMD64. From a checkout, run `pip install -e '.[dev]'`; that build needs a C++20 compiler. XMM-Newton OGIP spectra need `pip install 'simularity[xmm]'`.
 
 ## Trace a camera
 
@@ -23,9 +23,8 @@ from simularity.ks.render import trace
 
 camera = CartesianObserver.from_bl(Event(1, 0.9, 10, charge=0.4), "static")
 direction = camera.pointing(outward=True)
-python_ray, python_g = trace(camera, direction, backend="python")
-cpp_ray, cpp_g = trace(camera, direction, backend="cpp")
-print(python_ray.ray_class, cpp_ray.ray_class, python_g, cpp_g)
+ray, g = trace(camera, direction)
+print(ray.ray_class, g)
 ```
 
 `simularity run --size 32` writes `config.json` and `fields.npz` in the current directory. Add `--disc` for a thin equatorial disc, and `--output-dir` for another writable folder.
@@ -77,18 +76,17 @@ vis = sample_visibility_glambda(sky_coords_from_calibrated(riaf), np.array([0.0,
 print(bridge.r_g_cm, vis)
 ```
 
-## Reference solver
+## Engine and observatory separation
 
-```python
-from simularity.reference.kerr import sky_pinhole
+GRITE is independently buildable as a standalone C++ library and command-line application. Simularity distributes a pinned source snapshot and compiled Python bridge; it does not import the standalone project's independent Python reference solver. GRITE owns its native unit tests, known-answer physics checks, and optional Python reference/benchmark suite under `validation/python`. These are development tools, not runtime dependencies on either project.
 
-sky = sky_pinhole("1", "0.9", "50", "1.5707963267948966", "0", "0.1", "0.1")
-print(sky["class"], sky["theta"], sky["phi"])
-```
+Simularity owns observational inputs, instrument response, physical units, archives and sequences, visualization, and comparisons to measured data. Individual application outputs record their compiled GRITE version, revision and binary fingerprint. Older reference-produced archives remain readable; a GRITE retrace of one is explicitly unverified rather than being presented as the same calculation.
+
+The old `backend="python"` simulation option and in-application reference verification commands have moved to GRITE's development verification workflow. Explicit native requests never silently fall back to a reference implementation.
 
 ## Validation
 
-From a checkout, run `python -m pytest`. Frames are in [`renders/`](https://github.com/AllHailSeizure/simularity/tree/master/renders); reports are in [`reports/`](https://github.com/AllHailSeizure/simularity/tree/master/reports).
+From a checkout, run `python -m pytest` for Simularity's offline observatory and integration controls. Verify the immutable engine source with `python scripts/vendor_grite.py --verify`; engine-specific numerical verification runs independently in GRITE. An installed-wheel smoke test checks native provenance, basic camera/transfer execution, and X-ray/VLBI instrument interfaces. Historical frames are in [`renders/`](https://github.com/AllHailSeizure/simularity/tree/master/renders); historical reports are in [`reports/`](https://github.com/AllHailSeizure/simularity/tree/master/reports).
 
 ## Acknowledgments
 
