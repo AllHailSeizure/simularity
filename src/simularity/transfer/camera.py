@@ -217,8 +217,6 @@ def render_medium_image(
         backend = resolve_grmhd_backend(backend, medium)
     else:
         backend = require_backend(backend)
-    if grmhd_custom_emission(medium):
-        backend = require_backend("python")
     geometry = observer.geometry
     camera_radius = observer.r
     if not geometry.flat and camera_radius <= geometry.outer_horizon():

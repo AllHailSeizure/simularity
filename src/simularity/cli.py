@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from simularity.bl.geodesic.metric import check_exterior
-from simularity.bl.geodesic.render_identity import package_version, source_commit
+from simularity.engine_provenance import application_provenance
 from simularity.bl.geodesic.settings import VALIDATION_ATOL, VALIDATION_RTOL
 from simularity.bl.observer.observer import Event
 from simularity.ks.backend import BACKENDS
@@ -197,7 +197,7 @@ def _run(config, directory):
     resolved = {
         "schema_version": SCHEMA_VERSION,
         **config,
-        "provenance": {"package": "simularity", "version": package_version(), "commit": source_commit()},
+        "provenance": application_provenance(config["backend"]),
     }
     config_json = json.dumps(resolved, indent=2, allow_nan=False) + "\n"
 

@@ -9,7 +9,8 @@ on:
     types: [published]
   pull_request:
     paths:
-      - "cpp/**"
+      - "vendor/grite/**"
+      - "scripts/vendor_grite.py"
       - "CMakeLists.txt"
       - "pyproject.toml"
       - "MANIFEST.in"

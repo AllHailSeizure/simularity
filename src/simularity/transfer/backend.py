@@ -1,9 +1,8 @@
 """Backend selection for volumetric radiative transfer.
 
 ``backend="python"`` is the NumPy/SciPy reference. ``backend="cpp"`` uses the
-C++20 Kerr–Schild engine. The default is ``cpp`` when the native extension
-is importable, otherwise ``python``. Requesting ``cpp`` without the extension
-raises ``ImportError``.
+C++20 Kerr–Schild engine. The application defaults to bundled GRITE (``cpp``). Missing native
+support is an error; the explicit reference backend is transitional only.
 """
 
 from __future__ import annotations
@@ -35,7 +34,7 @@ def native_grmhd_available() -> bool:
 
 
 def default_backend() -> str:
-    return BACKEND_CPP if native_available() else BACKEND_PYTHON
+    return BACKEND_CPP
 
 
 def require_backend(backend: str | None) -> str:
@@ -53,16 +52,12 @@ def require_backend(backend: str | None) -> str:
 def resolve_grmhd_backend(backend: str | None, medium=None) -> str:
     """Resolve GRMHD ``auto`` / ``native`` / ``python`` onto the transfer backends.
 
-    A custom Python plasma or electron distribution stays on the Python path.
+    Custom plasma or electron-distribution callbacks use the generic native medium.
     ``native`` and ``cpp`` both select the C++20 volumetric integrator.
     """
     if backend is not None and backend not in GRMHD_BACKENDS:
         raise ValueError("backend must be 'auto', 'native' or 'python'")
-    if medium is not None and grmhd_custom_emission(medium):
-        return BACKEND_PYTHON
-    if backend is None or backend == BACKEND_AUTO:
-        return BACKEND_CPP if native_grmhd_available() else BACKEND_PYTHON
-    if backend in (BACKEND_NATIVE, BACKEND_CPP):
+    if backend is None or backend in (BACKEND_AUTO, BACKEND_NATIVE, BACKEND_CPP):
         if not native_grmhd_available():
             raise ImportError(
                 "backend='native' requires the compiled simularity.ks._native extension"
@@ -291,7 +286,8 @@ def native_medium(medium):
         and native_grmhd_available()
     ):
         return native_grmhd_medium(medium)
-    return native_module().PyTransferMedium(medium)
+    from simularity.transfer.fluid import FluidState
+    return native_module().PyTransferMedium(medium, FluidState)
 
 
 def native_camera(observer):

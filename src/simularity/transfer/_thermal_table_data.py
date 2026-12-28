@@ -18,8 +18,8 @@ def _value_root():
     # An actual source checkout always reads its canonical native files;
     # do not prefer potentially stale data from an old editable build.
     checkout = Path(__file__).resolve().parents[3]
-    source = checkout / "cpp" / "src"
-    if (checkout / "cpp" / "CMakeLists.txt").is_file() and (
+    source = checkout / "vendor" / "grite" / "src"
+    if (checkout / "vendor" / "grite" / "CMakeLists.txt").is_file() and (
         checkout / "pyproject.toml"
     ).is_file():
         if all((source / name).is_file() for name in _FILES):

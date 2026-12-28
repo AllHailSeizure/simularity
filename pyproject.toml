@@ -40,10 +40,8 @@ minimum-version = "0.10"
 build-dir = "build/{wheel_tag}"
 cmake.build-type = "Release"
 wheel.packages = ["src/simularity"]
+sdist.include = ["vendor/grite/**", "scripts/vendor_grite.py"]
 
-[tool.scikit-build.cmake.define]
-# Wheel builds skip the C++ test binaries; CI still builds them with CTest.
-SIMULARITY_BUILD_TESTS = "OFF"
 
 [tool.cibuildwheel]
 build = "cp311-* cp312-* cp313-*"

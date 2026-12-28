@@ -23,7 +23,7 @@ def native_available() -> bool:
 
 
 def default_backend() -> str:
-    return BACKEND_CPP if native_available() else BACKEND_PYTHON
+    return BACKEND_CPP
 
 
 def require_backend(backend: str | None) -> str:

@@ -234,6 +234,8 @@ def test_cpp_render_identity_changes_with_native_fingerprint(monkeypatch):
     assert "native" not in python_identity
     cpp_identity = render_identity(camera, 4, math.pi / 2, backend="cpp", **kwargs)
     assert isinstance(cpp_identity["native"], str) and len(cpp_identity["native"]) == 64
+    assert cpp_identity["grite"]["name"] == "GRITE"
+    assert len(cpp_identity["grite"]["revision"]) == 40
     monkeypatch.setattr("simularity.ks.render._native_engine_identity", lambda: "0" * 64)
     changed = render_identity(camera, 4, math.pi / 2, backend="cpp", **kwargs)
     assert changed["native"] == "0" * 64

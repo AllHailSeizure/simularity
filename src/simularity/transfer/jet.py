@@ -28,7 +28,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from simularity.bl.geodesic.render_identity import package_version, source_commit
+from simularity.engine_provenance import application_provenance
 from simularity.ks.geometry import Geometry, inverse_metric, kerr_radius, metric
 from simularity.manifest import build_manifest, dumps_manifest
 from simularity.transfer.backend import require_backend
@@ -312,7 +312,7 @@ class JetRenderConfig:
             "workers": self.workers,
             "rtol": self.rtol,
             "atol": self.atol,
-            "provenance": {"package": "simularity", "version": package_version(), "commit": source_commit()},
+            "provenance": application_provenance(self.backend),
             "jet": {
                 **plasma_values,
                 "kappa": self.kappa,

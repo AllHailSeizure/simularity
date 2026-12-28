@@ -89,6 +89,15 @@ def main() -> int:
     if native_path.suffix not in {".so", ".pyd", ".dylib"}:
         raise SystemExit(f"simularity.ks._native has unexpected suffix: {native_path}")
 
+    from simularity.ks.backend import native_engine_provenance
+    engine = native_engine_provenance()
+    expected_pin = Path(__file__).resolve().parents[1] / "vendor" / "grite" / "PIN.json"
+    if expected_pin.is_file():
+        expected = json.loads(expected_pin.read_text(encoding="utf-8"))["commit"]
+        if engine["revision"] != expected:
+            raise SystemExit(f"wheel engine revision {engine['revision']} differs from {expected}")
+    print(f"Bundled GRITE {engine['version']} ({engine['revision']})")
+
     camera = CartesianObserver.from_bl(Event(1.0, 0.9, 10.0), "static")
     direction = camera.pointing(outward=True)
     python_ray, python_g = trace(camera, direction, backend="python", rtol=1e-10, atol=1e-12)

@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from simularity.ks.geometry import Geometry, metric
-from simularity.transfer.backend import native_grmhd_medium, resolve_grmhd_backend
+from simularity.transfer.backend import native_grmhd_available, native_grmhd_medium, native_medium, resolve_grmhd_backend
 from simularity.transfer.fluid import TransferCoefficients
 from simularity.transfer.grmhd.coords import CoordinateMap, native_to_cartesian
 from simularity.transfer.grmhd.hdf5 import GrmhdDump
@@ -125,8 +125,15 @@ def test_masked_sample_stays_dark_even_with_custom_emission_and_native_requests(
     k_cov = np.array([-1.0, 0.0, 0.0, 1.0])
     assert valid.coefficients(sample(valid.plasma), k_cov, 230e9).j_nu == 2.0
     assert funnel.coefficients(sample(funnel.plasma), k_cov, 230e9) == TransferCoefficients(0.0, 0.0)
-    for backend in ("auto", "native", "cpp", "python"):
-        assert resolve_grmhd_backend(backend, valid) == "python"
+    assert resolve_grmhd_backend("python", valid) == "python"
+    if native_grmhd_available():
+        for backend in ("auto", "native", "cpp"):
+            assert resolve_grmhd_backend(backend, valid) == "cpp"
+        assert type(native_medium(valid)).__name__ == "PyTransferMedium"
+    else:
+        for backend in ("auto", "native", "cpp"):
+            with pytest.raises(ImportError):
+                resolve_grmhd_backend(backend, valid)
     with pytest.raises(ValueError, match="backend must be"):
         resolve_grmhd_backend("typo", valid)
     with pytest.raises(ValueError, match="requires Python transfer"):
@@ -274,12 +281,13 @@ def test_native_sheath_kappa_mask_dark_and_does_not_dispatch_subclasses():
     for custom in (CustomMedium(plasma, emission=emission),
                    MadJetSheathMedium(CustomPlasma(make_dump(), GEOMETRY), emission=emission),
                    GrmhdMedium(plasma, emission=emission)):
-        assert resolve_grmhd_backend("native", custom) == "python"
+        assert resolve_grmhd_backend("native", custom) == "cpp"
+        assert type(native_medium(custom)).__name__ == "PyTransferMedium"
         with pytest.raises(ValueError, match="requires Python transfer"):
             native_grmhd_medium(custom)
 
 
-def test_native_mad_instance_interpolation_override_keeps_python_render(monkeypatch):
+def test_native_mad_instance_interpolation_override_keeps_custom_callback(monkeypatch):
     _native_mad_or_skip()
     from simularity.transfer.camera import far_field_observer, render_medium_image
     from simularity.transfer.synchrotron import KappaSynchrotronEmission
@@ -292,8 +300,10 @@ def test_native_mad_instance_interpolation_override_keeps_python_render(monkeypa
     emitting = render_medium_image(observer, medium, backend="native", **kwargs)
     assert emitting.intensity_nu[0, 0] > 0.0
     monkeypatch.setattr(plasma, "interpolated_primitives", lambda *xyz: None)
-    for backend in ("auto", "native", "cpp", "python"):
-        assert resolve_grmhd_backend(backend, medium) == "python"
+    assert resolve_grmhd_backend("python", medium) == "python"
+    for backend in ("auto", "native", "cpp"):
+        assert resolve_grmhd_backend(backend, medium) == "cpp"
+    assert type(native_medium(medium)).__name__ == "PyTransferMedium"
     with pytest.raises(ValueError, match="requires Python transfer"):
         native_grmhd_medium(medium)
     dark = render_medium_image(observer, medium, backend="native", **kwargs)

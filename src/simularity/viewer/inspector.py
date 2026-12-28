@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 from scipy.integrate import solve_ivp
 
-from simularity.bl.geodesic.render_identity import package_version, source_commit
+from simularity.engine_provenance import application_provenance
 from simularity.bl.geodesic.trace import default_handoff
 from simularity.disc.disc import ThinDisc
 from simularity.disc.trace import (
@@ -38,6 +38,7 @@ from simularity.disc.trace import (
     outer_stop_radius,
     trace_disc_hit,
 )
+from simularity.ks.backend import native_module, native_observer
 from simularity.ks.charts import KSEvent, ks_to_bl
 from simularity.ks.geometry import (
     axial_angular_momentum,
@@ -119,11 +120,7 @@ def current_retrace_identity(config: dict[str, Any]) -> dict[str, Any]:
         "provenance": (
             renderer_provenance(str(config.get("backend", "python")))
             if is_sequence_frame(config)
-            else {
-                "package": "simularity",
-                "version": package_version(),
-                "commit": source_commit(),
-            }
+            else application_provenance(config.get("backend"))
         ),
     }
 
@@ -548,6 +545,36 @@ def _trace_history(
     )
 
 
+def _native_ray_history(camera, direction, disc, *, rtol, atol):
+    """Use the actual retained native trajectory, never a SciPy re-solve."""
+    native = native_module()
+    observer = native_observer(camera)
+    if disc is None:
+        payload = native.trace_observer_history(
+            observer, direction, rtol=rtol, atol=atol, sample_captured=True)
+        detail = {
+            "source": "GRITE",
+            "asymptotic_tail_not_sampled": bool(payload["asymptotic_tail_not_sampled"]),
+        }
+    else:
+        payload = native.trace_disc_observer_history(
+            observer, direction, disc.M, disc.a_star, disc.r_out, rtol=rtol, atol=atol)
+        detail = {
+            "source": "GRITE",
+            "contains_artificial_nudge": bool(payload["contains_artificial_nudge"]),
+        }
+    samples = np.asarray(payload["states"], dtype=float)
+    affine = np.asarray(payload["affine"], dtype=float)
+    if (affine.ndim != 1 or len(affine) == 0
+            or samples.shape != (len(affine), 8)
+            or not np.isfinite(samples).all() or not np.isfinite(affine).all()
+            or affine[0] != 0.0 or np.any(np.diff(affine) <= 0.0)):
+        raise RuntimeError("GRITE returned an invalid accepted ray history")
+    detail["launch_only"] = len(affine) == 1
+    history, diagnostics = _diagnostics_from_samples(camera.geometry, samples[0], samples, affine)
+    return history, diagnostics, detail, payload["result"]
+
+
 def _parity_ok(archive_values: dict[str, Any], inspection_values: dict[str, Any]) -> bool:
     if "ray_class" in archive_values:
         if str(archive_values["ray_class"]) != str(inspection_values.get("ray_class")):
@@ -658,9 +685,24 @@ def inspect_pixel(
             g_inf = record.g_inf
         else:
             g = math.nan
-    history, diagnostics = _trace_history(
-        camera, direction, rtol=rtol, atol=atol, disc=disc, ray_class=ray_class
-    )
+    history_meta = {"source": "reference"}
+    history_unverified = False
+    if backend == "cpp":
+        history, diagnostics, history_meta, recorded = _native_ray_history(
+            camera, direction, disc, rtol=rtol, atol=atol)
+        history_unverified = history_meta["launch_only"] or bool(history_meta.get("contains_artificial_nudge"))
+        if disc is None:
+            history_unverified |= recorded["ray_class"] != ray_class or bool(recorded.get("failure"))
+        else:
+            history_unverified |= bool(recorded["hit"]) != hit or int(recorded["order"]) != order
+            if hit:
+                history_unverified |= not _close(recorded["r"], hit_r) or not _close(recorded["g"], g)
+            else:
+                history_unverified |= recorded["status"] != "miss"
+    else:
+        history, diagnostics = _trace_history(
+            camera, direction, rtol=rtol, atol=atol, disc=disc, ray_class=ray_class
+        )
     if diagnostics["r_min"] is None and result.r_min is not None:
         diagnostics["r_min"] = result.r_min
 
@@ -703,7 +745,7 @@ def inspect_pixel(
         transfer is not None and transfer["status"] == "mismatch"
     ):
         verification = "mismatch"
-    elif transfer is not None and transfer["status"] != "matched":
+    elif history_unverified or (transfer is not None and transfer["status"] != "matched"):
         verification = "unverified"
     elif "physical_sky" in loaded.capabilities:
         # The pixel's integrated radiance depends on the finite footprint and
@@ -743,6 +785,7 @@ def inspect_pixel(
             "atol": atol,
             "disc": disc is not None,
             "image_shape": image_shape(loaded),
+            "ray_history": history_meta,
             **({"transfer_retrace": transfer} if transfer is not None else {}),
         },
     )

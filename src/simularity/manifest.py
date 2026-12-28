@@ -423,6 +423,28 @@ def retrace_verification(
             return "unverified"
         if saved_prov[key] != current_prov[key]:
             return "unverified"
+    if saved_config["backend"] in ("cpp", "native"):
+        # A package revision is not enough to identify a rebuilt native
+        # extension or an independently updated, pinned GRITE engine.
+        for key in ("grite", "native"):
+            if key not in saved_prov or key not in current_prov:
+                return "unverified"
+            if not _available_identity(saved_prov[key]) or not _available_identity(current_prov[key]):
+                return "unverified"
+            if saved_prov[key] != current_prov[key]:
+                return "unverified"
+        binary = saved_prov["native"]
+        if (not isinstance(binary, str) or len(binary) != 64
+                or any(c not in "0123456789abcdef" for c in binary)):
+            return "unverified"
+        engine = saved_prov["grite"]
+        if (not isinstance(engine, Mapping) or engine.get("name") != "GRITE"
+                or not isinstance(engine.get("version"), str)
+                or not engine["version"]
+                or not isinstance(engine.get("revision"), str)
+                or len(engine["revision"]) != 40
+                or any(c not in "0123456789abcdef" for c in engine["revision"])):
+            return "unverified"
     return "verified"
 
 

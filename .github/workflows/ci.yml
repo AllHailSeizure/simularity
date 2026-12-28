@@ -67,11 +67,8 @@ jobs:
       - name: Install package and native extension
         run: python3 -m pip install --no-build-isolation -e ".[ui]"
 
-      - name: Build C++ core and run CTest
-        run: |
-          cmake -S . -B build/ctest -DCMAKE_BUILD_TYPE=Release -DSIMULARITY_BUILD_PYTHON=OFF -DSIMULARITY_BUILD_TESTS=ON
-          cmake --build build/ctest --parallel
-          ctest --test-dir build/ctest --output-on-failure
+      - name: Verify pinned GRITE source
+        run: python scripts/vendor_grite.py --verify
 
       - name: Run unit tests
         env:
@@ -116,11 +113,8 @@ jobs:
       - name: Install package and native extension
         run: python -m pip install --no-build-isolation -e ".[ui]"
 
-      - name: Build C++ core and run CTest
-        run: |
-          cmake -S . -B build/ctest -DCMAKE_BUILD_TYPE=Release -DSIMULARITY_BUILD_PYTHON=OFF -DSIMULARITY_BUILD_TESTS=ON
-          cmake --build build/ctest --config Release --parallel 2
-          ctest --test-dir build/ctest -C Release --output-on-failure
+      - name: Verify pinned GRITE source
+        run: python scripts/vendor_grite.py --verify
 
       - name: Run unit tests
         run: python -m pytest
@@ -139,26 +133,36 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up Python for source-pin verification
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Verify pinned GRITE source
+        run: python scripts/vendor_grite.py --verify
+
       - name: Build and test isolated C++ source
         shell: bash
         run: |
-          cmake -E copy_directory cpp build/grite-source
-          cmake -S build/grite-source -B build/grite-native -DCMAKE_BUILD_TYPE=Release -DGRITE_BUILD_TESTS=ON -DGRITE_INSTALL=ON -DCMAKE_DISABLE_FIND_PACKAGE_Python=TRUE -DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE -DCMAKE_DISABLE_FIND_PACKAGE_pybind11=TRUE
+          revision=$(python -c "import json; print(json.load(open('vendor/grite/PIN.json'))['commit'])")
+          cmake -E copy_directory vendor/grite build/grite-source
+          cmake -S build/grite-source -B build/grite-native -DCMAKE_BUILD_TYPE=Release -DGRITE_BUILD_TESTS=ON -DGRITE_INSTALL=ON -DGRITE_SOURCE_REVISION="$revision" -DCMAKE_DISABLE_FIND_PACKAGE_Python=TRUE -DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE -DCMAKE_DISABLE_FIND_PACKAGE_pybind11=TRUE
           cmake --build build/grite-native --config Release --parallel 2
-          ctest --test-dir build/grite-native -C Release --output-on-failure
+          ctest --test-dir build/grite-native -C Release --output-on-failure --no-tests=error
           cmake --install build/grite-native --config Release --prefix "$PWD/build/grite-install"
 
       - name: Relocate the native package and verify a separate installed consumer
         shell: bash
         run: |
           cmake -E rename build/grite-install build/grite-relocated
-          cmake -E copy_directory cpp/tests/installed_consumer build/grite-consumer-source
+          cmake -E copy_directory vendor/grite/tests/installed_consumer build/grite-consumer-source
           cmake -S build/grite-consumer-source -B build/grite-consumer -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/build/grite-relocated"
           cmake --build build/grite-consumer --config Release
-          ctest --test-dir build/grite-consumer -C Release --output-on-failure
+          ctest --test-dir build/grite-consumer -C Release --output-on-failure --no-tests=error
+          revision=$(python -c "import json; print(json.load(open('vendor/grite/PIN.json'))['commit'])")
           exe="$PWD/build/grite-relocated/bin/grite"
           if [ "$RUNNER_OS" = "Windows" ]; then exe="$exe.exe"; fi
-          cmake "-DGRITE_EXE=$exe" -P cpp/tests/cli_smoke.cmake
+          cmake "-DGRITE_EXE=$exe" "-DGRITE_EXPECTED_REVISION=$revision" -P vendor/grite/tests/cli_smoke.cmake
 
   tests:
     # Keep the exact required check name used by the master ruleset
