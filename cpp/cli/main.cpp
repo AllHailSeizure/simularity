@@ -257,12 +257,16 @@ int slab_command(Arguments& args, std::ostream& out) {
     if (!std::isfinite(intensity) || intensity < 0 || !std::isfinite(tau) || tau < 0) {
         throw std::runtime_error("slab returned an invalid result");
     }
+    // The constant slab's requested total depth is alpha * length.
+    // A clipped last step can round tau a ULP below cutoff; report the
+    // analytic path termination rather than round/comparing the raw result.
+    const bool cutoff_reached = tau >= cutoff || alpha * length >= cutoff;
     header(out, "slab");
     out << ",\"input\":{\"j_nu_cgs\":" << j << ",\"alpha_nu_cm_inv\":" << alpha
         << ",\"nu_hz\":" << nu << ",\"path_cm\":" << length
         << ",\"tau_cut\":" << cutoff << ",\"steps\":" << steps
         << "},\"intensity_invariant\":" << intensity << ",\"optical_depth\":" << tau
-        << ",\"cutoff_reached\":" << (tau >= cutoff ? "true" : "false") << "}\n";
+        << ",\"cutoff_reached\":" << (cutoff_reached ? "true" : "false") << "}\n";
     return 0;
 }
 

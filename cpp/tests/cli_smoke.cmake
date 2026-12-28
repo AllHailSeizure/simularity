@@ -1,3 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+
 if(NOT DEFINED GRITE_EXE)
     message(FATAL_ERROR "GRITE_EXE must identify the native CLI")
 endif()
@@ -68,6 +70,20 @@ string(JSON tau GET "${cutoff}" optical_depth)
 string(JSON cut GET "${cutoff}" cutoff_reached)
 if(NOT tau EQUAL 25 OR NOT cut)
     message(FATAL_ERROR "slab must preserve explicit tau cutoff")
+endif()
+
+# The integrator may return a rounded depth one ULP below 25 while
+# clipping a step at the requested cutoff. The CLI must still report it.
+run_ok(rounded_cutoff slab --j-nu 1e-18 --alpha-nu 3.1e-13 --nu-hz 2.3e11 --path-cm 1e16 --steps 1)
+string(JSON depth GET "${rounded_cutoff}" optical_depth)
+string(JSON reached GET "${rounded_cutoff}" cutoff_reached)
+if(depth LESS 24.9999999999999 OR depth GREATER 25.0000000000001 OR NOT reached)
+    message(FATAL_ERROR "rounded cutoff must be reported: ${rounded_cutoff}")
+endif()
+run_ok(below_cutoff slab --j-nu 1 --alpha-nu 1 --nu-hz 1 --path-cm 24.999999999 --steps 1)
+string(JSON reached GET "${below_cutoff}" cutoff_reached)
+if(reached)
+    message(FATAL_ERROR "a complete slab below the cutoff must not claim truncation")
 endif()
 
 run_ok(gold gold --test 1 --size 2 --workers 1)
