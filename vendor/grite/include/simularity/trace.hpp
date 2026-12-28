@@ -6,6 +6,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace simularity {
 
@@ -41,6 +42,24 @@ struct CartesianTraceResult {
     std::optional<double> r_min;
     double frequency = std::numeric_limits<double>::quiet_NaN();
 };
+
+// Accepted Cartesian Hamiltonian states along retained numerical segments.
+// The asymptotic compactified tail is not represented by finite KS states.
+struct RayHistorySample {
+    double affine;
+    HamiltonianState state;
+};
+struct CartesianTraceHistory {
+    CartesianTraceResult result;
+    std::vector<RayHistorySample> samples;
+    bool asymptotic_tail_not_sampled = false;
+};
+
+CartesianTraceHistory trace_observer_history(
+    const CartesianObserver& observer,
+    const Vec3& direction,
+    const TraceOptions& options = {}
+);
 
 double default_handoff(double r_o);
 

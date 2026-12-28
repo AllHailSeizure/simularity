@@ -49,3 +49,39 @@ def test_retrace_requires_exact_compiled_engine_identity():
                                       "grite": {**config["provenance"]["grite"],
                                                 "revision": "b" * 40}}}
     assert retrace_verification(config, changed) == "unverified"
+
+
+@pytest.mark.parametrize("disc", [False, True])
+def test_native_pixel_inspector_does_not_call_reference_history(tmp_path, monkeypatch, disc):
+    pytest.importorskip("simularity.ks._native")
+    import numpy as np
+    from simularity.cli import main
+    from simularity.manifest import load_archive
+    from simularity.viewer import inspector
+
+    output = tmp_path / "native"
+    args = ["run", "--backend", "cpp", "--size", "4", "--workers", "1",
+            "--output-dir", str(output)]
+    if disc:
+        args += ["--disc", "--theta", "60"]
+    assert main(args) == 0
+    archive = load_archive(output)
+    target = archive.arrays["hit"] if disc else archive.arrays["ray_class"] == "escaped"
+    assert np.any(target)
+    row, column = np.argwhere(target)[0]
+
+    def forbid(*args, **kwargs):
+        raise AssertionError("native inspector must not re-solve with SciPy")
+
+    monkeypatch.setattr(inspector, "_trace_history", forbid)
+    monkeypatch.setattr(inspector, "solve_ivp", forbid)
+    inspection = inspector.inspect_pixel(archive, (int(column), int(row)))
+    assert inspection.metadata["ray_history"]["source"] == "GRITE"
+    assert len(inspection.history.lam) > 1
+    assert np.all(np.diff(inspection.history.lam) > 0)
+    assert inspection.verification != "mismatch"
+    if disc:
+        assert inspection.hit
+        assert inspection.history.r[-1] == pytest.approx(inspection.hit_r, abs=1e-7)
+    else:
+        assert inspection.metadata["ray_history"]["asymptotic_tail_not_sampled"]

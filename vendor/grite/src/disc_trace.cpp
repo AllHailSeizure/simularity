@@ -81,6 +81,37 @@ EventSpec named_radius_event(
     return radius_event(geometry, radius, direction, std::move(name));
 }
 
+void append_history(DiscTraceHistory* history, double lam, const HamiltonianState& state) {
+    if (!history) return;
+    auto& samples = history->samples;
+    if (!samples.empty() && lam == samples.back().affine) {
+        samples.back().state = state;
+        return;
+    }
+    if (!samples.empty() && lam < samples.back().affine) {
+        throw std::logic_error("disc history affine parameter is not monotonic");
+    }
+    samples.push_back({lam, state});
+}
+
+void append_integrator_history(DiscTraceHistory* history, const Dop853Result& integrated) {
+    if (!history) return;
+    for (size_t i = 0; i < integrated.t_history.size(); ++i) {
+        append_history(history, integrated.t_history[i],
+                       HamiltonianState::from_array(integrated.y_history[i].data()));
+    }
+}
+
+void clip_history(DiscTraceHistory* history, double lam, const HamiltonianState& chosen) {
+    if (!history) return;
+    // Dense scanning can discover an earlier equator crossing than the
+    // integrator's returned event; discard the abandoned continuation.
+    while (!history->samples.empty() && history->samples.back().affine > lam) {
+        history->samples.pop_back();
+    }
+    append_history(history, lam, chosen);
+}
+
 struct SegmentResult {
     bool success = false;
     std::string failure;
@@ -113,7 +144,8 @@ SegmentResult integrate_segment(
     double lam,
     double lam_max,
     const std::vector<EventSpec>& events,
-    const DiscTraceOptions& options
+    const DiscTraceOptions& options,
+    DiscTraceHistory* history
 ) {
     SegmentResult result;
     result.state = state0;
@@ -134,6 +166,7 @@ SegmentResult integrate_segment(
         const auto packed = current.as_array();
         const std::vector<double> y0(packed.begin(), packed.end());
         const Dop853Result integrated = integrate_dop853(rhs, time, y0, dop, events);
+        append_integrator_history(history, integrated);
         result.interpolants.insert(
             result.interpolants.end(), integrated.interpolants.begin(), integrated.interpolants.end()
         );
@@ -208,7 +241,8 @@ std::vector<std::pair<double, HamiltonianState>> dense_equator_crossings(
 }
 
 std::pair<HamiltonianState, double> step_off_equator(
-    const Geometry& geometry, const HamiltonianState& state, double lam, const DiscTraceOptions& options
+    const Geometry& geometry, const HamiltonianState& state, double lam,
+    const DiscTraceOptions& options, DiscTraceHistory* history
 ) {
     const HamiltonianRhs future = hamiltonian_rhs(
         geometry, state.x, state.y, state.z, state.p_T, state.p_x, state.p_y, state.p_z
@@ -232,8 +266,11 @@ std::pair<HamiltonianState, double> step_off_equator(
     if (!advanced.success || advanced.y.size() != 8) {
         HamiltonianState nudged = state;
         nudged.z = std::copysign(kDiscZAtol * 10.0, dz_backward != 0.0 ? dz_backward : 1.0);
+        if (history) history->contains_artificial_nudge = true;
+        append_history(history, lam + step, nudged);
         return {nudged, lam + step};
     }
+    append_integrator_history(history, advanced);
     return {HamiltonianState::from_array(advanced.y.data()), advanced.t};
 }
 
@@ -313,7 +350,8 @@ DiscHit equatorial_radial_hit(
     const CartesianObserver& observer,
     const ThinDisc& disc,
     const HamiltonianState& state0,
-    const DiscTraceOptions& options
+    const DiscTraceOptions& options,
+    DiscTraceHistory* history
 ) {
     const Geometry geometry = observer.geometry;
     const double radius0 = kerr_radius_of(geometry, state0);
@@ -339,7 +377,7 @@ DiscHit equatorial_radial_hit(
     }
 
     const SegmentResult sol =
-        integrate_segment(geometry, state0, 0.0, options.lam_max, events, options);
+        integrate_segment(geometry, state0, 0.0, options.lam_max, events, options, history);
     if (!sol.success || sol.event.empty()) {
         return unresolved_segment(0, sol, options.lam_max);
     }
@@ -393,17 +431,19 @@ double outer_stop_radius(const ThinDisc& disc, double r_o, std::optional<double>
     return std::max(handoff, disc.r_out) + disc.M;
 }
 
-DiscHit trace_disc_hit(
+static DiscHit trace_disc_hit_impl(
     const CartesianObserver& observer,
     const Vec4& p_cov,
     const ThinDisc& disc,
-    const DiscTraceOptions& options
+    const DiscTraceOptions& options,
+    DiscTraceHistory* history
 ) {
     require_disc_observer(observer, disc);
     const Geometry geometry = observer.geometry;
     HamiltonianState state = pack_state(
         observer.event.T, observer.event.x, observer.event.y, observer.event.z, p_cov
     );
+    append_history(history, 0.0, state);
     const bool interior = observer.r <= geometry.outer_horizon();
     if (interior) {
         const auto inv = invariants_from_ks(geometry, state.x, state.y, state.z, p_cov);
@@ -414,7 +454,7 @@ DiscHit trace_disc_hit(
     const double z0 = state.z;
     const double pz0 = state.p_z;
     if (std::fabs(z0) <= kDiscZAtol && std::fabs(pz0) <= kDiscPzAtol) {
-        return equatorial_radial_hit(observer, disc, state, options);
+        return equatorial_radial_hit(observer, disc, state, options, history);
     }
 
     const double r_o = observer.r;
@@ -425,7 +465,7 @@ DiscHit trace_disc_hit(
     bool ignore_launch_plane = std::fabs(z0) <= kDiscZAtol;
 
     if (ignore_launch_plane) {
-        auto stepped = step_off_equator(geometry, state, lam, options);
+        auto stepped = step_off_equator(geometry, state, lam, options, history);
         state = stepped.first;
         lam = stepped.second;
     }
@@ -452,7 +492,7 @@ DiscHit trace_disc_hit(
         };
         if (interior) events.push_back(named_radius_event(geometry, *observer.interior_stop, -1.0, "interior"));
         const SegmentResult sol =
-            integrate_segment(geometry, state, lam, options.lam_max, events, options);
+            integrate_segment(geometry, state, lam, options.lam_max, events, options, history);
         if (!sol.success) {
             return miss(order, "solver_failure");
         }
@@ -481,8 +521,9 @@ DiscHit trace_disc_hit(
         }
 
         if (have_chosen) {
+            clip_history(history, chosen_lam, chosen_state);
             if (chosen_lam <= kDiscLamAtol && ignore_launch_plane) {
-                auto stepped = step_off_equator(geometry, chosen_state, chosen_lam, options);
+                auto stepped = step_off_equator(geometry, chosen_state, chosen_lam, options, history);
                 state = stepped.first;
                 lam = stepped.second;
                 ignore_launch_plane = false;
@@ -493,7 +534,7 @@ DiscHit trace_disc_hit(
                 return hit_from_state(observer, disc, chosen_state, order, p_cov);
             }
             order += 1;
-            auto stepped = step_off_equator(geometry, chosen_state, chosen_lam, options);
+            auto stepped = step_off_equator(geometry, chosen_state, chosen_lam, options, history);
             state = stepped.first;
             lam = stepped.second;
             ignore_launch_plane = false;
@@ -514,6 +555,23 @@ DiscHit trace_disc_hit(
     }
 
     return miss(order, "crossing_limit");
+}
+
+DiscHit trace_disc_hit(
+    const CartesianObserver& observer, const Vec4& p_cov,
+    const ThinDisc& disc, const DiscTraceOptions& options
+) {
+    return trace_disc_hit_impl(observer, p_cov, disc, options, nullptr);
+}
+
+DiscTraceHistory trace_disc_observer_history(
+    const CartesianObserver& observer, const Vec3& direction,
+    const ThinDisc& disc, const DiscTraceOptions& options
+) {
+    DiscTraceHistory history;
+    history.result = trace_disc_hit_impl(
+        observer, observer.launch(direction).p_cov, disc, options, &history);
+    return history;
 }
 
 DiscHit trace_disc_observer(

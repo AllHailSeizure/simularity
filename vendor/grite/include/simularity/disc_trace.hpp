@@ -3,6 +3,7 @@
 #include "simularity/camera.hpp"
 #include "simularity/disc.hpp"
 #include "simularity/hamiltonian.hpp"
+#include "simularity/trace.hpp"
 
 #include <optional>
 #include <string>
@@ -36,6 +37,18 @@ struct DiscTraceOptions {
     double lam_max = 1.0e6;
     int nfev_max = 250000;
 };
+
+// Actual accepted finite KS states, clipped to each selected equator
+// crossing. The existing numerical equator nudge fallback is identified.
+struct DiscTraceHistory {
+    DiscHit result;
+    std::vector<RayHistorySample> samples;
+    bool contains_artificial_nudge = false;
+};
+DiscTraceHistory trace_disc_observer_history(
+    const CartesianObserver& observer, const Vec3& direction,
+    const ThinDisc& disc, const DiscTraceOptions& options = {}
+);
 
 double inner_stop_radius(const ThinDisc& disc);
 double outer_stop_radius(const ThinDisc& disc, double r_o, std::optional<double> handoff_r = std::nullopt);

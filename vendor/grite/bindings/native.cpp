@@ -213,7 +213,11 @@ std::vector<Vec4> numpy_to_launches(const py::array& array) {
 
 class PyTransferMedium : public TransferMedium {
 public:
-    explicit PyTransferMedium(py::object medium) : medium_(std::move(medium)) {
+    PyTransferMedium(py::object medium, py::object fluid_factory)
+        : medium_(std::move(medium)), fluid_factory_(std::move(fluid_factory)) {
+        if (!PyCallable_Check(fluid_factory_.ptr())) {
+            throw py::type_error("fluid_factory must be callable");
+        }
         if (py::hasattr(medium_, "r_max")) {
             py::object value = medium_.attr("r_max");
             if (!value.is_none()) {
@@ -244,7 +248,7 @@ public:
         const FluidState& fluid, const Vec4& k_cov, double nu_hz
     ) const override {
         py::gil_scoped_acquire gil;
-        py::object sample = py::module_::import("simularity.transfer.fluid").attr("FluidState")(
+        py::object sample = fluid_factory_(
             fluid.x,
             fluid.y,
             fluid.z,
@@ -263,6 +267,7 @@ public:
 
 private:
     py::object medium_;
+    py::object fluid_factory_;
     std::optional<double> r_max_;
 };
 
@@ -1051,6 +1056,41 @@ PYBIND11_MODULE(_native, m) {
     );
 
     m.def(
+        "trace_observer_history",
+        [trace_to_dict](
+            const CartesianObserver& observer, const py::object& direction,
+            double rtol, double atol, const py::object& handoff_r,
+            bool sample_captured, double lam_max, int nfev_max
+        ) {
+            TraceOptions options = batch_trace_options(
+                rtol, atol, handoff_r, sample_captured, lam_max, nfev_max);
+            const auto history = trace_observer_history(
+                observer, numpy_to_vec3_or_seq(direction), options);
+            const py::ssize_t n = static_cast<py::ssize_t>(history.samples.size());
+            py::array_t<double> affine(n);
+            py::array_t<double> states({n, py::ssize_t{8}});
+            auto t = affine.mutable_unchecked<1>();
+            auto y = states.mutable_unchecked<2>();
+            for (py::ssize_t i = 0; i < n; ++i) {
+                const auto& sample = history.samples[static_cast<size_t>(i)];
+                t(i) = sample.affine;
+                const auto packed = sample.state.as_array();
+                for (py::ssize_t j = 0; j < 8; ++j) y(i, j) = packed[static_cast<size_t>(j)];
+            }
+            py::dict out;
+            out["result"] = trace_to_dict(history.result);
+            out["affine"] = std::move(affine);
+            out["states"] = std::move(states);
+            out["asymptotic_tail_not_sampled"] = history.asymptotic_tail_not_sampled;
+            return out;
+        },
+        py::arg("observer"), py::arg("direction"), py::arg("rtol") = 1e-13,
+        py::arg("atol") = 1e-14, py::arg("handoff_r") = py::none(),
+        py::arg("sample_captured") = false, py::arg("lam_max") = 1.0e6,
+        py::arg("nfev_max") = 250000
+    );
+
+    m.def(
         "hardware_workers",
         []() {
             const unsigned int count = std::thread::hardware_concurrency();
@@ -1203,6 +1243,38 @@ PYBIND11_MODULE(_native, m) {
         py::arg("atol") = 1e-14,
         py::arg("handoff_r") = py::none(),
         py::arg("lam_max") = 1.0e6,
+        py::arg("nfev_max") = 250000
+    );
+    m.def(
+        "trace_disc_observer_history",
+        [](const CartesianObserver& observer, const py::object& direction,
+           double M, double a_star, double r_out, double rtol, double atol,
+           const py::object& handoff_r, double lam_max, int nfev_max) {
+            const ThinDisc disc(M, a_star, r_out);
+            const DiscTraceOptions options = disc_trace_options(rtol, atol, handoff_r, lam_max, nfev_max);
+            const auto history = trace_disc_observer_history(
+                observer, numpy_to_vec3_or_seq(direction), disc, options);
+            const py::ssize_t n = static_cast<py::ssize_t>(history.samples.size());
+            py::array_t<double> affine(n);
+            py::array_t<double> states({n, py::ssize_t{8}});
+            auto t = affine.mutable_unchecked<1>();
+            auto y = states.mutable_unchecked<2>();
+            for (py::ssize_t i = 0; i < n; ++i) {
+                const auto& sample = history.samples[static_cast<size_t>(i)];
+                t(i) = sample.affine;
+                const auto packed = sample.state.as_array();
+                for (py::ssize_t j = 0; j < 8; ++j) y(i, j) = packed[static_cast<size_t>(j)];
+            }
+            py::dict out;
+            out["result"] = disc_hit_to_dict(history.result);
+            out["affine"] = std::move(affine);
+            out["states"] = std::move(states);
+            out["contains_artificial_nudge"] = history.contains_artificial_nudge;
+            return out;
+        },
+        py::arg("observer"), py::arg("direction"), py::arg("M"), py::arg("a_star"),
+        py::arg("r_out"), py::arg("rtol") = 1e-13, py::arg("atol") = 1e-14,
+        py::arg("handoff_r") = py::none(), py::arg("lam_max") = 1.0e6,
         py::arg("nfev_max") = 250000
     );
     m.def(
@@ -1370,7 +1442,7 @@ PYBIND11_MODULE(_native, m) {
 
     py::class_<TransferMedium, std::shared_ptr<TransferMedium>>(m, "TransferMedium");
     py::class_<PyTransferMedium, TransferMedium, std::shared_ptr<PyTransferMedium>>(m, "PyTransferMedium")
-        .def(py::init<py::object>(), py::arg("medium"));
+        .def(py::init<py::object, py::object>(), py::arg("medium"), py::arg("fluid_factory"));
 
     py::class_<GoldAnalyticMedium, TransferMedium, std::shared_ptr<GoldAnalyticMedium>>(
         m, "GoldAnalyticMedium"

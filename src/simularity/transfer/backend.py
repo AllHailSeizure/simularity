@@ -291,7 +291,8 @@ def native_medium(medium):
         and native_grmhd_available()
     ):
         return native_grmhd_medium(medium)
-    return native_module().PyTransferMedium(medium)
+    from simularity.transfer.fluid import FluidState
+    return native_module().PyTransferMedium(medium, FluidState)
 
 
 def native_camera(observer):
