@@ -5,7 +5,7 @@ build-backend = "scikit_build_core.build"
 [project]
 name = "simularity"
 version = "0.4.0"
-description = "Relativistic photon tracing, thin-disc rendering, volumetric radiative transfer, and X-ray and VLBI instrument comparisons for the Kerrâ€“Newman family"
+description = "Relativistic photon tracing, thin-disc rendering, volumetric radiative transfer, and X-ray and VLBI instrument comparisons for the Kerr–Newman family"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
