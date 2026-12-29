@@ -121,6 +121,17 @@ jobs:
             --artifact data/frozen/previous --experiment "$EXPERIMENT" --revision "$SOURCE_REVISION" \
             --output data/frozen/results --candidate data/frozen/inputs/candidate.json \
             --candidate-set data/frozen/inputs/candidate-set.json --role "$ROLE" "${final[@]}" "${report[@]}" 2>&1 | tee data/frozen/results/run.log
+      - name: Report marginal predictive coverage without refitting
+        shell: bash
+        run: |
+          validity=$(python -c 'import json; p=json.load(open("data/frozen/results/score.json"))["payload"]; assert isinstance(p["valid"], bool); print(p["valid"])')
+          if [[ "$validity" == "True" ]]; then
+            python scripts/report_eht_predictive_coverage.py --candidate data/frozen/results/candidate.json \
+              --score data/frozen/results/score.json --predictions data/frozen/results/predictions.npz \
+              --directory data/frozen/results/observations --output data/frozen/results/coverage.json
+          else
+            echo "Invalid physical prediction; no coverage calculation."
+          fi
       - name: Preserve receipts, predictions and exact model fields
         if: always()
         uses: actions/upload-artifact@v4
