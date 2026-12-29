@@ -50,7 +50,7 @@ jobs:
           runtime=.
           revision=$(git rev-parse HEAD)
           if [[ "$RUNTIME" == "reference" ]]; then
-            runtime=reference-runtime
+            runtime=./reference-runtime
             revision=$(git -C "$runtime" rev-parse HEAD)
             test "$revision" = "$BASE_REVISION"
           fi
