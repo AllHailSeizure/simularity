@@ -15,7 +15,7 @@ from simularity.transfer.grmhd.benchmark import sample_dump_mks_benchmark
 
 
 def _snapshot():
-    return {"grid": [288, 128, 128], "metric": "mks", "time": 4500.0,
+    return {"grid": [288, 128, 128], "metric": "mks", "time": 4501.677840911209,
             "spin": 0.9375}
 
 
@@ -167,3 +167,29 @@ def test_cli_integration_with_synthetic_external_image(tmp_path,monkeypatch,caps
     with np.load(out/"fields.npz") as fields:
         np.testing.assert_allclose(fields["simularity_jy"],ref,rtol=1e-14)
         np.testing.assert_allclose(fields["ipole_jy"],ref,rtol=1e-14)
+
+
+def test_exact_archive_header_time_is_not_rounded_paper_time(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from simularity.instruments.eht import matched
+
+    path = tmp_path / "header-fixture.h5"
+    path.write_bytes(b"synthetic header fixture")
+    monkeypatch.setattr(benchmark.provenance, "verify_sample", lambda p: True)
+    dump = SimpleNamespace(
+        n1=288, n2=128, n3=128,
+        coords=SimpleNamespace(system="mks", a=0.9375, hslope=0.3),
+        time=4501.677840911209, r_in=1.177705962309646, r_out=1000.0,
+        gamma=1.444444, startx=(0.16356844652525657, 0.0, 0.0),
+        dx=(0.023417315390475278, 0.0078125, 0.04908738521234052),
+    )
+    monkeypatch.setattr(benchmark, "read_dump", lambda p: dump)
+    monkeypatch.setattr(matched, "read_dump", lambda p: dump)
+    assert benchmark.verify_snapshot(path)["time"] == dump.time
+    assert matched._snapshot(path)["header_time"] == dump.time
+    # Do not relax the tolerance to encompass the paper's rounded number.
+    dump.time = 4500.0
+    with pytest.raises(ValueError, match="snapshot time"):
+        benchmark.verify_snapshot(path)
+    with pytest.raises(ValueError, match="snapshot header"):
+        matched._snapshot(path)

@@ -417,7 +417,9 @@ def test_provenance_record_is_pinned_and_offline():
     assert provenance.LICENSE == "CC0 1.0"
     assert provenance.DOWNLOAD_URL.startswith("https://dataverse.harvard.edu/")
     assert meta["md5"] == provenance.MD5
-    assert meta["sha256"] == provenance.SHA256
+    assert meta["sha256"] == provenance.SHA256 == "c2d1dfdc8c92320ec77d22953f55c2b5d71b685496f5199c73a1280f20a0d537"
+    assert meta["time_gm_c3"] == 4501.677840911209
+    assert meta["nominal_time_gm_c3"] == 4500.0
     json.dumps(meta)
 
 
@@ -430,3 +432,20 @@ def test_sha256_helper_matches_hashlib(tmp_path):
     assert provenance.sha256_file(path) == hashlib.sha256(payload).hexdigest()
     assert provenance.md5_file(path) == hashlib.md5(payload).hexdigest()
     assert provenance.verify_sample(path) is False
+
+
+def test_pinned_sha256_cannot_be_overridden(tmp_path, monkeypatch):
+    import hashlib
+    path = tmp_path / "sample.bin"
+    path.write_bytes(b"exact archive fixture")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    monkeypatch.setattr(provenance, "FILESIZE", path.stat().st_size)
+    monkeypatch.setattr(provenance, "MD5", provenance.md5_file(path))
+    monkeypatch.setattr(provenance, "SHA256", digest)
+    assert provenance.verify_sample(path)
+    assert provenance.verify_sample(path, sha256=digest)
+    assert not provenance.verify_sample(path, sha256="")
+    assert not provenance.verify_sample(path, sha256="0" * 64)
+    monkeypatch.setattr(provenance, "SHA256", "0" * 64)
+    assert not provenance.verify_sample(path, sha256=digest)
+    assert not provenance.verify_sample(path)
