@@ -11,7 +11,7 @@ import math
 from pathlib import Path
 import numpy as np
 
-from eht_freeze_contract import (freeze_physical,freeze_geometry,freeze_baseline,freeze_final,load_json,
+from eht_freeze_contract import (freeze_physical,freeze_geometry,freeze_baseline,freeze_final,freeze_candidate_set,load_json,
                                  verify_envelope,require_prediction_lock,score_receipt,file_sha)
 from simularity.inference import ModelIdentity,Parameter,write_report,canonical_json,digest,InvalidModelError
 from simularity.render_cache import RenderCache
@@ -198,6 +198,9 @@ def main(argv=None):
     s.add_argument("--baseline-fields",type=Path)
     s.add_argument("--predictions",type=Path,required=True)
     s.add_argument("--output",type=Path,required=True)
+    k=sub.add_parser("freeze-set")
+    k.add_argument("--candidates",type=Path,nargs="+",required=True)
+    k.add_argument("--output",type=Path,required=True)
     f=sub.add_parser("freeze-final")
     f.add_argument("--candidates",type=Path,nargs="+",required=True)
     f.add_argument("--validation-reports",type=Path,nargs="+",required=True)
@@ -220,6 +223,8 @@ def main(argv=None):
         result=freeze_baseline(a.fields,a.report,label=a.label,
                     source_revision=a.source_revision,source_digest=code_identity(domains=("instruments",)),
                     fractional_systematic=a.fractional_systematic)
+    elif a.command=="freeze-set":
+        result=freeze_candidate_set([load_json(p) for p in a.candidates])
     elif a.command=="freeze-final":
         result=freeze_final([load_json(p) for p in a.candidates],
                             [load_json(p) for p in a.validation_reports])
