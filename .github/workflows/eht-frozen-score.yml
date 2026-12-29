@@ -1,0 +1,118 @@
+name: EHT frozen observation score
+
+on:
+  workflow_dispatch:
+    inputs:
+      experiment:
+        description: "Original training artifact experiment"
+        required: true
+        type: choice
+        options:
+          - geometry
+          - corrected-baseline
+          - riaf-north-toroidal
+          - riaf-south-toroidal
+          - riaf-south-vertical
+          - riaf-south-helical
+          - MAD-094
+          - MAD-05
+          - SANE-094
+      training_run:
+        required: true
+        type: string
+      training_attempt:
+        required: true
+        default: "1"
+        type: string
+      source_revision:
+        required: true
+        type: string
+      role:
+        required: true
+        type: choice
+        options:
+          - validation
+          - heldout
+          - external
+      candidate_json:
+        description: "Exact frozen candidate receipt"
+        required: true
+        type: string
+      candidate_set_json:
+        description: "Pre-validation candidate-set receipt"
+        required: true
+        type: string
+      final_json:
+        description: "Final-selection receipt (required after validation)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      EXPERIMENT: ${{ inputs.experiment }}
+      SOURCE_REVISION: ${{ inputs.source_revision }}
+      ROLE: ${{ inputs.role }}
+      CANDIDATE_JSON: ${{ inputs.candidate_json }}
+      CANDIDATE_SET_JSON: ${{ inputs.candidate_set_json }}
+      FINAL_JSON: ${{ inputs.final_json }}
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: eht-training-${{ inputs.experiment }}-${{ inputs.training_attempt }}
+          path: data/frozen/previous
+          run-id: ${{ inputs.training_run }}
+          github-token: ${{ github.token }}
+      - name: Restore pinned runtime and receipt inputs
+        shell: bash
+        run: |
+          mkdir -p data/frozen/inputs data/frozen/results
+          printf '%s' "$CANDIDATE_JSON" > data/frozen/inputs/candidate.json
+          printf '%s' "$CANDIDATE_SET_JSON" > data/frozen/inputs/candidate-set.json
+          printf '%s' "$FINAL_JSON" > data/frozen/inputs/final.json
+          python scripts/run_eht_frozen_job.py --artifact data/frozen/previous \
+            --experiment "$EXPERIMENT" --revision "$SOURCE_REVISION" \
+            --output data/frozen/results --prepare
+          python -m pip install -r data/frozen/results/requirements-locked.txt
+          python -m pip install --no-deps data/frozen/previous/wheel/*.whl
+          python -m pip freeze > data/frozen/results/runtime-versions.txt
+      - name: Score locked observation role
+        shell: bash
+        run: |
+          set -o pipefail
+          final=()
+          if [[ -s data/frozen/inputs/final.json ]]; then
+            final=(--final data/frozen/inputs/final.json)
+          fi
+          timeout --kill-after=30s 280m python -u scripts/run_eht_frozen_job.py \
+            --artifact data/frozen/previous --experiment "$EXPERIMENT" --revision "$SOURCE_REVISION" \
+            --output data/frozen/results --candidate data/frozen/inputs/candidate.json \
+            --candidate-set data/frozen/inputs/candidate-set.json --role "$ROLE" "${final[@]}" 2>&1 | tee data/frozen/results/run.log
+      - name: Preserve receipts, predictions and exact model fields
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eht-frozen-${{ inputs.experiment }}-${{ inputs.role }}-${{ github.run_attempt }}
+          path: |
+            data/frozen/inputs/
+            data/frozen/results/*.json
+            data/frozen/results/*.txt
+            data/frozen/results/*.log
+            data/frozen/results/*.npz
+            data/frozen/results/cache/
+          retention-days: 30
+          if-no-files-found: error

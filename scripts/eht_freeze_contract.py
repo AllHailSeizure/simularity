@@ -151,6 +151,23 @@ def score_receipt(candidate,role,results,total_nll,*,raw_prediction_sha256,detai
         "per_product":results,"details":details})
 
 
+def freeze_candidate_set(candidates):
+    """Commit all training-selected candidates before any validation score."""
+    mapping={}
+    policy=None
+    for candidate in candidates:
+        c=verify_envelope(candidate,"frozen-candidate")
+        if candidate["sha256"] in mapping or c["label"] in mapping.values():
+            raise ValueError("duplicate frozen candidate or label")
+        mapping[candidate["sha256"]]=c["label"]
+        if policy is None:
+            policy=c["evaluation_policy"]
+        if c["evaluation_policy"]!=policy:
+            raise ValueError("candidate policies differ")
+    if not mapping:
+        raise ValueError("no frozen candidates")
+    return envelope("candidate-set",{"candidates":mapping,"evaluation_policy":policy})
+
 def freeze_final(candidates,validation_reports):
     """Lock every candidate and the comparison decision BEFORE heldout scoring."""
     c_by_id={}
