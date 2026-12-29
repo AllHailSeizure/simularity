@@ -214,3 +214,38 @@ def ring_null_baselines_lambda(radius_rad: float, n_nulls: int = 2) -> np.ndarra
         raise ValueError("ring radius must be positive")
     zeros = jn_zeros(0, int(n_nulls))
     return zeros / (2.0 * math.pi * radius_rad)
+
+
+def sample_separable_visibility(grid: ImageGrid, u_lambda, v_lambda, *,
+                                position_angle_rad: float = 0.0,
+                                batch_size: int = 256) -> np.ndarray:
+    """Exact separable DFT of an axis-aligned sky grid at measured baselines.
+
+    Rotate the baseline covector instead of resampling or rotating pixels.
+    This is algebraically the same sum as the direct Fourier sampler,
+    with O(batch_size * image_width) rather than O(batch_size * pixels)
+    temporary storage. The grid must not already have rotated coordinates.
+    """
+    if grid.x_pix is not None or grid.y_pix is not None:
+        raise ValueError("separable DFT requires the unrotated grid")
+    if (not math.isfinite(position_angle_rad) or not isinstance(batch_size, int)
+            or isinstance(batch_size, bool) or batch_size<1):
+        raise ValueError("finite angle and positive integer batch size required")
+    u=np.atleast_1d(np.asarray(u_lambda,float))
+    v=np.atleast_1d(np.asarray(v_lambda,float))
+    flux=np.asarray(grid.flux_jy,float)
+    x=np.asarray(grid.x_rad,float)
+    y=np.asarray(grid.y_rad,float)
+    if (u.shape!=v.shape or x.ndim!=1 or y.ndim!=1 or flux.shape!=(y.size,x.size)
+            or not all(np.all(np.isfinite(a)) for a in (u,v,flux,x,y))):
+        raise ValueError("inconsistent or nonfinite DFT grid/baselines")
+    c,s=math.cos(position_angle_rad),math.sin(position_angle_rad)
+    ue=(c*u-s*v).ravel()
+    ve=(s*u+c*v).ravel()
+    out=np.empty(ue.size,dtype=complex)
+    for start in range(0,ue.size,batch_size):
+        stop=min(start+batch_size,ue.size)
+        ex=np.exp(-2j*np.pi*ue[start:stop,None]*x[None,:])
+        ey=np.exp(-2j*np.pi*ve[start:stop,None]*y[None,:])
+        out[start:stop]=np.sum((ex@flux.T)*ey,axis=1)
+    return out.reshape(u.shape)
