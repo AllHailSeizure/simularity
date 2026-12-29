@@ -9,20 +9,23 @@ from pathlib import Path
 import re
 
 FAMILIES=("riaf-south-toroidal","riaf-north-toroidal","riaf-south-vertical","riaf-south-helical")
+GRMHD_MODELS={"MAD-094":"kharma-v3-MAD-+0.94-south",
+              "MAD-05":"kharma-v3-MAD-+0.5-south",
+              "SANE-094":"kharma-v3-SANE-+0.94-south"}
 MAX_OBJECTIVE_DELTA=10.0
 
 
 def verified_artifact(artifact, experiment, revision):
     """Accept only a matching exact-revision training artifact and wheel."""
     artifact=Path(artifact)
-    if experiment not in FAMILIES or not re.fullmatch("[0-9a-f]{40}", revision):
+    if experiment not in (*FAMILIES,*GRMHD_MODELS) or not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("invalid experiment or immutable source revision")
     manifest=json.loads((artifact/"job-manifest.json").read_text(encoding="utf-8"))
     if manifest["experiment"]!=experiment or manifest["revision"]!=revision:
         raise ValueError("training artifact experiment/revision mismatch")
     report=json.loads((artifact/"refine-unity.json").read_text(encoding="utf-8"))
     if (report["manifest"]["model"]["revision"]!=revision
-            or report["manifest"]["model"]["name"]!="analytic-"+experiment
+            or report["manifest"]["model"]["name"]!=GRMHD_MODELS.get(experiment,"analytic-"+experiment)
             or report["stage"]!="refine" or report["free_gains"]):
         raise ValueError("expected matching unity-gain refinement")
     wheels=list((artifact/"wheel").glob("simularity-*.whl"))
