@@ -50,3 +50,28 @@ def test_second_spin_family_is_separately_pinned():
         other=ensemble(family,'+0.5')
         assert all(s.spin==.5 for s in other)
         assert not {s.sha256 for s in other}&{s.sha256 for s in ensemble(family,'+0.94')}
+
+@pytest.mark.parametrize("message,typ,match",[
+    ("optical-depth cutoff cannot be resolved","rejected","numerical failure: optical-depth cutoff"),
+    ("unsupported cold thermal synchrotron regime: sample","rejected","unsupported cold"),
+    ("unexpected transfer error","runtime","unexpected transfer error"),
+])
+def test_explicit_numerical_reject_does_not_swallow_unexpected_errors(monkeypatch,message,typ,match):
+    from types import SimpleNamespace
+    from simularity.instruments.eht import grmhd_fit as fit
+    from simularity.inference import InvalidModelError
+    monkeypatch.setattr(fit,"GrmhdPlasma",lambda *args,**kwargs: None)
+    monkeypatch.setattr(fit,"GrmhdMedium",lambda plasma: None)
+    monkeypatch.setattr(fit,"far_field_observer",lambda *args: None)
+    def fail(*args,**kwargs):
+        raise RuntimeError(message)
+    monkeypatch.setattr(fit,"render_medium_image",fail)
+    dump=SimpleNamespace(coords=SimpleNamespace(a=.9375))
+    physical=dict(mass_billion_msun=6.5,inclination_deg=163.,m_unit_g=3e26,r_high=10.)
+    cfg=dict(r_low=1.,sigma_cut=1.,gamma_proton=5/3,gamma_electron=4/3,camera_radius=1000.,
+             size=64,fov_m=24.,frequency_hz=227070700000.,tau_cut=25.,rtol=1e-8,atol=1e-10,
+             workers=4,snapshot={"sha256":"known-snapshot"})
+    with pytest.raises(InvalidModelError if typ=="rejected" else RuntimeError,match=match) as failure:
+        fit._render(dump,physical,cfg)
+    if message.startswith("optical"):
+        assert "known-snapshot" in str(failure.value)

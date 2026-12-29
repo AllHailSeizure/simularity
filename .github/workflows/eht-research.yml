@@ -3,23 +3,14 @@ name: EHT training research
 # Research runs are explicitly dispatched after review; never a PR CI job.
 on:
   workflow_dispatch:
-
-permissions:
-  contents: read
-
-concurrency:
-  group: eht-research-training
-  cancel-in-progress: false
-
-jobs:
-  training:
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        experiment:
+    inputs:
+      experiment:
+        description: "Choose a training family, or run the complete study"
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
           - riaf-south-toroidal
           - riaf-north-toroidal
           - riaf-south-vertical
@@ -30,6 +21,46 @@ jobs:
           - SANE-05
           - geometry
           - corrected-baseline
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eht-research-training
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      experiments: ${{ steps.select.outputs.experiments }}
+    steps:
+      - id: select
+        env:
+          SELECTED: ${{ inputs.experiment }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          choices = ["riaf-south-toroidal", "riaf-north-toroidal",
+                     "riaf-south-vertical", "riaf-south-helical",
+                     "MAD-094", "SANE-094", "MAD-05", "SANE-05",
+                     "geometry", "corrected-baseline"]
+          selected = os.environ["SELECTED"]
+          if selected != "all" and selected not in choices:
+              raise ValueError("unknown research experiment")
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:
+              print("experiments="+json.dumps(choices if selected=="all" else [selected]), file=f)
+          PY
+  training:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        experiment: ${{ fromJSON(needs.plan.outputs.experiments) }}
     env:
       OPENBLAS_NUM_THREADS: "1"
       OMP_NUM_THREADS: "1"
