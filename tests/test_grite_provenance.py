@@ -73,8 +73,8 @@ def test_native_pixel_inspector_does_not_call_reference_history(tmp_path, monkey
     def forbid(*args, **kwargs):
         raise AssertionError("native inspector must not re-solve with SciPy")
 
-    monkeypatch.setattr(inspector, "_trace_history", forbid)
-    monkeypatch.setattr(inspector, "solve_ivp", forbid)
+    monkeypatch.setattr(inspector, "_trace_history", forbid, raising=False)
+    monkeypatch.setattr(inspector, "solve_ivp", forbid, raising=False)
     inspection = inspector.inspect_pixel(archive, (int(column), int(row)))
     assert inspection.metadata["ray_history"]["source"] == "GRITE"
     assert len(inspection.history.lam) > 1
@@ -96,3 +96,20 @@ def test_application_default_does_not_fall_back_to_reference(monkeypatch):
     for fn in (transfer.require_backend, transfer.resolve_grmhd_backend, sky.require_backend):
         with pytest.raises(ImportError):
             fn(None)
+
+
+def test_native_backend_does_not_silently_dispatch_bl_reference():
+    from simularity.ks.backend import trace_observer
+    from simularity.ks.render import trace
+    for fn in (trace_observer, trace):
+        with pytest.raises(ValueError, match="Kerr-Schild"):
+            fn(None, None, chart="boyer-lindquist", backend="cpp")
+
+
+def test_public_solver_rejects_retired_reference_backend():
+    from simularity.ks.backend import require_backend
+    from simularity.transfer.backend import require_backend as transfer_backend
+    from simularity.sky.backend import require_backend as sky_backend
+    for fn in (require_backend, transfer_backend, sky_backend):
+        with pytest.raises(ValueError, match="GRITE"):
+            fn("python")

@@ -1,7 +1,0 @@
-cmake_minimum_required(VERSION 3.20)
-project(grite_installed_consumer LANGUAGES CXX)
-find_package(GRITE 0.1.0 EXACT CONFIG REQUIRED)
-add_executable(grite_consumer main.cpp)
-target_link_libraries(grite_consumer PRIVATE GRITE::core)
-enable_testing()
-add_test(NAME grite_consumer COMMAND grite_consumer)

@@ -38,7 +38,7 @@ def _config(**overrides):
         "yaw": 0.0,
         "disc": False,
         "disc_r_out": 20.0,
-        "backend": "python",
+        "backend": "cpp",
         "rtol": 1e-8,
         "atol": 1e-10,
         "workers": 1,
@@ -60,7 +60,7 @@ def _compatible_ids(archive):
 def geodesic_archive(tmp_path_factory):
     directory = tmp_path_factory.mktemp("geodesic")
     assert main([
-        "run", "--backend", "python", "--size", "4", "--output-dir", str(directory),
+        "run", "--backend", "cpp", "--size", "4", "--output-dir", str(directory),
     ]) == 0
     return load_archive(directory)
 
@@ -69,7 +69,7 @@ def geodesic_archive(tmp_path_factory):
 def thin_disc_archive(tmp_path_factory):
     directory = tmp_path_factory.mktemp("disc")
     assert main([
-        "run", "--backend", "python", "--size", "4", "--disc", "--theta", "60",
+        "run", "--backend", "cpp", "--size", "4", "--disc", "--theta", "60",
         "--output-dir", str(directory),
     ]) == 0
     return load_archive(directory)
@@ -538,7 +538,7 @@ def test_inspector_disc_history_keeps_every_integration_window(thin_disc_archive
 def test_inspector_polar_delta_t_uses_boyer_lindquist_time(tmp_path):
     directory = tmp_path / "polar"
     assert main([
-        "run", "--backend", "python", "--size", "4", "--theta", "0",
+        "run", "--backend", "cpp", "--size", "4", "--theta", "0",
         "--output-dir", str(directory),
     ]) == 0
     archive = load_archive(directory)
@@ -565,7 +565,7 @@ def test_sequence_geodesic_pixel_inspection_uses_stored_ks_tetrad(tmp_path, monk
     frame = frame_from_bl(M=2, spin=0.8, r=24, theta=np.pi/3, roll=0.4)
     run_sequence(
         {"schema_version": 1, "frames": [frame]}, tmp_path,
-        render_settings={"size": 1, "backend": "python", "yaw": 180},
+        render_settings={"size": 1, "backend": "cpp", "yaw": 180},
     )
     archive = load_archive(frame_directory(tmp_path, 0))
     camera = camera_from_config(archive.config)
@@ -590,7 +590,7 @@ def test_sequence_thin_disc_inspection_and_live_eye(tmp_path):
     )
     run_sequence(
         {"schema_version": 1, "frames": [frame]}, tmp_path,
-        render_settings={"size": 3, "backend": "python"},
+        render_settings={"size": 3, "backend": "cpp"},
     )
     archive = load_archive(frame_directory(tmp_path, 0))
     row, col = np.argwhere(archive.arrays["hit"])[0]
@@ -616,7 +616,7 @@ def test_sequence_eht_geometry_uses_ks_radius_over_geometric_mass(tmp_path):
     }
     physical = {"M_solar": 6.5e9, "distance_pc": 16.8e6, "freq_hz": 230e9}
     frame = frame_from_bl(M=2, spin=0.8, r=2000, theta=np.pi/3)
-    settings = resolve_render_settings({"size": 2, "fov": 0.01, "backend": "python"})
+    settings = resolve_render_settings({"size": 2, "fov": 0.01, "backend": "cpp"})
     config = frame_config(frame, index=0, settings=settings)
     seq_path, bl_path = tmp_path/"sequence.npz", tmp_path/"bl.npz"
     write_archive(seq_path, arrays, config, capabilities=["volumetric_synchrotron"], physical_scale=physical)

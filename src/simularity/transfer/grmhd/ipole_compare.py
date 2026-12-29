@@ -283,7 +283,7 @@ def main(argv=None) -> int:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--size", required=True, type=int)
     parser.add_argument("--ipole-eps", required=True, type=float)
-    parser.add_argument("--backend", choices=("native", "python"), required=True)
+    parser.add_argument("--backend", choices=("native",), required=True)
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--rtol", type=float, default=DEFAULT_RTOL)
     parser.add_argument("--atol", type=float, default=DEFAULT_ATOL)

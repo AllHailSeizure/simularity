@@ -16,7 +16,7 @@ def write_sequence(directory, frames, *, state="completed", completed=None):
         target.mkdir()
         config = {
             "schema_version": 1, "frame_index": index, **frame,
-            "size": 2, "fov": 60.0, "yaw": 0.0, "backend": "python",
+            "size": 2, "fov": 60.0, "yaw": 0.0, "backend": "cpp",
             "rtol": 1e-10, "atol": 1e-12, "workers": 1,
             "provenance": {"package": "simularity", "version": "0.3.0", "commit": "fixture"},
         }

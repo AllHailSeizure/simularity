@@ -33,8 +33,8 @@ _DEFAULT_CACHE = Path("data") / "hitmap_cache"
 # way that would make an older archive numerically incompatible. Version
 # ``xmm-hitmap-3`` invalidates maps written before the Wave 1 geodesic /
 # disc updates and the Wave 2 ``g_inf`` / geometric-mass fields.
-HITMAP_CACHE_SCHEMA = 3
-HITMAP_TRACER_VERSION = "xmm-hitmap-3"
+HITMAP_CACHE_SCHEMA = 4
+HITMAP_TRACER_VERSION = "xmm-hitmap-4"
 
 # Parameters fitted in log10 space (normalizations and columns); their
 # Hessian errors are in dex, not linear units.
@@ -92,6 +92,10 @@ class HitMapCache:
         self.half_width = float(half_width)
         self.r_out = float(r_out)
         self.backend = require_backend(backend)
+        from simularity.ks.backend import native_engine_provenance
+        from simularity.ks.render import _native_engine_identity
+        self.engine = native_engine_provenance()
+        self.native_binary = _native_engine_identity()
         self.rtol = float(rtol)
         self.atol = float(atol)
         self.workers = workers
@@ -129,6 +133,8 @@ class HitMapCache:
             "rtol": _float_token(self.rtol),
             "atol": _float_token(self.atol),
             "backend": self.backend,
+            "grite": self.engine,
+            "native_binary": self.native_binary,
             "pixel_shift_x": _float_token(self.pixel_shift[0]),
             "pixel_shift_y": _float_token(self.pixel_shift[1]),
             "tracer_version": self.tracer_version,

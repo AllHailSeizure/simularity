@@ -1,7 +1,7 @@
 """Wall-time benchmark for physical-sky sampling and star-quad projection.
 
-``python3 -m simularity.sky --benchmark --size 512`` times the Python
-reference against the C++20 helpers on an offline synthetic sky. Automated
+``python3 -m simularity.sky --benchmark --size 512`` times the bundled GRITE native
+engine on an offline synthetic sky. Automated
 pytest keeps a smaller grid so the unit suite stays fast.
 """
 
@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from simularity.sky.backend import BACKEND_CPP, BACKEND_PYTHON, native_available
+from simularity.sky.backend import BACKEND_CPP, native_available
 from simularity.sky.milkyway import synthetic_marker_map
 from simularity.sky.render import render_physical_sky
 
@@ -63,26 +63,20 @@ def run_benchmark(
     size: int = 512,
     n_stars: int = 20000,
     workers: int | None = None,
-    include_python: bool = True,
+    include_python: bool = False,
 ) -> dict:
-    workers = 1 if workers is None else int(workers)
-    cpp = None
-    python = None
-    if native_available():
-        cpp = _time_render(size, BACKEND_CPP, workers, n_stars)
     if include_python:
-        python = _time_render(size, BACKEND_PYTHON, 1, n_stars)
-    speedup = None
-    if cpp is not None and python is not None and cpp["wall_time_s"] > 0.0:
-        speedup = python["wall_time_s"] / cpp["wall_time_s"]
+        raise ValueError("Python reference timing belongs to standalone GRITE verification")
+    if not native_available():
+        raise RuntimeError("bundled GRITE native sky backend is unavailable")
+    workers = 1 if workers is None else int(workers)
+    cpp = _time_render(size, BACKEND_CPP, workers, n_stars)
     return {
         "size": int(size),
         "n_stars": int(n_stars),
         "workers": workers,
-        "python": python,
         "cpp": cpp,
-        "speedup": speedup,
-        "native_available": native_available(),
+        "native_available": True,
     }
 
 
@@ -92,16 +86,8 @@ def format_report(payload: dict) -> str:
         f"stars: {payload['n_stars']}",
         f"workers: {payload['workers']}",
     ]
-    if payload.get("python"):
-        lines.append(f"python wall time: {payload['python']['wall_time_s']:.4f} s")
-        lines.append(
-            f"python integrated star flux: {payload['python']['integrated_star_flux']:.8g}"
-        )
-    if payload.get("cpp"):
-        lines.append(f"cpp wall time: {payload['cpp']['wall_time_s']:.4f} s")
-        lines.append(f"cpp integrated star flux: {payload['cpp']['integrated_star_flux']:.8g}")
-    if payload.get("speedup") is not None:
-        lines.append(f"speedup: {payload['speedup']:.2f}x")
+    lines.append(f"cpp wall time: {payload['cpp']['wall_time_s']:.4f} s")
+    lines.append(f"cpp integrated star flux: {payload['cpp']['integrated_star_flux']:.8g}")
     return "\n".join(lines) + "\n"
 
 
@@ -113,7 +99,7 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--benchmark",
         action="store_true",
-        help="time a synthetic physical-sky render on the Python and C++ backends",
+        help="time a synthetic physical-sky render using bundled GRITE",
     )
     parser.add_argument("--size", type=int, default=512, help="square frame width in pixels")
     parser.add_argument("--stars", type=int, default=20000, help="synthetic catalog size")
@@ -121,7 +107,7 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--cpp-only",
         action="store_true",
-        help="skip the Python reference timing",
+        help="compatibility flag; native-only is now the default",
     )
     parser.add_argument("--json", type=Path, help="optional JSON output path")
     args = parser.parse_args(argv)
@@ -133,7 +119,6 @@ def main(argv=None) -> int:
         size=args.size,
         n_stars=args.stars,
         workers=args.workers,
-        include_python=not args.cpp_only,
     )
     text = format_report(payload)
     sys.stdout.write(text)

@@ -75,6 +75,73 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python3 -m pytest
 
+  reference_parity:
+    name: Pinned GRITE reference parity (installed application)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Verify pinned GRITE source
+        id: grite_pin
+        run: |
+          python scripts/vendor_grite.py --verify
+          echo "revision=$(python -c 'import json; print(json.load(open("vendor/grite/PIN.json"))["commit"])')" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout independent GRITE verification at the exact source pin
+        uses: actions/checkout@v4
+        with:
+          repository: AllHailSeizure/grite
+          ref: ${{ steps.grite_pin.outputs.revision }}
+          path: build/grite-reference
+          persist-credentials: false
+
+      - name: Install optional reference test dependencies and Simularity wheel
+        run: |
+          python -m pip install -r build/grite-reference/validation/python/requirements-parity.txt scikit-build-core
+          python -m pip install --no-build-isolation .
+
+      - name: Verify installed adapter against the independent pinned reference
+        env:
+          GRITE_REFERENCE_PARITY: '1'
+          PYTHONPATH: ${{ github.workspace }}/build/grite-reference/validation/python
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          test "$(git -C build/grite-reference rev-parse HEAD)" = "${{ steps.grite_pin.outputs.revision }}"
+          python -c "from grite_reference.worldline import integrate_worldline; from simularity.transfer.backend import native_available; assert native_available()"
+          python -m pytest tests/test_worldline_native.py tests/test_grite_transfer_parity.py -k "test_native_worldline_matches_reference or test_gold_backend_parity or test_riaf_" -v
+
+      - name: Exercise the exact installed binary with GRITE's canonical parity suite
+        env:
+          PINNED_REVISION: ${{ steps.grite_pin.outputs.revision }}
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib
+          import os
+          import shutil
+          from simularity.ks.backend import native_module, native_engine_provenance
+          assert native_engine_provenance()["revision"] == os.environ["PINNED_REVISION"]
+          source = Path(native_module().__file__)
+          destination = Path("build/grite-reference/validation/python/grite_reference/ks") / source.name
+          assert not destination.exists()
+          shutil.copy2(source, destination)
+          assert hashlib.sha256(source.read_bytes()).digest() == hashlib.sha256(destination.read_bytes()).digest()
+          print(f"Testing installed Simularity binary {source} sha256={hashlib.sha256(source.read_bytes()).hexdigest()}")
+          PY
+          cd build/grite-reference/validation/python
+          python -c "from grite_reference.transfer.backend import native_available, native_grmhd_available; import grite_reference.ks._native as native; import os; assert native_available() and native_grmhd_available() and native.grite_revision == os.environ['PINNED_REVISION']; print(native.__file__)"
+          python -m pytest tests
+
+
   windows_tests:
     name: Tests (Windows)
     runs-on: windows-latest
@@ -171,15 +238,16 @@ jobs:
     name: Tests
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    needs: [linux_tests, windows_tests, native_package]
+    needs: [linux_tests, windows_tests, native_package, reference_parity]
     if: ${{ always() }}
     steps:
-      - name: Require both platform suites and native package matrix to pass
+      - name: Require application suites, native matrix and reference parity to pass
         env:
           LINUX_RESULT: ${{ needs.linux_tests.result }}
           WINDOWS_RESULT: ${{ needs.windows_tests.result }}
           NATIVE_PACKAGE_RESULT: ${{ needs.native_package.result }}
+          REFERENCE_RESULT: ${{ needs.reference_parity.result }}
         run: |
           echo "Linux: $LINUX_RESULT; Windows: $WINDOWS_RESULT"
           echo "GRITE native package: $NATIVE_PACKAGE_RESULT"
-          test "$LINUX_RESULT" = success && test "$WINDOWS_RESULT" = success && test "$NATIVE_PACKAGE_RESULT" = success
+          test "$LINUX_RESULT" = success && test "$WINDOWS_RESULT" = success && test "$NATIVE_PACKAGE_RESULT" = success && test "$REFERENCE_RESULT" = success

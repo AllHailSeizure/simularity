@@ -20,18 +20,18 @@ from simularity.ks.trace import (
     CHARTS,
     CartesianTraceResult,
     _as_cartesian_observer,
-    trace_launch as python_trace_launch,
-    trace_observer as python_trace_observer,
 )
 
 BACKEND_PYTHON = "python"
 BACKEND_CPP = "cpp"
-BACKENDS = (BACKEND_PYTHON, BACKEND_CPP)
+BACKENDS = (BACKEND_CPP,)
 
 
 def require_backend(backend: str) -> str:
+    if backend == BACKEND_PYTHON:
+        raise ValueError("Python reference verification moved to GRITE; Simularity uses backend='cpp'")
     if backend not in BACKENDS:
-        raise ValueError("backend must be 'python' or 'cpp'")
+        raise ValueError("backend must be 'cpp'")
     return backend
 
 
@@ -86,7 +86,7 @@ def native_observer(observer):
     if getattr(camera, "stored_ks", False):
         restore = getattr(native.CartesianObserver, "from_ks", None)
         if restore is None:
-            raise ValueError("this native engine does not support stored KS tetrads; use backend='python'")
+            raise ValueError("this native engine does not support stored KS tetrads; update the bundled GRITE engine")
         margin = None
         if camera.interior_stop is not None and not camera.geometry.extremal():
             margin = camera.interior_stop - camera.geometry.horizons()[1]
@@ -226,23 +226,13 @@ def trace_observer(
     sample_captured: bool = False,
     lam_max: float = 1.0e6,
     nfev_max: int = 250_000,
-    backend: str = BACKEND_PYTHON,
+    backend: str = BACKEND_CPP,
 ) -> CartesianTraceResult:
     backend = require_backend(backend)
     if chart not in CHARTS:
         raise ValueError("chart must be 'kerr-schild' or 'boyer-lindquist'")
-    if backend == BACKEND_PYTHON or chart == CHART_BOYER_LINDQUIST:
-        return python_trace_observer(
-            observer,
-            direction,
-            chart=chart,
-            rtol=rtol,
-            atol=atol,
-            handoff_r=handoff_r,
-            sample_captured=sample_captured,
-            lam_max=lam_max,
-            nfev_max=nfev_max,
-        )
+    if chart == CHART_BOYER_LINDQUIST and backend == BACKEND_CPP:
+        raise ValueError("GRITE traces the Kerr-Schild chart; Boyer-Lindquist reference verification belongs in GRITE development tooling")
     native = native_module()
     camera = native_observer(observer)
     payload = native.trace_observer(
@@ -268,21 +258,9 @@ def trace_launch(
     sample_captured: bool = False,
     lam_max: float = 1.0e6,
     nfev_max: int = 250_000,
-    backend: str = BACKEND_PYTHON,
+    backend: str = BACKEND_CPP,
 ) -> CartesianTraceResult:
     backend = require_backend(backend)
-    if backend == BACKEND_PYTHON:
-        camera = observer if isinstance(observer, CartesianObserver) else _as_cartesian_observer(observer)
-        return python_trace_launch(
-            camera,
-            p_cov,
-            rtol=rtol,
-            atol=atol,
-            handoff_r=handoff_r,
-            sample_captured=sample_captured,
-            lam_max=lam_max,
-            nfev_max=nfev_max,
-        )
     native = native_module()
     payload = native.trace_launch(
         native_observer(observer),
@@ -317,59 +295,6 @@ def trace_batch(
         packed = packed.reshape(1, 3)
     if packed.ndim != 2 or packed.shape[1] != 3:
         raise ValueError("directions must have shape (N, 3)")
-    if backend == BACKEND_PYTHON:
-        rays = [
-            python_trace_observer(
-                observer,
-                packed[i],
-                rtol=rtol,
-                atol=atol,
-                handoff_r=handoff_r,
-                sample_captured=sample_captured,
-                lam_max=lam_max,
-                nfev_max=nfev_max,
-            )
-            for i in range(packed.shape[0])
-        ]
-        n = len(rays)
-        nan = float("nan")
-
-        def _diag(ray, name, default=0.0):
-            if ray.diagnostics is None:
-                return default
-            return getattr(ray.diagnostics, name, default)
-
-        return {
-            "ray_class": np.array([ray.ray_class for ray in rays], dtype="U10"),
-            "theta": np.array([nan if ray.theta is None else ray.theta for ray in rays], dtype=float),
-            "phi": np.array([nan if ray.phi is None else ray.phi for ray in rays], dtype=float),
-            "frequency": np.array(
-                [
-                    (1.0 / ray.E) if ray.ray_class == "escaped" and ray.E else nan
-                    for ray in rays
-                ],
-                dtype=float,
-            ),
-            "r_min": np.array(
-                [nan if ray.r_min is None else ray.r_min for ray in rays],
-                dtype=float,
-            ),
-            "turn": np.array([nan if ray.turn is None else ray.turn for ray in rays], dtype=float),
-            "E": np.array([ray.E for ray in rays], dtype=float),
-            "L": np.array([ray.L for ray in rays], dtype=float),
-            "Q": np.array([ray.Q for ray in rays], dtype=float),
-            "K": np.array([ray.K for ray in rays], dtype=float),
-            "n_steps": np.array([int(_diag(ray, "n_steps", 0)) for ray in rays], dtype=int),
-            "n_eval": np.array([int(_diag(ray, "n_eval", 0)) for ray in rays], dtype=int),
-            "null_max": np.array([float(_diag(ray, "null_max", 0.0)) for ray in rays], dtype=float),
-            "e_max_abs": np.array([float(_diag(ray, "e_max_abs", 0.0)) for ray in rays], dtype=float),
-            "l_max_abs": np.array([float(_diag(ray, "l_max_abs", 0.0)) for ray in rays], dtype=float),
-            "q_max_abs": np.array([float(_diag(ray, "q_max_abs", 0.0)) for ray in rays], dtype=float),
-            "failure": [ray.failure for ray in rays],
-            "workers": 1,
-            "backend": backend,
-            "n": n,
-        }
     native = native_module()
     workers = default_workers(workers)
     batch = native.trace_batch(

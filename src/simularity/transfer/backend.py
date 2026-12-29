@@ -13,8 +13,8 @@ BACKEND_PYTHON = "python"
 BACKEND_CPP = "cpp"
 BACKEND_NATIVE = "native"
 BACKEND_AUTO = "auto"
-BACKENDS = (BACKEND_PYTHON, BACKEND_CPP)
-GRMHD_BACKENDS = (BACKEND_AUTO, BACKEND_NATIVE, BACKEND_PYTHON, BACKEND_CPP)
+BACKENDS = (BACKEND_CPP,)
+GRMHD_BACKENDS = (BACKEND_AUTO, BACKEND_NATIVE, BACKEND_CPP)
 
 
 def native_available() -> bool:
@@ -41,7 +41,7 @@ def require_backend(backend: str | None) -> str:
     if backend is None:
         backend = default_backend()
     if backend not in BACKENDS:
-        raise ValueError("backend must be 'python' or 'cpp'")
+        raise ValueError("Simularity uses bundled GRITE; Python reference verification moved to GRITE")
     if backend == BACKEND_CPP and not native_available():
         raise ImportError(
             "backend='cpp' requires the compiled simularity.ks._native extension"
@@ -56,16 +56,14 @@ def resolve_grmhd_backend(backend: str | None, medium=None) -> str:
     ``native`` and ``cpp`` both select the C++20 volumetric integrator.
     """
     if backend is not None and backend not in GRMHD_BACKENDS:
-        raise ValueError("backend must be 'auto', 'native' or 'python'")
+        raise ValueError("backend must be 'auto', 'native' or 'cpp'")
     if backend is None or backend in (BACKEND_AUTO, BACKEND_NATIVE, BACKEND_CPP):
         if not native_grmhd_available():
             raise ImportError(
                 "backend='native' requires the compiled simularity.ks._native extension"
             )
         return BACKEND_CPP
-    if backend == BACKEND_PYTHON:
-        return BACKEND_PYTHON
-    raise ValueError("backend must be 'auto', 'native' or 'python'")
+    raise ValueError("backend must be 'auto', 'native' or 'cpp'")
 
 
 def native_gold_medium(medium):

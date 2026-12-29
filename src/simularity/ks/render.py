@@ -79,12 +79,14 @@ def trace(
     handoff_r: float | None = None,
     sample_captured: bool = False,
     nfev_max: int = 250_000,
-    backend: str = BACKEND_PYTHON,
+    backend: str = BACKEND_CPP,
 ):
     """Trace one camera ray. Returns ``(result, g)`` with ``g`` masked unless escaped."""
     if chart not in CHARTS:
         raise ValueError("chart must be 'kerr-schild' or 'boyer-lindquist'")
     backend = require_backend(backend)
+    if backend == BACKEND_CPP and chart == CHART_BOYER_LINDQUIST:
+        raise ValueError("GRITE traces the Kerr-Schild chart, not the Boyer-Lindquist reference")
     try:
         result = backend_trace_observer(
             observer,
@@ -157,8 +159,10 @@ def render_identity(
     rtol: float,
     atol: float,
     handoff_r: float | None,
-    backend: str = BACKEND_PYTHON,
+    backend: str = BACKEND_CPP,
 ) -> dict:
+    if backend == BACKEND_CPP and chart == CHART_BOYER_LINDQUIST:
+        raise ValueError("GRITE traces the Kerr-Schild chart, not the Boyer-Lindquist reference")
     provenance = cache_provenance()
     identity = {
         "schema": 2,
@@ -179,7 +183,6 @@ def render_identity(
         "intensity_inf": 1.0,
         "temperature_inf": 1.0,
     }
-    # The legacy BL chart dispatches to the reference even when cpp is requested.
     if backend == BACKEND_CPP and chart == CHART_KERR_SCHILD:
         identity["native"] = _native_engine_identity()
         identity["grite"] = native_engine_provenance()
@@ -197,7 +200,7 @@ def render(
     rtol=VALIDATION_RTOL,
     atol=VALIDATION_ATOL,
     handoff_r: float | None = None,
-    backend: str = BACKEND_PYTHON,
+    backend: str = BACKEND_CPP,
     workers: int | None = None,
 ):
     if not 0 < fov < pi or size < 1:
@@ -205,72 +208,54 @@ def render(
     if chart not in CHARTS:
         raise ValueError("chart must be 'kerr-schild' or 'boyer-lindquist'")
     backend = require_backend(backend)
+    if backend == BACKEND_CPP and chart == CHART_BOYER_LINDQUIST:
+        raise ValueError("GRITE traces the Kerr-Schild chart, not the Boyer-Lindquist reference")
     camera = observer if chart == CHART_BOYER_LINDQUIST else _as_cartesian_observer(observer)
     shape = (size, size)
     arrays = {k: np.full(shape, np.nan) for k in FIELDS}
     arrays["ray_class"] = np.empty(shape, dtype="U10")
     arrays["rgb"] = np.empty((*shape, 3), dtype=np.uint8)
-    if backend == "cpp" and chart == CHART_KERR_SCHILD:
-        directions = np.empty((size * size, 3), dtype=float)
-        index = 0
-        for j, i in np.ndindex(shape):
-            x, y = pinhole_xy(i, j, size, size, fov)
-            directions[index] = pinhole_view(x, y, outward=outward, yaw=yaw)
-            index += 1
-        batch = trace_batch(
-            camera,
-            directions,
-            workers=default_workers(workers),
-            rtol=rtol,
-            atol=atol,
-            handoff_r=handoff_r,
-            backend=backend,
-        )
-        rays = results_from_batch(batch)
-        index = 0
-        for j, i in np.ndindex(shape):
-            ray = rays[index]
-            g = 1.0 / ray.E if ray.ray_class == "escaped" and ray.E else np.nan
-            if ray.failure or (
-                ray.ray_class == "escaped"
-                and (
-                    ray.theta is None
-                    or ray.phi is None
-                    or ray.E <= 0.0
-                    or not np.isfinite([ray.theta, ray.phi, ray.E]).all()
-                )
-            ):
-                ray.ray_class = "unresolved"
-                g = np.nan
-            arrays["ray_class"][j, i] = ray.ray_class
-            arrays["rgb"][j, i] = sky_colour(ray.theta, ray.phi, ray.ray_class)
-            if ray.ray_class == "escaped":
-                for key, value in zip(FIELDS, (ray.theta, ray.phi, g, g**4, g)):
-                    arrays[key][j, i] = value
-            index += 1
-        # Keep the batch integration counts so callers can report measured work
-        # without tracing the frame a second time.
-        arrays["n_steps"] = np.asarray(batch["n_steps"], dtype=int)
-        arrays["n_eval"] = np.asarray(batch["n_eval"], dtype=int)
-        return arrays
-    if workers is not None:
-        default_workers(workers)
+    directions = np.empty((size * size, 3), dtype=float)
+    index = 0
     for j, i in np.ndindex(shape):
         x, y = pinhole_xy(i, j, size, size, fov)
-        ray, g = trace(
-            camera,
-            pinhole_view(x, y, outward=outward, yaw=yaw),
-            rtol,
-            atol,
-            chart=chart,
-            handoff_r=handoff_r,
-            backend=backend,
-        )
+        directions[index] = pinhole_view(x, y, outward=outward, yaw=yaw)
+        index += 1
+    batch = trace_batch(
+        camera,
+        directions,
+        workers=default_workers(workers),
+        rtol=rtol,
+        atol=atol,
+        handoff_r=handoff_r,
+        backend=backend,
+    )
+    rays = results_from_batch(batch)
+    index = 0
+    for j, i in np.ndindex(shape):
+        ray = rays[index]
+        g = 1.0 / ray.E if ray.ray_class == "escaped" and ray.E else np.nan
+        if ray.failure or (
+            ray.ray_class == "escaped"
+            and (
+                ray.theta is None
+                or ray.phi is None
+                or ray.E <= 0.0
+                or not np.isfinite([ray.theta, ray.phi, ray.E]).all()
+            )
+        ):
+            ray.ray_class = "unresolved"
+            g = np.nan
         arrays["ray_class"][j, i] = ray.ray_class
         arrays["rgb"][j, i] = sky_colour(ray.theta, ray.phi, ray.ray_class)
         if ray.ray_class == "escaped":
             for key, value in zip(FIELDS, (ray.theta, ray.phi, g, g**4, g)):
                 arrays[key][j, i] = value
+        index += 1
+    # Keep the batch integration counts so callers can report measured work
+    # without tracing the frame a second time.
+    arrays["n_steps"] = np.asarray(batch["n_steps"], dtype=int)
+    arrays["n_eval"] = np.asarray(batch["n_eval"], dtype=int)
     return arrays
 
 
@@ -286,7 +271,7 @@ def export(
     atol=VALIDATION_ATOL,
     handoff_r: float | None = None,
     resume=True,
-    backend: str = BACKEND_PYTHON,
+    backend: str = BACKEND_CPP,
     workers: int | None = None,
 ):
     """Write a masked float64 archive whose identity includes chart and charge."""

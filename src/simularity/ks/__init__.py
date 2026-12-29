@@ -5,18 +5,17 @@ Kerr–Schild chart, traces those rays, and checks regular propagation across
 the future horizon.
 """
 
-from simularity.ks.axial import axial_observer, inclination_sequence, run_axial_checks
+from simularity.ks.axial import axial_observer, inclination_sequence
 from simularity.ks.camera import CartesianObserver, LocalLaunch
+from simularity.ks.backend import trace_launch, trace_observer
 from simularity.ks.configs import AXIAL_CONFIGS, C7_AXIAL, C7_AXIAL_SOUTH
 from simularity.ks.critical import axial_curve_for_observer, axial_shadow_angle
-from simularity.ks.integrator import hamiltonian_rhs, hamiltonian_rhs_metric, integrate_hamiltonian
+from simularity.ks.integrator import hamiltonian_rhs, hamiltonian_rhs_metric
 from simularity.ks.trace import (
     CHART_BOYER_LINDQUIST,
     CHART_KERR_SCHILD,
     constants_from_ks,
     invariants_from_ks,
-    trace_launch,
-    trace_observer,
 )
 from simularity.ks.charts import (
     BLEvent,
@@ -60,7 +59,6 @@ __all__ = [
     "hamiltonian_rhs",
     "inclination_sequence",
     "hamiltonian_rhs_metric",
-    "integrate_hamiltonian",
     "trace_launch",
     "trace_observer",
     "bl_to_ks",
@@ -74,7 +72,6 @@ __all__ = [
     "ks_to_bl",
     "metric",
     "metric_and_derivatives",
-    "run_axial_checks",
     "transform_covector_bl_to_ks",
     "transform_covector_ks_to_bl",
     "transform_vector_bl_to_ks",

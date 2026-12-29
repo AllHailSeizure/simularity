@@ -1,4 +1,4 @@
-"""Verify both Cartesian backends from an installed simularity wheel.
+"""Verify bundled GRITE and observatory entry points from an installed simularity wheel.
 
 Run this from outside the source tree after ``pip install`` of a wheel:
 
@@ -55,7 +55,9 @@ def main() -> int:
     import simularity.disc
     import simularity.instruments.eht
     import simularity.ks._native as native
-    import simularity.reference
+    import importlib.util
+    if importlib.util.find_spec("simularity.reference") is not None:
+        raise SystemExit("application wheel unexpectedly contains independent solver verification package")
     import simularity.transfer
     import simularity.xmm
     from simularity.bl.observer.observer import Event
@@ -73,7 +75,7 @@ def main() -> int:
     _assert_installed(simularity.instruments.eht, "simularity.instruments.eht")
     _assert_installed(simularity.xmm, "simularity.xmm")
 
-    # Wheel must carry the Python validation resource, not rely on checkout
+    # Wheel retains coefficient chunks for application-owned custom emission callbacks, not checkout
     # paths or a machine-specific source directory.
     from simularity.transfer import _thermal_table_data as table_data
     from importlib.resources import files as resource_files
@@ -98,43 +100,26 @@ def main() -> int:
             raise SystemExit(f"wheel engine revision {engine['revision']} differs from {expected}")
     print(f"Bundled GRITE {engine['version']} ({engine['revision']})")
 
-    camera = CartesianObserver.from_bl(Event(1.0, 0.9, 10.0), "static")
+    # Independent static Schwarzschild known answer: outward photon normalized
+    # to unit observer energy gives g = 1/sqrt(1 - 2M/r).
+    camera = CartesianObserver.from_bl(Event(1.0, 0.0, 10.0), "static")
     direction = camera.pointing(outward=True)
-    python_ray, python_g = trace(camera, direction, backend="python", rtol=1e-10, atol=1e-12)
-    cpp_ray, cpp_g = trace(camera, direction, backend="cpp", rtol=1e-10, atol=1e-12)
-    if python_ray.ray_class != "escaped" or cpp_ray.ray_class != "escaped":
-        raise SystemExit(
-            f"expected escaped rays, got python={python_ray.ray_class} cpp={cpp_ray.ray_class}"
-        )
-    if python_ray.theta is None or cpp_ray.theta is None:
-        raise SystemExit("escaped rays must report sky angles")
-    if abs(python_ray.theta - cpp_ray.theta) > 1e-8 or abs(python_ray.phi - cpp_ray.phi) > 1e-8:
-        raise SystemExit("native and Python sky angles disagree on the smoke ray")
-    if not np.isfinite([python_g, cpp_g]).all():
-        raise SystemExit("escaped rays must report a finite frequency ratio")
-
-    python_frame = render(camera, 4, np.deg2rad(60.0), backend="python", rtol=1e-8, atol=1e-10)
-    cpp_frame = render(
-        camera, 4, np.deg2rad(60.0), backend="cpp", workers=1, rtol=1e-8, atol=1e-10
-    )
-    if python_frame["ray_class"].shape != (4, 4) or cpp_frame["ray_class"].shape != (4, 4):
-        raise SystemExit("tiny renders must return 4² class masks")
-    if np.any(python_frame["ray_class"] == "unresolved") or np.any(cpp_frame["ray_class"] == "unresolved"):
-        raise SystemExit("tiny C++/Python smoke renders must not leave unresolved rays")
-    if not np.array_equal(python_frame["ray_class"], cpp_frame["ray_class"]):
-        raise SystemExit("tiny C++ and Python class masks disagree")
+    ray, g = trace(camera, direction, rtol=1e-10, atol=1e-12)
+    if ray.ray_class != "escaped" or not np.isfinite([ray.theta, ray.phi, g]).all():
+        raise SystemExit("bundled GRITE did not resolve a known escaping ray")
+    if abs(g - 1.0 / np.sqrt(0.8)) > 1e-10:
+        raise SystemExit("wrong static Schwarzschild frequency shift")
+    frame = render(camera, 4, np.deg2rad(60.0), workers=1, rtol=1e-8, atol=1e-10)
+    if frame["ray_class"].shape != (4, 4) or np.any(frame["ray_class"] == "unresolved"):
+        raise SystemExit("tiny GRITE smoke render must return a resolved 4x4 mask")
 
     from simularity.transfer.camera import render_gold_test, render_riaf_230ghz
 
-    gold_python = render_gold_test(1, size=2, workers=1, backend="python")
     gold_cpp = render_gold_test(1, size=2, workers=1, backend="cpp")
-    if gold_python.intensity_nu.shape != (2, 2) or gold_cpp.intensity_nu.shape != (2, 2):
-        raise SystemExit("volumetric smoke renders must return 2² images")
+    if gold_cpp.intensity_nu.shape != (2, 2):
+        raise SystemExit("volumetric smoke renders must return 2x2 images")
     if not np.all(np.isfinite(gold_cpp.intensity_nu)) or gold_cpp.intensity_nu.max() <= 0.0:
         raise SystemExit("native Gold smoke render must produce a finite positive image")
-    gold_scale = max(float(np.max(np.abs(gold_python.intensity_nu))), 1.0e-30)
-    if float(np.max(np.abs(gold_cpp.intensity_nu - gold_python.intensity_nu))) / gold_scale > 5.0e-3:
-        raise SystemExit("native and Python Gold smoke images disagree")
 
     riaf_cpp = render_riaf_230ghz(
         size=2,
@@ -187,7 +172,7 @@ def main() -> int:
             if fields["ray_class"].shape != (2, 2) or (fields["ray_class"] == "unresolved").any():
                 raise SystemExit("CLI smoke run did not produce a resolved 2² class mask")
 
-    print("wheel smoke: backend=python and backend=cpp both ran from", native_path)
+    print("wheel smoke: bundled GRITE ran from", native_path)
     print("wheel smoke: volumetric transfer, EHT instrument, and XMM bridge paths ran")
     return 0
 

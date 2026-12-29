@@ -15,29 +15,10 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from scipy.integrate import solve_ivp
 
 from simularity.engine_provenance import application_provenance
-from simularity.bl.geodesic.trace import default_handoff
 from simularity.disc.disc import ThinDisc
-from simularity.disc.trace import (
-    _LAM_ATOL,
-    _MAX_CROSSINGS,
-    _PZ_ATOL,
-    _Z_ATOL,
-    _chunk_span,
-    _dense_equator_crossings,
-    _edge_hit_radius,
-    _max_step,
-    _on_disc,
-    _radius_event,
-    _rhs_backward,
-    _step_off_equator,
-    _z_event,
-    inner_stop_radius,
-    outer_stop_radius,
-    trace_disc_hit,
-)
+from simularity.disc.trace import trace_disc_hit
 from simularity.ks.backend import native_module, native_observer
 from simularity.ks.charts import KSEvent, ks_to_bl
 from simularity.ks.geometry import (
@@ -47,10 +28,8 @@ from simularity.ks.geometry import (
     killing_energy,
     time_shift,
 )
-from simularity.ks.integrator import hamiltonian_rhs, kerr_radius_of, pack_state
 from simularity.ks.trace import constants_from_ks
 from simularity.ks.render import trace
-from simularity.ks.trace import capture_stop_radius
 from simularity.manifest import LoadedArchive, ManifestError, retrace_verification
 from simularity.sequence.runner import renderer_provenance
 from simularity.viewer.archive import (
@@ -114,13 +93,13 @@ class PixelInspection:
 def current_retrace_identity(config: dict[str, Any]) -> dict[str, Any]:
     """Identity of the solver that would re-trace this archive now."""
     return {
-        "backend": config.get("backend"),
+        "backend": "cpp",
         "rtol": config.get("rtol"),
         "atol": config.get("atol"),
         "provenance": (
-            renderer_provenance(str(config.get("backend", "python")))
+            renderer_provenance("cpp")
             if is_sequence_frame(config)
-            else application_provenance(config.get("backend"))
+            else application_provenance("cpp")
         ),
     }
 
@@ -186,78 +165,6 @@ def _null_residual(geometry, state: np.ndarray) -> float:
     return abs(float(p @ ginv @ p))
 
 
-def _append_solution(samples: list[np.ndarray], lam: list[float], sol, *, skip_first: bool) -> None:
-    if sol is None or getattr(sol, "y", None) is None or sol.y.size == 0:
-        return
-    start = 1 if skip_first and samples else 0
-    for index in range(start, sol.y.shape[1]):
-        samples.append(np.array(sol.y[:, index], dtype=float))
-        lam.append(float(sol.t[index]))
-    if sol.t_events:
-        for times, states in zip(sol.t_events, sol.y_events):
-            if len(times):
-                event_lam = float(times[-1])
-                if not lam or event_lam > lam[-1] + 1e-15:
-                    samples.append(np.array(states[-1], dtype=float))
-                    lam.append(event_lam)
-                break
-
-
-def _integrate_segment_recorded(
-    geometry,
-    state: np.ndarray,
-    lam: float,
-    lam_max: float,
-    events: list,
-    rtol: float,
-    atol: float,
-    samples: list[np.ndarray],
-    lam_hist: list[float],
-):
-    """Integrate a disc segment and keep samples from every affine window."""
-    current = np.array(state, dtype=float)
-    time = float(lam)
-    solution = None
-    while time < lam_max - 1e-15:
-        chunk_end = min(float(lam_max), time + _chunk_span(geometry, current))
-        solution = solve_ivp(
-            _rhs_backward(geometry),
-            (time, chunk_end),
-            current,
-            method="DOP853",
-            rtol=rtol,
-            atol=atol,
-            events=events,
-            dense_output=True,
-            max_step=_max_step(geometry, current),
-        )
-        _append_solution(samples, lam_hist, solution, skip_first=True)
-        if solution.status < 0:
-            return solution
-        if solution.t_events and any(len(times) for times in solution.t_events):
-            return solution
-        if solution.y.size == 0:
-            return solution
-        next_time = float(solution.t[-1])
-        if next_time <= time + 1e-15:
-            return solution
-        current = np.array(solution.y[:, -1], dtype=float)
-        time = next_time
-    return solution
-
-
-def _truncate_history(samples: list[np.ndarray], lam: list[float], chosen_lam: float) -> None:
-    """Drop samples recorded after a chosen equatorial root."""
-    keep = 0
-    for index, value in enumerate(lam):
-        if value <= chosen_lam + 1e-15:
-            keep = index + 1
-        else:
-            break
-    del samples[keep:]
-    del lam[keep:]
-
-
 def _diagnostics_from_samples(
     geometry,
     state0: np.ndarray,
@@ -313,236 +220,6 @@ def _diagnostics_from_samples(
         "angular_momentum_drift": float(np.max(np.abs(np.asarray(momenta) - l0))) if momenta else None,
     }
     return history, diagnostics
-
-
-def _trace_disc_history(
-    camera,
-    direction,
-    disc: ThinDisc,
-    *,
-    rtol: float,
-    atol: float,
-    lam_max: float = 1.0e6,
-) -> tuple[RayHistory, dict[str, float | None]]:
-    """Record the disc-ray path and stop at the first opaque surface hit."""
-    geometry = camera.geometry
-    launch = camera.launch(direction)
-    state = pack_state(camera.event.T, camera.event.x, camera.event.y, camera.event.z, launch.p_cov)
-    state0 = np.array(state, dtype=float, copy=True)
-    samples = [state0.copy()]
-    lam_hist = [0.0]
-    z0 = float(state[3])
-    pz0 = float(state[7])
-    if abs(z0) <= _Z_ATOL and abs(pz0) <= _PZ_ATOL:
-        radius0 = kerr_radius_of(geometry, state)
-        if _on_disc(disc, radius0):
-            hit_state = np.array(state, dtype=float, copy=True)
-            hit_state[3] = 0.0
-            samples[0] = hit_state
-            return _diagnostics_from_samples(
-                geometry, state0, np.asarray(samples, dtype=float), np.asarray(lam_hist, dtype=float)
-            )
-        r_inner = inner_stop_radius(disc)
-        r_outer = outer_stop_radius(disc, radius0)
-        events = [
-            _radius_event(geometry, r_inner, direction=-1.0, name="inner"),
-            _radius_event(geometry, r_outer, direction=1.0, name="outer"),
-        ]
-        if radius0 > disc.r_out:
-            events.append(_radius_event(geometry, disc.r_out, direction=-1.0, name="outer_edge"))
-        elif radius0 < disc.r_isco:
-            events.append(_radius_event(geometry, disc.r_isco, direction=1.0, name="inner_edge"))
-        sol = _integrate_segment_recorded(
-            geometry, state, 0.0, lam_max, events, rtol, atol, samples, lam_hist
-        )
-        fired = None
-        hit_state = None
-        if sol.t_events:
-            for index, times in enumerate(sol.t_events):
-                if len(times):
-                    fired = getattr(events[index], "name", None)
-                    hit_state = np.array(sol.y_events[index][-1], dtype=float)
-                    break
-        if hit_state is not None:
-            radius = kerr_radius_of(geometry, hit_state)
-            if _edge_hit_radius(disc, fired, radius) is not None:
-                hit_state = np.array(hit_state, dtype=float, copy=True)
-                hit_state[3] = 0.0
-                samples[-1] = hit_state
-        return _diagnostics_from_samples(
-            geometry, state0, np.asarray(samples, dtype=float), np.asarray(lam_hist, dtype=float)
-        )
-
-    r_o = float(camera.r)
-    r_inner = inner_stop_radius(disc)
-    r_outer = outer_stop_radius(disc, r_o)
-    lam = 0.0
-    ignore_launch_plane = abs(z0) <= _Z_ATOL
-    if ignore_launch_plane:
-        state, lam = _step_off_equator(geometry, state, lam)
-        samples.append(np.array(state, dtype=float))
-        lam_hist.append(float(lam))
-
-    try:
-        constants = constants_from_ks(
-            geometry, float(state[1]), float(state[2]), float(state[3]), state[4:]
-        )
-        if constants.r >= r_outer and constants.p_r < 0.0:
-            return _diagnostics_from_samples(
-                geometry, state0, np.asarray(samples, dtype=float), np.asarray(lam_hist, dtype=float)
-            )
-    except (ValueError, RuntimeError):
-        pass
-
-    for _ in range(_MAX_CROSSINGS):
-        events = [
-            _z_event,
-            _radius_event(geometry, r_inner, direction=-1.0, name="inner"),
-            _radius_event(geometry, r_outer, direction=1.0, name="outer"),
-        ]
-        sol = _integrate_segment_recorded(
-            geometry, state, lam, lam_max, events, rtol, atol, samples, lam_hist
-        )
-        if sol.status < 0:
-            break
-
-        lam_end = float(sol.t[-1]) if len(sol.t) else lam
-        extra = _dense_equator_crossings(sol, float(sol.t[0]), lam_end)
-        event_name = None
-        event_state = np.array(sol.y[:, -1], dtype=float) if sol.y.size else state
-        event_lam = lam_end
-        if sol.t_events:
-            for index, times in enumerate(sol.t_events):
-                if len(times):
-                    event_name = getattr(events[index], "name", f"event_{index}")
-                    event_state = np.array(sol.y_events[index][-1], dtype=float)
-                    event_lam = float(times[-1])
-                    break
-
-        chosen_state = None
-        chosen_lam = None
-        if extra:
-            first_lam, first_state = extra[0]
-            if event_name != "equator" or first_lam < event_lam - 1e-14:
-                chosen_state = first_state
-                chosen_lam = first_lam
-        if chosen_state is None and event_name == "equator":
-            chosen_state = event_state
-            chosen_lam = event_lam
-
-        if chosen_state is not None:
-            if chosen_lam <= _LAM_ATOL and ignore_launch_plane:
-                state, lam = _step_off_equator(geometry, chosen_state, chosen_lam)
-                ignore_launch_plane = False
-                samples.append(np.array(state, dtype=float))
-                lam_hist.append(float(lam))
-                continue
-            radius = kerr_radius_of(geometry, chosen_state)
-            if _on_disc(disc, radius):
-                hit_state = np.array(chosen_state, dtype=float, copy=True)
-                hit_state[3] = 0.0
-                _truncate_history(samples, lam_hist, float(chosen_lam))
-                if not lam_hist or chosen_lam > lam_hist[-1] + 1e-15:
-                    samples.append(hit_state)
-                    lam_hist.append(float(chosen_lam))
-                else:
-                    samples[-1] = hit_state
-                break
-            state, lam = _step_off_equator(geometry, chosen_state, chosen_lam)
-            ignore_launch_plane = False
-            samples.append(np.array(state, dtype=float))
-            lam_hist.append(float(lam))
-            continue
-
-        if event_name in ("inner", "outer"):
-            break
-        if lam_end >= lam_max - 1e-12:
-            break
-        if lam_end <= lam + 1e-15:
-            break
-        state = event_state
-        lam = lam_end
-
-    return _diagnostics_from_samples(
-        geometry, state0, np.asarray(samples, dtype=float), np.asarray(lam_hist, dtype=float)
-    )
-
-
-def _trace_history(
-    camera,
-    direction,
-    *,
-    rtol: float,
-    atol: float,
-    disc: ThinDisc | None,
-    ray_class: str,
-) -> tuple[RayHistory, dict[str, float | None]]:
-    if disc is not None:
-        return _trace_disc_history(camera, direction, disc, rtol=rtol, atol=atol)
-    geometry = camera.geometry
-    launch = camera.launch(direction)
-    state0 = pack_state(camera.event.T, camera.event.x, camera.event.y, camera.event.z, launch.p_cov)
-    r_o = float(camera.r)
-
-    def rhs(_lam, state):
-        dT, dx, dy, dz, dpT, dpx, dpy, dpz = hamiltonian_rhs(
-            geometry,
-            float(state[1]),
-            float(state[2]),
-            float(state[3]),
-            float(state[4]),
-            float(state[5]),
-            float(state[6]),
-            float(state[7]),
-        )
-        return -np.array([dT, dx, dy, dz, dpT, dpx, dpy, dpz])
-
-    events = []
-    if ray_class == "captured" and not geometry.flat:
-        stop = capture_stop_radius(geometry, r_o)
-
-        def capture(_lam, state):
-            return kerr_radius(float(state[1]), float(state[2]), float(state[3]), geometry.a) - stop
-
-        capture.terminal = True
-        capture.direction = -1.0
-        events.append(capture)
-    else:
-        handoff = default_handoff(r_o)
-
-        def escape(_lam, state):
-            return kerr_radius(float(state[1]), float(state[2]), float(state[3]), geometry.a) - handoff
-
-        escape.terminal = True
-        escape.direction = 1.0
-        events.append(escape)
-
-    try:
-        sol = solve_ivp(
-            rhs,
-            (0.0, 1.0e6),
-            state0,
-            method="DOP853",
-            rtol=rtol,
-            atol=atol,
-            events=events or None,
-            dense_output=False,
-        )
-        samples = sol.y.T if sol.y.size else state0.reshape(1, -1)
-        lam = sol.t if len(sol.t) else np.array([0.0])
-        if sol.t_events:
-            for times, states in zip(sol.t_events, sol.y_events):
-                if len(times):
-                    lam = np.append(lam, float(times[-1]))
-                    samples = np.vstack((samples, states[-1]))
-                    break
-    except (RuntimeError, ValueError):
-        samples = state0.reshape(1, -1)
-        lam = np.array([0.0])
-
-    return _diagnostics_from_samples(
-        geometry, state0, np.asarray(samples, dtype=float), np.asarray(lam, dtype=float)
-    )
 
 
 def _native_ray_history(camera, direction, disc, *, rtol, atol):
@@ -626,7 +303,9 @@ def inspect_pixel(
     camera = camera_from_config(config)
     direction = pixel_direction(loaded, column, row_index)
     pinhole_x, pinhole_y = pixel_pinhole(loaded, column, row_index)
-    backend = str(config.get("backend", "python"))
+    archive_backend = str(config.get("backend", "python"))
+    backend = "cpp"
+    legacy_retrace = archive_backend != backend
     rtol = float(config.get("rtol", 1e-8))
     atol = float(config.get("atol", 1e-10))
     archive_values = _archive_pixel_values(loaded, column, row_index)
@@ -685,24 +364,18 @@ def inspect_pixel(
             g_inf = record.g_inf
         else:
             g = math.nan
-    history_meta = {"source": "reference"}
-    history_unverified = False
-    if backend == "cpp":
-        history, diagnostics, history_meta, recorded = _native_ray_history(
-            camera, direction, disc, rtol=rtol, atol=atol)
-        history_unverified = history_meta["launch_only"] or bool(history_meta.get("contains_artificial_nudge"))
-        if disc is None:
-            history_unverified |= recorded["ray_class"] != ray_class or bool(recorded.get("failure"))
-        else:
-            history_unverified |= bool(recorded["hit"]) != hit or int(recorded["order"]) != order
-            if hit:
-                history_unverified |= not _close(recorded["r"], hit_r) or not _close(recorded["g"], g)
-            else:
-                history_unverified |= recorded["status"] != "miss"
+    history, diagnostics, history_meta, recorded = _native_ray_history(
+        camera, direction, disc, rtol=rtol, atol=atol)
+    history_unverified = history_meta["launch_only"] or bool(history_meta.get("contains_artificial_nudge"))
+    if disc is None:
+        history_unverified |= recorded["ray_class"] != ray_class or bool(recorded.get("failure"))
     else:
-        history, diagnostics = _trace_history(
-            camera, direction, rtol=rtol, atol=atol, disc=disc, ray_class=ray_class
-        )
+        history_unverified |= bool(recorded["hit"]) != hit or int(recorded["order"]) != order
+        if hit:
+            history_unverified |= not _close(recorded["r"], hit_r) or not _close(recorded["g"], g)
+        else:
+            history_unverified |= recorded["status"] != "miss"
+    history_meta["archive_backend"] = archive_backend
     if diagnostics["r_min"] is None and result.r_min is not None:
         diagnostics["r_min"] = result.r_min
 
@@ -745,7 +418,7 @@ def inspect_pixel(
         transfer is not None and transfer["status"] == "mismatch"
     ):
         verification = "mismatch"
-    elif history_unverified or (transfer is not None and transfer["status"] != "matched"):
+    elif legacy_retrace or history_unverified or (transfer is not None and transfer["status"] != "matched"):
         verification = "unverified"
     elif "physical_sky" in loaded.capabilities:
         # The pixel's integrated radiance depends on the finite footprint and
