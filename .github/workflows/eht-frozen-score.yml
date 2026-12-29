@@ -42,6 +42,14 @@ on:
         description: "Pre-validation candidate-set receipt"
         required: true
         type: string
+      candidate_run:
+        description: "Numerical convergence run ID (required for physical candidates)"
+        required: false
+        type: string
+      candidate_artifact:
+        description: "Exact convergence artifact name (required for physical candidates)"
+        required: false
+        type: string
       final_json:
         description: "Final-selection receipt (required after validation)"
         required: false
@@ -77,6 +85,13 @@ jobs:
           path: data/frozen/previous
           run-id: ${{ inputs.training_run }}
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: inputs.candidate_run != '' && inputs.candidate_artifact != ''
+        with:
+          name: ${{ inputs.candidate_artifact }}
+          path: data/frozen/candidate
+          run-id: ${{ inputs.candidate_run }}
+          github-token: ${{ github.token }}
       - name: Restore pinned runtime and receipt inputs
         shell: bash
         run: |
@@ -98,10 +113,14 @@ jobs:
           if [[ -s data/frozen/inputs/final.json ]]; then
             final=(--final data/frozen/inputs/final.json)
           fi
+          report=()
+          if [[ -f data/frozen/candidate/results/resolution.json ]]; then
+            report=(--candidate-report data/frozen/candidate/results/resolution.json)
+          fi
           timeout --kill-after=30s 280m python -u scripts/run_eht_frozen_job.py \
             --artifact data/frozen/previous --experiment "$EXPERIMENT" --revision "$SOURCE_REVISION" \
             --output data/frozen/results --candidate data/frozen/inputs/candidate.json \
-            --candidate-set data/frozen/inputs/candidate-set.json --role "$ROLE" "${final[@]}" 2>&1 | tee data/frozen/results/run.log
+            --candidate-set data/frozen/inputs/candidate-set.json --role "$ROLE" "${final[@]}" "${report[@]}" 2>&1 | tee data/frozen/results/run.log
       - name: Preserve receipts, predictions and exact model fields
         if: always()
         uses: actions/upload-artifact@v4

@@ -63,10 +63,11 @@ def verify_set(candidate, candidate_set, role, final):
     return c
 
 
-def verify_source(c, artifact, manifest):
+def verify_source(c, artifact, manifest, candidate_report=None):
     from simularity.bl.geodesic.render_identity import code_identity
     from simularity.ks.backend import native_engine_provenance
     from validate_eht_frozen import _verify_runtime
+    from eht_freeze_contract import freeze_physical, freeze_geometry, freeze_baseline
 
     if (manifest["native"] != native_engine_provenance()
             or manifest["code_digest"] != code_identity(domains=("transfer", "ks", "instruments"))):
@@ -80,13 +81,39 @@ def verify_source(c, artifact, manifest):
             if (manifest["experiment"] != "geometry"
                     or c["training_file_sha256"] != sha(artifact / "geometry-fixed.json")):
                 raise ValueError("expected fixed-gain geometry training artifact")
+            rebuilt = freeze_geometry([artifact / "geometry-fixed.json"], label=c["label"],
+                                      source_revision=c["source_revision"], source_digest=c["source_digest"],
+                                      notes=c["notes"])
+            if rebuilt["payload"] != c:
+                raise ValueError("locked geometry trial differs from training artifact")
         elif (manifest["experiment"] != "corrected-baseline"
               or c["fields_sha256"] != sha(artifact / "fields.npz")
               or c["report_sha256"] != sha(artifact / "report.json")):
             raise ValueError("baseline training artifact mismatch")
+        else:
+            rebuilt = freeze_baseline(artifact / "fields.npz", artifact / "report.json", label=c["label"],
+                                      source_revision=c["source_revision"], source_digest=c["source_digest"],
+                                      fractional_systematic=c["evaluation_policy"]["fractional_systematic"])
+            if rebuilt["payload"] != c:
+                raise ValueError("locked baseline differs from training artifact")
     else:
         from simularity.inference import digest
-        original = json.loads((artifact / "refine-unity.json").read_text())
+        original_path = artifact / "refine-unity.json"
+        original = json.loads(original_path.read_text())
+        if candidate_report is None:
+            raise ValueError("exact selected resolution report required")
+        report = json.loads(Path(candidate_report).read_text())
+        if (c["training_file_sha256"] != sha(candidate_report)
+                or report["source_refinement_sha256"] != sha(original_path)):
+            raise ValueError("selected resolution report provenance mismatch")
+        rebuilt = freeze_physical(candidate_report, label=c["label"], trial_index=c["selected_trial_index"],
+                                  numerical_qualification=c["numerical_qualification"], notes=c["notes"])
+        if rebuilt["payload"] != c:
+            raise ValueError("locked candidate differs from selected report trial")
+        comparison = report["comparison"]
+        ranking = comparison["fine_ranking"]
+        if not ranking or comparison["rows"][ranking[0]]["fine"] != c["selected_trial"]:
+            raise ValueError("locked candidate is not the best recorded resolution finalist")
         locked = c["training_manifest"]
         if (original["manifest_sha256"] != digest(original["manifest"])
                 or original["manifest"]["model"] != locked["model"]
@@ -100,7 +127,7 @@ def verify_source(c, artifact, manifest):
         _verify_runtime(locked, list(locked["configuration"]["render_configurations"].values()))
 
 
-def run(artifact, experiment, revision, output, candidate, candidate_set, role, final):
+def run(artifact, experiment, revision, output, candidate, candidate_set, role, final, candidate_report=None):
     from eht_freeze_contract import score_receipt
     from simularity.inference import InvalidModelError, write_report
     from validate_eht_frozen import score_locked
@@ -110,7 +137,7 @@ def run(artifact, experiment, revision, output, candidate, candidate_set, role, 
     artifact = Path(artifact)
     c = verify_set(candidate, candidate_set, role, final)
     manifest = prepare(artifact, experiment, revision, output / "requirements-locked.txt")
-    verify_source(c, artifact, manifest)
+    verify_source(c, artifact, manifest, candidate_report)
     # No downloads of unseen data until the pre-validation set, current
     # candidate, final selection (if required), and runtime are verified.
     snapshots = None
@@ -158,6 +185,7 @@ def main(argv=None):
     p.add_argument("--candidate-set", type=Path)
     p.add_argument("--role", choices=("validation", "heldout", "external"))
     p.add_argument("--final", type=Path)
+    p.add_argument("--candidate-report", type=Path)
     a = p.parse_args(argv)
     a.output.mkdir(parents=True, exist_ok=True)
     if a.prepare:
@@ -168,7 +196,8 @@ def main(argv=None):
         result = run(a.artifact, a.experiment, a.revision, a.output,
                      json.loads(a.candidate.read_text(encoding="utf-8")),
                      json.loads(a.candidate_set.read_text(encoding="utf-8")), a.role,
-                     json.loads(a.final.read_text(encoding="utf-8")) if a.final else None)
+                     json.loads(a.final.read_text(encoding="utf-8")) if a.final else None,
+                     a.candidate_report)
         print(result["sha256"])
     return 0
 
