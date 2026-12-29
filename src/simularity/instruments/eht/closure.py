@@ -74,6 +74,9 @@ def baseline_lookup(records) -> dict[tuple[str, str], VisibilityRecord]:
                 amplitude_jy=record.amplitude_jy,
                 phase_deg=-record.phase_deg,
                 sigma_jy=record.sigma_jy,
+                raw_station_1=record.raw_station_2,
+                raw_station_2=record.raw_station_1,
+                mjd_anchor=record.mjd_anchor,
             )
             lookup[(record.station_2, record.station_1)] = conjugate
     return lookup
@@ -111,7 +114,7 @@ def triangle_closure_phases(records) -> list[dict]:
 
 
 def scan_closure_phases(table: VisibilityTable) -> list[dict]:
-    """Closure phases of every closed triangle in every scan of ``table``."""
+    """Closure phases at exact CSV timestamps (not coherent scans) in ``table``."""
     times = []
     seen = set()
     for record in table.records:
