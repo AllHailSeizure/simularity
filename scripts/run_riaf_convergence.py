@@ -5,6 +5,7 @@ import argparse
 from dataclasses import replace
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 
@@ -56,7 +57,33 @@ def prepare(artifact, experiment, revision, requirements):
     return wheel
 
 
-def run(artifact,experiment,revision,training,output):
+def followup_point(control, refinement_sha, original, fine_manifest, points, digest):
+    """Identify the best finite 256-square point from the exact prior study."""
+    if (control["source_refinement_sha256"] != refinement_sha
+            or control["manifest"] != fine_manifest
+            or control["manifest_sha256"] != digest(fine_manifest)):
+        raise ValueError("prior resolution provenance mismatch")
+    comparison=control["comparison"]
+    if (comparison["coarse_manifest_sha256"] != digest(original)
+            or comparison["fine_manifest_sha256"] != digest(fine_manifest)
+            or comparison["max_objective_delta"] != MAX_OBJECTIVE_DELTA):
+        raise ValueError("prior resolution comparison mismatch")
+    rows=comparison["rows"]
+    if len(rows) != len(points) or any(
+        row["coarse"]["parameters"] != point or row["fine"]["parameters"] != point
+        for row,point in zip(rows,points,strict=True)
+    ):
+        raise ValueError("prior resolution candidate mismatch")
+    finite=[i for i,row in enumerate(rows) if row["fine"]["valid"]
+            and row["fine"]["objective"] is not None
+            and math.isfinite(row["fine"]["objective"])]
+    ranking=sorted(finite,key=lambda i:rows[i]["fine"]["objective"])
+    if not ranking or ranking != comparison["fine_ranking"]:
+        raise ValueError("prior resolution ranking is not valid")
+    return points[ranking[0]],rows[ranking[0]]["fine"]["objective"]
+
+
+def run(artifact,experiment,revision,training,output,prior_resolution=None):
     from simularity.inference import digest,refinement_check,write_report
     from simularity.bl.geodesic.render_identity import code_identity
     from simularity.ks.backend import native_engine_provenance
@@ -88,22 +115,43 @@ def run(artifact,experiment,revision,training,output):
     points=[t["parameters"] for t in candidates]
     if not points or any(v!=0 for p in points for k,v in p.items() if k.startswith("gain_")):
         raise ValueError("convergence candidates must have fixed unity gains")
-    fine=build(replace(n,size=256))
+    refinement_sha=hashlib.sha256((Path(artifact)/"refine-unity.json").read_bytes()).hexdigest()
+    selection="three distinct best evaluated unity-gain training points"
+    provenance={}
+    if prior_resolution is not None:
+        raw=Path(prior_resolution).read_bytes()
+        control=json.loads(raw)
+        old=build(replace(n,size=256))
+        point,expected=followup_point(control,refinement_sha,original,old.manifest,points,digest)
+        points=[point]
+        reproduced=old.physical_trial(point)
+        if (not reproduced.valid or reproduced.objective is None
+                or not math.isfinite(reproduced.objective)
+                or abs(reproduced.objective-expected)>1e-6):
+            raise ValueError("prior 256-square objective did not reproduce")
+        selection="best finite 256-square point, held fixed at 512 square"
+        provenance={"previous_resolution_sha256":hashlib.sha256(raw).hexdigest(),
+                    "reproduced_previous_objective":reproduced.objective}
+    size=512 if prior_resolution is not None else 256
+    fine=build(replace(n,size=size))
     comparison=refinement_check(old,fine,points,max_objective_delta=MAX_OBJECTIVE_DELTA)
     write_report(output/"resolution.json",{
-        "comparison":comparison, "selection":"three distinct best evaluated unity-gain training points",
-        "source_refinement_sha256":hashlib.sha256((Path(artifact)/"refine-unity.json").read_bytes()).hexdigest(),
+        "comparison":comparison, "selection":selection,
+        "source_refinement_sha256":refinement_sha, **provenance,
         "source_attempts":[{"success":a["success"],"message":a["message"]} for a in previous["attempts"]],
         **fine.report()})
     if not comparison["fine_ranking"]:
-        write_report(output/"controls-skipped.json",{"reason":"no valid 256-square candidate"})
+        write_report(output/"controls-skipped.json",{"reason":f"no valid {size}-square candidate"})
+        return
+    if prior_resolution is not None and not comparison["passed"]:
+        write_report(output/"controls-skipped.json",{"reason":"512-square resolution gate failed"})
         return
     point=points[comparison["fine_ranking"][0]]
     # Test domain extent at equal angular pixel spacing, and integration
     # tolerance separately. No fitting or changing parameters in either.
     for label,numerics in (
-        ("fov",replace(n,size=320,fov_m=30.)),
-        ("tolerance",replace(n,size=256,rtol=n.rtol/10,atol=n.atol/10))):
+        ("fov",replace(n,size=size*5//4,fov_m=30.)),
+        ("tolerance",replace(n,size=size,rtol=n.rtol/10,atol=n.atol/10))):
         tested=build(numerics)
         result=refinement_check(fine,tested,[point],max_objective_delta=MAX_OBJECTIVE_DELTA)
         write_report(output/f"{label}.json",{"comparison":result,**tested.report()})
@@ -117,15 +165,16 @@ def main(argv=None):
     parser.add_argument("--prepare",type=Path)
     parser.add_argument("--training",type=Path)
     parser.add_argument("--output",type=Path)
+    parser.add_argument("--prior-resolution",type=Path)
     args=parser.parse_args(argv)
     if args.prepare:
-        if args.training or args.output:
+        if args.training or args.output or args.prior_resolution:
             parser.error("prepare and convergence are separate commands")
         print(prepare(args.artifact,args.experiment,args.revision,args.prepare))
     else:
         if not args.training or not args.output:
             parser.error("training directory and new output directory required")
-        run(args.artifact,args.experiment,args.revision,args.training,args.output)
+        run(args.artifact,args.experiment,args.revision,args.training,args.output,args.prior_resolution)
     return 0
 
 
