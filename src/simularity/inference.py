@@ -266,8 +266,8 @@ def _optimize(problem, initial, *, fixed=None, max_evaluations=200, method="Powe
 
 def fit_multistart(problem: FitProblem, starts: Sequence[Mapping[str,float]], *,
                    seed: int, random_starts: int=0, max_evaluations: int=200,
-                   method="Powell"):
-    """Explicit and seeded random starts with every invalid/unfinished attempt saved."""
+                   method="Powell", fixed: Mapping[str,float] | None=None):
+    """Explicit and seeded random starts with optional fixed physical coordinates."""
     if not isinstance(random_starts,int) or random_starts<0:
         raise ValueError("random starts must be nonnegative")
     rng=np.random.default_rng(seed)
@@ -277,13 +277,18 @@ def fit_multistart(problem: FitProblem, starts: Sequence[Mapping[str,float]], *,
         raise ValueError("at least one starting point required")
     # Validate all inputs before any costly evaluation.
     for p in plans: problem.encode(p)
+    fixed=dict(fixed or {})
+    for name,value in fixed.items():
+        parameter=next((p for p in problem.parameters if p.name==name),None)
+        if parameter is None: raise ValueError("unknown fixed parameter")
+        parameter.encode(value)
     started=time.perf_counter()
-    attempts=[{"start":p,**_optimize(problem,p,max_evaluations=max_evaluations,method=method)}
+    attempts=[{"start":{**p,**fixed},**_optimize(problem,p,fixed=fixed,max_evaluations=max_evaluations,method=method)}
               for p in plans]
-    admitted=[i for i,a in enumerate(attempts) if a["trial"] is not None]
+    admitted=[i for i,a in enumerate(attempts) if a["trial"] is not None and a["trial"]["valid"]]
     best=min(admitted,key=lambda i:attempts[i]["trial"]["objective"]) if admitted else None
     return {"seed":seed,"method":method,"max_evaluations_per_start":max_evaluations,
-            "attempts":attempts,"best_index":best,"wall_seconds":time.perf_counter()-started,
+            "attempts":attempts,"best_index":best,"fixed":fixed,"wall_seconds":time.perf_counter()-started,
             **problem.report()}
 
 
@@ -309,7 +314,8 @@ def profile_objective(problem: FitProblem, *, name: str, grid: Sequence[float],
         attempt=_optimize(problem,best_parameters,fixed={name:value},
                           max_evaluations=max_evaluations,method=method)
         rows.append({"value":value,**attempt,"delta_objective":
-                    None if attempt["trial"] is None else attempt["trial"]["objective"]-base.objective})
+                    None if attempt["trial"] is None or not attempt["trial"]["valid"]
+                    else attempt["trial"]["objective"]-base.objective})
     return {"parameter":name,"unit":parameter.unit,"reference":asdict(base),"points":rows,
             "method":method,"max_evaluations_per_point":max_evaluations,
             "manifest_sha256":digest(problem.manifest)}

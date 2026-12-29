@@ -168,3 +168,19 @@ def test_refinement_check_fails_when_numerical_bias_exceeds_budget():
     assert result["rows"][0]["objective_delta"]==pytest.approx(-.04)
     with pytest.raises(ValueError):
         refinement_check(a,a,rows,max_objective_delta=.01)
+
+
+def test_invalid_fixed_profile_is_preserved_without_delta():
+    p=(Parameter("a","1",0.,2.),)
+    def obj(x):
+        if x["a"]<.5: raise InvalidModelError("cold domain")
+        return DataScore((x["a"]-1.)**2)
+    problem=FitProblem(p,MODEL,[TRAIN],{},obj)
+    profile=profile_objective(problem,name="a",grid=[.1,1.],best_parameters={"a":1.})
+    bad,good=profile["points"]
+    assert not bad["trial"]["valid"] and bad["trial"]["reason"]=="cold domain"
+    assert bad["delta_objective"] is None and good["delta_objective"]==0.
+    result=fit_multistart(problem,[{"a":1.}],seed=0,fixed={"a":.1})
+    assert result["best_index"] is None and not result["attempts"][0]["trial"]["valid"]
+    result=fit_multistart(problem,[{"a":.1}],seed=0,fixed={"a":1.})
+    assert result["best_index"]==0 and result["attempts"][0]["trial"]["objective"]==0.
