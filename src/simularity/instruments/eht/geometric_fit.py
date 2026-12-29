@@ -62,9 +62,13 @@ def fit_geometric_control(likelihoods, *, starts=(0., math.pi/2, math.pi, -math.
     for start in starts:
         angle=(start+np.pi)%(2*np.pi)-np.pi
         x0=[math.log(.5),1.,.7,.35,angle]+[0.]*len(gain_keys)
+        # Central differences reduce the first-order gradient bias near a
+        # stationary point. SciPy switches to one-sided 3-point stencils
+        # at active bounds; the objective and convergence gates are unchanged.
         result=minimize(lambda x:evaluate(x)[0]/norm,x0,method="L-BFGS-B",
-                        bounds=bounds,options={"maxiter":maxiter,"ftol":1e-10,
-                                              "gtol":1e-5,"eps":1e-5})
+                        jac="3-point",bounds=bounds,
+                        options={"maxiter":maxiter,"ftol":1e-10,
+                                 "gtol":1e-5,"maxls":40})
         total,params,gains,details=evaluate(result.x)
         attempts.append(dict(start_pa_rad=float(angle),success=bool(result.success),
                              message=str(result.message),iterations=int(result.nit),
