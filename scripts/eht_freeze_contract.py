@@ -110,7 +110,7 @@ def freeze_geometry(report_paths,*,label,source_revision,source_digest,notes):
 
 def freeze_baseline(fields, report_path, *, label, source_revision, source_digest,
                     fractional_systematic):
-    """Freeze the previously reproduced M7 *static* 230 GHz comparison image.
+    """Freeze the previously reproduced *static* 230 GHz comparison image.
 
     The report is #225's corrected 512-square rerun, not the historical
     orientation-bugged result. No observed visibility or heldout product is
