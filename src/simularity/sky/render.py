@@ -201,7 +201,8 @@ def render_traced_sky(
     compare these against independent references and successive refinements.
     A positive image_root_ray_budget additionally verifies selected image
     roots by actual rays and centered local Jacobians. The separate budget
-    is reserved up front, ordered by an estimated flux-variation proxy.
+    is reserved in bounded batches, ordered by an estimated flux-variation
+    proxy; unused completed-batch reservation is returned to the budget.
     Unattempted images retain the geometric approximation; attempted
     failures are omitted and explicitly reported, never called verified.
     Verified image records include continuous pixel-edge x/y coordinates,
