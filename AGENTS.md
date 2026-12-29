@@ -28,8 +28,12 @@ python3 -m pytest
 
 # Verify the bundled engine snapshot before rebuilding:
 python3 scripts/vendor_grite.py --verify
-# Native engine CTest and optional independent reference parity run in GRITE,
-# not as a second maintained solver inside this repository.
+# Run canonical pinned native CTest without a second maintained solver:
+cmake -S vendor/grite -B build/grite-ctest -DCMAKE_BUILD_TYPE=Release
+cmake --build build/grite-ctest --config Release --parallel 2
+ctest --test-dir build/grite-ctest -C Release --output-on-failure --no-tests=error
+# Required CI also checks out GRITE's exact pinned independent reference and
+# runs its canonical parity suite against the installed application binary.
 
 # Wheel build and smoke test (install into a scratch venv first):
 python3 -m pip wheel . -w dist/ --no-deps
@@ -45,7 +49,7 @@ python3 scripts/repo_hygiene.py
 - Ingoing Kerr–Schild sign conventions; geometric units G = c = 1
   internally. Convert at physical-unit boundaries only, with explicit
   r_g = GM/c^2.
-- Pure refactors never change physics results. GRITE owns numerical algorithms, native CTest and independent reference parity. Simularity verifies application integration against the reviewed, immutable compiled engine; it owns instrument and archive tests. Never route a failed native request to an independent reference solver.
+- Pure refactors never change physics results. GRITE owns numerical algorithms, native CTest and independent reference parity. Simularity requires the pinned native CTest suite on all three platforms and the independent canonical reference suite against the installed application binary, plus explicit adapter parity for worldlines and volumetric transfer. It owns instrument and archive tests. Never route a failed native request to an independent reference solver.
 - Never silently lower a resolution, tolerance, or validation gate to
   make a run finish faster. If a spec omits a production resolution,
   ask or fail loud — do not default to a thumbnail.
@@ -93,6 +97,6 @@ python3 scripts/repo_hygiene.py
 
 - `Hygiene` (`ci.yml`): `scripts/repo_hygiene.py` — top-level `m[0-9]+/`
   dirs, tracked `*.npz`, undersized `renders/` PNGs.
-- `Tests` (`ci.yml`): installed application, pinned source verification, `python3 -m pytest` on Linux and Windows. Standalone CTest and reference parity remain GRITE requirements.
+- `Tests` (`ci.yml`): installed application and `python3 -m pytest` on Linux and Windows, exact pinned native CTest/installed consumer on Linux, Windows and macOS, and the independent GRITE reference parity job against the installed application binary. The reference checkout is CI-only, not a runtime dependency.
 - `Build wheels on <os>` (`wheels.yml`): cibuildwheel matrix running
   `scripts/wheel_smoke.py` as the wheel test command.

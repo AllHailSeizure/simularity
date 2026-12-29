@@ -78,7 +78,7 @@ print(bridge.r_g_cm, vis)
 
 ## Engine and observatory separation
 
-GRITE is independently buildable as a standalone C++ library and command-line application. Simularity distributes a pinned source snapshot and compiled Python bridge; it does not import the standalone project's independent Python reference solver. GRITE owns its native unit tests, known-answer physics checks, and optional Python reference/benchmark suite under `validation/python`. These are development tools, not runtime dependencies on either project.
+GRITE is independently buildable as a standalone C++ library and command-line application. Simularity distributes a pinned source snapshot and compiled Python bridge; it does not import the standalone project's independent Python reference solver at runtime. GRITE owns its native unit tests, known-answer physics checks, and optional Python reference/benchmark suite under `validation/python`. These are development tools, not runtime dependencies on either project.
 
 Simularity owns observational inputs, instrument response, physical units, archives and sequences, visualization, and comparisons to measured data. Individual application outputs record their compiled GRITE version, revision and binary fingerprint. Older reference-produced archives remain readable; a GRITE retrace of one is explicitly unverified rather than being presented as the same calculation.
 
@@ -86,7 +86,7 @@ The old `backend="python"` simulation option and in-application reference verifi
 
 ## Validation
 
-From a checkout, run `python -m pytest` for Simularity's offline observatory and integration controls. Verify the immutable engine source with `python scripts/vendor_grite.py --verify`; engine-specific numerical verification runs independently in GRITE. An installed-wheel smoke test checks native provenance, basic camera/transfer execution, and X-ray/VLBI instrument interfaces. Historical frames are in [`renders/`](https://github.com/AllHailSeizure/simularity/tree/master/renders); historical reports are in [`reports/`](https://github.com/AllHailSeizure/simularity/tree/master/reports).
+From a checkout, run `python -m pytest` for Simularity's offline observatory and integration controls. Verify the immutable engine source with `python scripts/vendor_grite.py --verify`; GRITE owns the engine-specific numerical verification. Required Simularity CI reruns the pinned native CTest and standalone consumer tests across three platforms, checks the installed application adapter against the independently checked out GRITE reference, and runs GRITE's full canonical parity suite against the exact installed native binary. No reference solver is shipped in the wheel. An installed-wheel smoke test checks native provenance, basic camera/transfer execution, and X-ray/VLBI instrument interfaces. Historical frames are in [`renders/`](https://github.com/AllHailSeizure/simularity/tree/master/renders); historical reports are in [`reports/`](https://github.com/AllHailSeizure/simularity/tree/master/reports).
 
 ## Acknowledgments
 
