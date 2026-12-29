@@ -57,6 +57,13 @@ def _render(dump,physical,config):
     except (ValueError,RuntimeError) as exc:
         if "unsupported cold thermal synchrotron regime" in str(exc):
             raise InvalidModelError(str(exc)) from exc
+        if isinstance(exc,RuntimeError) and str(exc)=="optical-depth cutoff cannot be resolved":
+            # Explicit engine-reported numerical failure, not a physical
+            # exclusion. Reject the whole candidate; never drop a ray or
+            # snapshot, alter tolerances, or fall back to another solver.
+            snapshot=config.get("snapshot", {})
+            raise InvalidModelError(
+                f"numerical failure: {exc}; snapshot={snapshot.get('sha256','unknown')}") from exc
         raise
     calibrated=calibrate_transfer_image(image,r_g_cm=r_g,distance_cm=M87_DISTANCE_CM,
                                          geometric_mass=1.,mass_msun=mass)
