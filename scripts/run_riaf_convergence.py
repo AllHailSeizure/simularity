@@ -83,7 +83,18 @@ def followup_point(control, refinement_sha, original, fine_manifest, points, dig
     return points[ranking[0]],rows[ranking[0]]["fine"]["objective"]
 
 
-def run(artifact,experiment,revision,training,output,prior_resolution=None):
+def followup_chain(first_raw, second_raw, refinement_sha, original, manifest256,
+                   manifest512, points, digest):
+    """Verify that the 512-square point is the one selected at 256 square."""
+    first=json.loads(first_raw)
+    second=json.loads(second_raw)
+    point,_=followup_point(first,refinement_sha,original,manifest256,points,digest)
+    if second.get("previous_resolution_sha256") != hashlib.sha256(first_raw).hexdigest():
+        raise ValueError("512-square control does not identify its 256-square predecessor")
+    return followup_point(second,refinement_sha,manifest256,manifest512,[point],digest)
+
+
+def run(artifact,experiment,revision,training,output,prior_resolution=None,second_resolution=None):
     from simularity.inference import digest,refinement_check,write_report
     from simularity.bl.geodesic.render_identity import code_identity
     from simularity.ks.backend import native_engine_provenance
@@ -118,21 +129,33 @@ def run(artifact,experiment,revision,training,output,prior_resolution=None):
     refinement_sha=hashlib.sha256((Path(artifact)/"refine-unity.json").read_bytes()).hexdigest()
     selection="three distinct best evaluated unity-gain training points"
     provenance={}
+    if second_resolution is not None and prior_resolution is None:
+        raise ValueError("both previous resolution reports are required")
+    size=256
     if prior_resolution is not None:
         raw=Path(prior_resolution).read_bytes()
         control=json.loads(raw)
         old=build(replace(n,size=256))
         point,expected=followup_point(control,refinement_sha,original,old.manifest,points,digest)
+        size=512
+        if second_resolution is not None:
+            first_manifest=old.manifest
+            raw512=Path(second_resolution).read_bytes()
+            old=build(replace(n,size=512))
+            point,expected=followup_chain(raw,raw512,refinement_sha,original,
+                                         first_manifest,old.manifest,points,digest)
+            provenance["initial_resolution_sha256"]=hashlib.sha256(raw).hexdigest()
+            raw=raw512
+            size=1024
         points=[point]
         reproduced=old.physical_trial(point)
         if (not reproduced.valid or reproduced.objective is None
                 or not math.isfinite(reproduced.objective)
                 or abs(reproduced.objective-expected)>1e-6):
-            raise ValueError("prior 256-square objective did not reproduce")
-        selection="best finite 256-square point, held fixed at 512 square"
-        provenance={"previous_resolution_sha256":hashlib.sha256(raw).hexdigest(),
-                    "reproduced_previous_objective":reproduced.objective}
-    size=512 if prior_resolution is not None else 256
+            raise ValueError(f"prior {size//2}-square objective did not reproduce")
+        selection=f"best finite 256-square point, held fixed at {size} square"
+        provenance.update({"previous_resolution_sha256":hashlib.sha256(raw).hexdigest(),
+                           "reproduced_previous_objective":reproduced.objective})
     fine=build(replace(n,size=size))
     comparison=refinement_check(old,fine,points,max_objective_delta=MAX_OBJECTIVE_DELTA)
     write_report(output/"resolution.json",{
@@ -144,7 +167,7 @@ def run(artifact,experiment,revision,training,output,prior_resolution=None):
         write_report(output/"controls-skipped.json",{"reason":f"no valid {size}-square candidate"})
         return
     if prior_resolution is not None and not comparison["passed"]:
-        write_report(output/"controls-skipped.json",{"reason":"512-square resolution gate failed"})
+        write_report(output/"controls-skipped.json",{"reason":f"{size}-square resolution gate failed"})
         return
     point=points[comparison["fine_ranking"][0]]
     # Test domain extent at equal angular pixel spacing, and integration
@@ -166,15 +189,16 @@ def main(argv=None):
     parser.add_argument("--training",type=Path)
     parser.add_argument("--output",type=Path)
     parser.add_argument("--prior-resolution",type=Path)
+    parser.add_argument("--second-resolution",type=Path)
     args=parser.parse_args(argv)
     if args.prepare:
-        if args.training or args.output or args.prior_resolution:
+        if args.training or args.output or args.prior_resolution or args.second_resolution:
             parser.error("prepare and convergence are separate commands")
         print(prepare(args.artifact,args.experiment,args.revision,args.prepare))
     else:
         if not args.training or not args.output:
             parser.error("training directory and new output directory required")
-        run(args.artifact,args.experiment,args.revision,args.training,args.output,args.prior_resolution)
+        run(args.artifact,args.experiment,args.revision,args.training,args.output,args.prior_resolution,args.second_resolution)
     return 0
 
 
