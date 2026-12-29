@@ -7,9 +7,8 @@ in issues, usage docs in `README.md`.
 ## Layout and naming
 
 - Python package: `src/simularity/<domain>/` (`bl`, `ks`, `disc`,
-  `reference`, `xmm`, `transfer`, `instruments`), shipped via
-  `wheel.packages = ["src/simularity"]` in `pyproject.toml`. C++20 core
-  in `cpp/`, Python tests in `tests/`, utilities in `scripts/`.
+  `xmm`, `transfer`, `instruments`), shipped via
+  `wheel.packages = ["src/simularity"]` in `pyproject.toml`. The native engine is an exact, immutable GRITE snapshot in `vendor/grite/` with `PIN.json`. Never edit that snapshot directly: implement engine changes in GRITE, complete review/CI, then use the pin importer against the reviewed full commit. Python application tests are in `tests/`; utilities are in `scripts/`. Independent solver tests belong in GRITE.
 - Never create top-level milestone folders (`m[0-9]+/`). Enforced by the
   `Hygiene` CI job (`scripts/repo_hygiene.py`).
 - Never expose milestone labels (`M1`–`M7`, `m1`–`m7`) in public module
@@ -20,17 +19,21 @@ in issues, usage docs in `README.md`.
 
 ```bash
 # Install deps and rebuild the C++20 pybind11 extension (required after
-# any change under cpp/):
+# any change to the approved GRITE pin):
 python3 -m pip install -r requirements.txt pytest scikit-build-core pybind11
 python3 -m pip install --no-build-isolation -e .
 
 # Python tests: fully offline, no network calls or heavy renders (~2 min).
 python3 -m pytest
 
-# C++ core tests (CTest):
-cmake -S . -B build/ctest -DCMAKE_BUILD_TYPE=Release -DSIMULARITY_BUILD_PYTHON=OFF -DSIMULARITY_BUILD_TESTS=ON
-cmake --build build/ctest --parallel
-ctest --test-dir build/ctest --output-on-failure
+# Verify the bundled engine snapshot before rebuilding:
+python3 scripts/vendor_grite.py --verify
+# Run canonical pinned native CTest without a second maintained solver:
+cmake -S vendor/grite -B build/grite-ctest -DCMAKE_BUILD_TYPE=Release
+cmake --build build/grite-ctest --config Release --parallel 2
+ctest --test-dir build/grite-ctest -C Release --output-on-failure --no-tests=error
+# Required CI also checks out GRITE's exact pinned independent reference and
+# runs its canonical parity suite against the installed application binary.
 
 # Wheel build and smoke test (install into a scratch venv first):
 python3 -m pip wheel . -w dist/ --no-deps
@@ -46,9 +49,7 @@ python3 scripts/repo_hygiene.py
 - Ingoing Kerr–Schild sign conventions; geometric units G = c = 1
   internally. Convert at physical-unit boundaries only, with explicit
   r_g = GM/c^2.
-- Pure refactors never change physics results. C++20 fast paths keep
-  strict parity with the Python/SciPy reference solvers; parity is
-  enforced in `tests/` and CTest, not by inspection.
+- Pure refactors never change physics results. GRITE owns numerical algorithms, native CTest and independent reference parity. Simularity requires the pinned native CTest suite on all three platforms and the independent canonical reference suite against the installed application binary, plus explicit adapter parity for worldlines and volumetric transfer. It owns instrument and archive tests. Never route a failed native request to an independent reference solver.
 - Never silently lower a resolution, tolerance, or validation gate to
   make a run finish faster. If a spec omits a production resolution,
   ask or fail loud — do not default to a thumbnail.
@@ -76,8 +77,7 @@ python3 scripts/repo_hygiene.py
   coordinate merge order when cutting a tagged release.
 - **Never run heavy simulations or multi-frame renders inside a code PR.**
   Code PRs only run fast, offline verification (analytic invariants,
-  Python/C++ parity, small grids) and merge as soon as tests and review
-  pass.
+  engine parity in GRITE, small-grid observatory integration) and merge as soon as exact-current-head review and CI pass.
 - **Separate verification runs from git.** Long physics verification
   simulations run outside code PRs: post quantitative metrics and
   findings on the tracking issue and close verification-only issues
@@ -97,6 +97,6 @@ python3 scripts/repo_hygiene.py
 
 - `Hygiene` (`ci.yml`): `scripts/repo_hygiene.py` — top-level `m[0-9]+/`
   dirs, tracked `*.npz`, undersized `renders/` PNGs.
-- `Tests` (`ci.yml`): editable install, CTest, `python3 -m pytest`.
+- `Tests` (`ci.yml`): installed application and `python3 -m pytest` on Linux and Windows, exact pinned native CTest/installed consumer on Linux, Windows and macOS, and the independent GRITE reference parity job against the installed application binary. The reference checkout is CI-only, not a runtime dependency.
 - `Build wheels on <os>` (`wheels.yml`): cibuildwheel matrix running
   `scripts/wheel_smoke.py` as the wheel test command.
