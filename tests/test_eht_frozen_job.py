@@ -113,3 +113,36 @@ def test_exact_resolution_report_and_trial_bound_to_original(tmp_path,monkeypatc
     old.write_text(old.read_text()+" ")
     with pytest.raises(ValueError,match="provenance mismatch"):
         runner.verify_source(c,tmp_path,artifact,fine)
+
+
+def test_stage_only_exact_frequency_identity_and_verify_cache_payload(tmp_path,monkeypatch):
+    import numpy as np
+    from dataclasses import asdict
+    from types import SimpleNamespace
+    from simularity.inference import ModelIdentity, Parameter
+    from simularity.render_cache import RenderCache
+    from simularity.instruments.eht import catalog
+    # Use the genuine identity format and genuine cache writer; no real data.
+    identity=ModelIdentity("analytic-riaf-north-toroidal","a"*40,"b"*40)
+    parameters=(Parameter("spin","dimensionless",-.94,.94),)
+    values={"spin":.5}
+    config={"frequency_hz":227.0707e9,"size":128}
+    report=tmp_path/"candidate"/"results"/"resolution.json"
+    report.parent.mkdir(parents=True)
+    report.write_text("{}")
+    source=report.parent.parent/"previous"/"cache"
+    make=RenderCache(source,identity,parameters,config,lambda p,c:{"intensity":np.array([1.,2.])})
+    _,key=make.get(values)
+    wrong=RenderCache(source,identity,parameters,{**config,"frequency_hz":227.071e9},
+                     lambda p,c:{"intensity":np.array([3.,4.])})
+    _,wrongkey=wrong.get(values)
+    c={"model_kind":"riaf","training_manifest":{"model":asdict(identity),"parameters":[asdict(p) for p in parameters],
+       "configuration":{"render_configurations":{"training":config}}},"selected_trial":{"parameters":values}}
+    monkeypatch.setattr(catalog,"products",lambda role:[SimpleNamespace(frequency_ghz=227.0707)])
+    output=tmp_path/"output"
+    staged=runner.stage_locked_fields(c,report,"validation",output)
+    assert set(staged)=={key["key"]} and wrongkey["key"] not in staged
+    assert staged[key["key"]]==runner.sha(source/(key["key"]+".npz"))
+    restored=RenderCache(output/"cache",identity,parameters,config,None)
+    arrays,hit=restored.get(values)
+    assert hit["hit"] and arrays["intensity"].tolist()==[1.,2.]

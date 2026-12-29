@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 
 from run_eht_training_job import EXPERIMENTS, _fetch_snapshot
 
@@ -127,6 +128,48 @@ def verify_source(c, artifact, manifest, candidate_report=None):
         _verify_runtime(locked, list(locked["configuration"]["render_configurations"].values()))
 
 
+def stage_locked_fields(c, candidate_report, role, output):
+    """Copy only the exact model/configuration/frequency cache entries.
+
+    A resolution artifact contains all training renders, but a validation
+    role may share the same physical observing frequency. Reuse the already
+    computed fields, never the training scores or visibility predictions.
+    RenderCache.get validates the complete identity and array digests before
+    scoring; absent entries are calculated normally at the exact frequency.
+    """
+    from simularity.inference import ModelIdentity, Parameter, digest
+    from simularity.render_cache import RenderCache
+    from simularity.instruments.eht.catalog import products
+    if candidate_report is None or c["model_kind"] not in ("riaf","grmhd"):
+        return {}
+    manifest=c["training_manifest"]
+    identity=ModelIdentity(**manifest["model"])
+    parameters=tuple(Parameter(**p) for p in manifest["parameters"])
+    values=c["selected_trial"]["parameters"]
+    configurations=manifest["configuration"]["render_configurations"]
+    if c["model_kind"]=="riaf":
+        bases=[next(iter(configurations.values()))]
+    else:
+        bases=[configurations[f"{i}:0"] for i in range(len(manifest["configuration"]["snapshots"]))]
+    original=Path(candidate_report).parent.parent/"previous"/"cache"
+    cache=Path(output)/"cache"
+    copied={}
+    for product in products(role=role):
+        for base in bases:
+            config={**base,"frequency_hz":product.frequency_ghz*1e9}
+            contract=RenderCache(cache,identity,parameters,config,None)
+            key=digest(contract.identity(values))
+            source=original/(key+".npz")
+            if source.is_file() and key not in copied:
+                cache.mkdir(parents=True,exist_ok=True)
+                destination=cache/source.name
+                if destination.exists():
+                    raise FileExistsError(destination)
+                shutil.copyfile(source,destination)
+                copied[key]=sha(destination)
+    return copied
+
+
 def run(artifact, experiment, revision, output, candidate, candidate_set, role, final, candidate_report=None):
     from eht_freeze_contract import score_receipt
     from simularity.inference import InvalidModelError, write_report
@@ -138,6 +181,9 @@ def run(artifact, experiment, revision, output, candidate, candidate_set, role, 
     c = verify_set(candidate, candidate_set, role, final)
     manifest = prepare(artifact, experiment, revision, output / "requirements-locked.txt")
     verify_source(c, artifact, manifest, candidate_report)
+    staged=stage_locked_fields(c,candidate_report,role,output)
+    write_report(output/"staged-fields.json",{"source_resolution_sha256":sha(candidate_report) if candidate_report else None,
+                                              "copied_sha256":staged})
     # No downloads of unseen data until the pre-validation set, current
     # candidate, final selection (if required), and runtime are verified.
     snapshots = None
