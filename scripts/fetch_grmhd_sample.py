@@ -8,9 +8,9 @@ Usage::
 
     python3 scripts/fetch_grmhd_sample.py [--output-dir data/grmhd]
 
-The archive publishes an MD5 checksum. After the MD5 and file size match,
-the fetcher records the SHA-256 of the verified bytes in a provenance
-sidecar and checks that digest on later runs.
+The archive publishes an MD5 checksum. The fetcher verifies that MD5,
+file size and the pinned SHA-256, then writes a provenance sidecar. A
+local sidecar cannot replace the original-archive pin.
 """
 
 from __future__ import annotations
@@ -35,16 +35,8 @@ def fetch_sample(output_dir: Path, *, force: bool = False) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     target = output_dir / provenance.FILENAME
     sidecar = output_dir / (provenance.FILENAME + ".provenance.json")
-    expected_sha256 = provenance.SHA256 or None
-    if sidecar.exists():
-        try:
-            recorded = json.loads(sidecar.read_text()).get("sha256") or None
-        except json.JSONDecodeError:
-            recorded = None
-        if recorded:
-            expected_sha256 = recorded
     if target.exists() and not force:
-        if provenance.verify_sample(target, sha256=expected_sha256):
+        if provenance.verify_sample(target):
             print(f"  {provenance.FILENAME}: present, checksum OK")
             _write_sidecar(sidecar, target)
             return target
@@ -52,7 +44,7 @@ def fetch_sample(output_dir: Path, *, force: bool = False) -> Path:
     print(f"  {provenance.FILENAME}: downloading {provenance.DOWNLOAD_URL}")
     payload = _download(provenance.DOWNLOAD_URL)
     target.write_bytes(payload)
-    if not provenance.verify_sample(target, sha256=expected_sha256):
+    if not provenance.verify_sample(target):
         target.unlink()
         raise RuntimeError(
             f"{provenance.FILENAME}: checksum or size mismatch after download; "
