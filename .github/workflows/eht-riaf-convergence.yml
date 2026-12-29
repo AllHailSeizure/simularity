@@ -12,6 +12,15 @@ on:
         required: true
         default: "1"
         type: string
+      prior_convergence_run:
+        description: "Optional 128-to-256 convergence run ID; refine best fixed point to 512"
+        required: false
+        type: string
+      prior_convergence_attempt:
+        description: "Prior convergence artifact attempt"
+        required: false
+        default: "1"
+        type: string
       source_revision:
         description: "Exact full source SHA of the training runtime"
         required: true
@@ -28,7 +37,7 @@ concurrency:
 jobs:
   convergence:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -56,6 +65,13 @@ jobs:
           path: data/convergence/previous
           run-id: ${{ inputs.training_run }}
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: inputs.prior_convergence_run != ''
+        with:
+          name: eht-convergence-${{ matrix.experiment }}-${{ inputs.prior_convergence_attempt }}
+          path: data/convergence/prior-control
+          run-id: ${{ inputs.prior_convergence_run }}
+          github-token: ${{ github.token }}
       - name: Restore exact training runtime
         shell: bash
         run: |
@@ -70,12 +86,18 @@ jobs:
             > data/convergence/results/training-inventory.json
       - name: Run fixed-candidate resolution, FOV and tolerance controls
         shell: bash
+        env:
+          PRIOR_CONVERGENCE_RUN: ${{ inputs.prior_convergence_run }}
         run: |
           set -o pipefail
-          timeout --kill-after=30s 105m python -u scripts/run_riaf_convergence.py \
+          extra=()
+          if [[ -n "$PRIOR_CONVERGENCE_RUN" ]]; then
+            extra=(--prior-resolution data/convergence/prior-control/results/resolution.json)
+          fi
+          timeout --kill-after=30s 160m python -u scripts/run_riaf_convergence.py \
             --artifact data/convergence/previous --experiment "$EXPERIMENT" \
             --revision "$SOURCE_REVISION" --training data/convergence/training \
-            --output data/convergence/results 2>&1 | tee data/convergence/results/run.log
+            --output data/convergence/results "${extra[@]}" 2>&1 | tee data/convergence/results/run.log
       - name: Preserve numerical reports and raw arrays
         if: always()
         uses: actions/upload-artifact@v4
