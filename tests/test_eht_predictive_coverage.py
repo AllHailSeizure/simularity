@@ -46,7 +46,7 @@ def test_closure_uniform_and_nonzero_complex_phase_noise():
         sigma=np.hypot(like.sigma[like.triangle_indices],like.fractional_systematic*np.abs(chosen))
         observations=chosen+sigma*(rng.normal(size=chosen.shape)+1j*rng.normal(size=chosen.shape))
         like.phase=np.angle(observations).reshape(-1)
-        rank,_=coverage.closure_radial_rank(like,model,rng,draws=4096)
+        rank,_=coverage.closure_radial_rank(like,model,rng,indices=like.triangle_indices,signs=like.triangle_signs,draws=4096)
         assert abs(coverage.summarize_pit(rank,radial=True)["coverage"]["0.9"]["fraction"]-.9)<.05
 
 
@@ -61,3 +61,21 @@ def test_untrusted_probability_and_rejected_score_do_not_claim_coverage(tmp_path
         coverage.run(candidate,score,tmp_path/"absent.npz",tmp_path/"observations")
     with pytest.raises(ValueError,match="invalid predictive ranks"):
         coverage.summarize_pit([np.nan])
+
+
+def test_coverage_triangle_selection_independent_of_amplitude_on_competing_graph():
+    from types import SimpleNamespace
+    from itertools import combinations
+    stations="ABCD"
+    edges=list(combinations(stations,2))
+    records=[SimpleNamespace(station_1=a,station_2=b,time_utc=0,mjd_anchor=None,amplitude_jy=1.)
+             for a,b in edges]
+    include=np.ones(len(records),bool)
+    ids,signs=coverage.coverage_triangles(records,include)
+    # ABC chosen by IDs regardless of competing ABD/ACD/BCD SNR.
+    assert ids.tolist()==[[0,3,1]] and signs.tolist()==[[1.,1.,-1.]]
+    for i,r in enumerate(records):
+        r.amplitude_jy=100. if "D" in (r.station_1,r.station_2) else .01
+    other,other_signs=coverage.coverage_triangles(records,include)
+    np.testing.assert_array_equal(other,ids)
+    np.testing.assert_array_equal(other_signs,signs)
