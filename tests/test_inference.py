@@ -184,3 +184,17 @@ def test_invalid_fixed_profile_is_preserved_without_delta():
     assert result["best_index"] is None and not result["attempts"][0]["trial"]["valid"]
     result=fit_multistart(problem,[{"a":.1}],seed=0,fixed={"a":1.})
     assert result["best_index"]==0 and result["attempts"][0]["trial"]["objective"]==0.
+
+
+def test_invalid_start_does_not_abort_multistart_lbfgsb():
+    p=(Parameter("x","1",0.,1.),)
+    def objective(v):
+        if v["x"]<.5: raise InvalidModelError("domain")
+        return DataScore((v["x"]-.7)**2)
+    problem=FitProblem(p,MODEL,[TRAIN],{},objective)
+    result=fit_multistart(problem,[{"x":.1},{"x":.9},{"x":.65}],seed=0,method="L-BFGS-B",max_evaluations=90)
+    assert not result["attempts"][0]["success"]
+    assert result["attempts"][0]["trial"]["reason"]=="domain"
+    assert len(result["attempts"])==3
+    assert result["best_index"] in (1,2)
+    assert result["attempts"][result["best_index"]]["trial"]["parameters"]["x"]==pytest.approx(.7,abs=1e-4)
