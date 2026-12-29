@@ -100,8 +100,10 @@ def refine_image_roots(trace,scale,seeds,*,ray_budget,residual_tol=1e-8,
                        jacobian_rtol=.005,max_iterations=8):
     """Verify selected image roots; return results/failures/actual ray work.
 
-    A worst-case per-root reservation bounds total additional calls
+    A worst-case per-root reservation bounds each batch
     (five samples per Newton iteration and eight final derivative samples).
+    Unused reservation from finished roots is returned to the budget, so
+    later seeds are attempted without increasing the hard ray limit.
     The budget conservatively counts distinct requested samples in each
     batch, even when the trace callback can reuse a cached ray.
     Seeds are ordered by estimated importance, never by an invented
@@ -120,8 +122,33 @@ def refine_image_roots(trace,scale,seeds,*,ray_budget,residual_tol=1e-8,
             raise ValueError(f"{name} must be positive and finite")
     reservation=5*max_iterations+8
     ordered=sorted(seeds,key=lambda seed:(-seed.priority,seed.key))
-    chosen=ordered[:ray_budget//reservation]
-    failures={seed.key:"budget" for seed in ordered[len(chosen):]}
+    if len({seed.key for seed in ordered})!=len(ordered):
+        raise ValueError("image seeds must have distinct keys")
+    results={}
+    failures={}
+    count=0
+    next_seed=0
+    while next_seed<len(ordered):
+        remaining=ray_budget-count
+        batch_size=min(len(ordered)-next_seed,remaining//reservation)
+        if batch_size==0:
+            break
+        chosen=ordered[next_seed:next_seed+batch_size]
+        verified,rejected,used=_refine_image_batch(
+            trace,scale,chosen,ray_budget=remaining,residual_tol=residual_tol,
+            jacobian_rtol=jacobian_rtol,max_iterations=max_iterations)
+        results.update(verified)
+        failures.update(rejected)
+        count+=used
+        next_seed+=batch_size
+    failures.update({seed.key:"budget" for seed in ordered[next_seed:]})
+    return results,failures,count
+
+
+def _refine_image_batch(trace,scale,chosen,*,ray_budget,residual_tol,
+                        jacobian_rtol,max_iterations):
+    """Execute a single fully reserved batch; only actual requests are charged."""
+    failures={}
     active={seed.key:seed for seed in chosen}
     positions={seed.key:np.array(seed.position,float) for seed in chosen}
     axes={seed.key:_axes(seed.target) for seed in chosen}

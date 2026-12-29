@@ -1,0 +1,81 @@
+name: M9 matched sky root controls
+
+on:
+  workflow_dispatch:
+    inputs:
+      size:
+        required: true
+        type: choice
+        options:
+          - "128"
+          - "256"
+
+permissions:
+  contents: read
+
+jobs:
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        scene: [static, boost]
+        runtime: [reference, candidate]
+    env:
+      SIZE: ${{ inputs.size }}
+      SCENE: ${{ matrix.scene }}
+      RUNTIME: ${{ matrix.runtime }}
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      # The exact pre-change source, including the same bundled GRITE pin.
+      BASE_REVISION: "119eee81568242e31f3e0dd77a558ec03802e4f4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/checkout@v4
+        if: matrix.runtime == 'reference'
+        with:
+          ref: 119eee81568242e31f3e0dd77a558ec03802e4f4
+          path: reference-runtime
+          persist-credentials: false
+      - name: Build exact runtime
+        shell: bash
+        run: |
+          mkdir -p data/m9/results data/m9/wheel
+          runtime=.
+          revision=$(git rev-parse HEAD)
+          if [[ "$RUNTIME" == "reference" ]]; then
+            runtime=reference-runtime
+            revision=$(git -C "$runtime" rev-parse HEAD)
+            test "$revision" = "$BASE_REVISION"
+          fi
+          printf '%s\n' "$revision" > data/m9/results/revision.txt
+          python -m pip install -r "$runtime/requirements.txt" scikit-build-core pybind11
+          python -m pip wheel --no-deps --no-build-isolation "$runtime" -w data/m9/wheel
+          sha256sum data/m9/wheel/*.whl > data/m9/results/wheel-sha256.txt
+          python -m pip install --no-deps data/m9/wheel/*.whl
+          python -m pip freeze > data/m9/results/runtime-versions.txt
+      - name: Fetch exact verification assets (not uploaded)
+        shell: bash
+        run: |
+          python scripts/fetch_hipparcos.py --output-dir data/m9/assets
+          python scripts/fetch_milkyway.py --output-dir data/m9/assets
+      - name: Run one matched finite-camera case
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout --kill-after=30s 45m python -u scripts/run_m9_sky_control.py \
+            --directory data/m9/assets --output data/m9/results --scene "$SCENE" --size "$SIZE" \
+            --revision "$(cat data/m9/results/revision.txt)" 2>&1 | tee data/m9/results/run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m9-${{ inputs.size }}-${{ matrix.scene }}-${{ matrix.runtime }}-${{ github.run_attempt }}
+          path: data/m9/results/
+          retention-days: 30
+          if-no-files-found: error
