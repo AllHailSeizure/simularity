@@ -1,0 +1,88 @@
+name: EHT KHARMA numerical convergence
+
+on:
+  workflow_dispatch:
+    inputs:
+      experiment:
+        description: "Completed physical ensemble"
+        required: true
+        type: choice
+        options:
+          - MAD-094
+          - MAD-05
+          - SANE-094
+      training_run:
+        description: "EHT training workflow run ID"
+        required: true
+        type: string
+      training_attempt:
+        description: "Training run attempt for the artifact"
+        required: true
+        default: "1"
+        type: string
+      source_revision:
+        description: "Exact full source SHA of the training runtime"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: eht-kharma-convergence-${{ inputs.experiment }}
+  cancel-in-progress: false
+
+jobs:
+  convergence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      EXPERIMENT: ${{ inputs.experiment }}
+      SOURCE_REVISION: ${{ inputs.source_revision }}
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: eht-training-${{ inputs.experiment }}-${{ inputs.training_attempt }}
+          path: data/convergence/previous
+          run-id: ${{ inputs.training_run }}
+          github-token: ${{ github.token }}
+      - name: Restore exact training runtime
+        shell: bash
+        run: |
+          mkdir -p data/convergence/results
+          python scripts/run_grmhd_convergence.py --artifact data/convergence/previous \
+            --experiment "$EXPERIMENT" --revision "$SOURCE_REVISION" \
+            --prepare data/convergence/results/requirements-locked.txt
+          python -m pip install -r data/convergence/results/requirements-locked.txt
+          python -m pip install --no-deps data/convergence/previous/wheel/*.whl
+          python -m pip freeze > data/convergence/results/runtime-versions.txt
+          python scripts/fetch_eht_fitting.py --role train --directory data/convergence/training \
+            > data/convergence/results/training-inventory.json
+      - name: Run matched ensemble numerical controls
+        shell: bash
+        run: |
+          set -o pipefail
+          timeout --kill-after=30s 160m python -u scripts/run_grmhd_convergence.py \
+            --artifact data/convergence/previous --experiment "$EXPERIMENT" \
+            --revision "$SOURCE_REVISION" --training data/convergence/training \
+            --snapshots data/convergence/snapshots --output data/convergence/results 2>&1 | tee data/convergence/results/run.log
+      - name: Preserve exact-runtime numerical reports and render arrays
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eht-kharma-convergence-${{ inputs.experiment }}-${{ github.run_attempt }}
+          path: |
+            data/convergence/results/
+            data/convergence/previous/cache/
+            data/convergence/previous/wheel/
+          retention-days: 30
+          if-no-files-found: error
