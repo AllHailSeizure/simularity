@@ -21,6 +21,15 @@ on:
         required: false
         default: "1"
         type: string
+      second_convergence_run:
+        description: "Optional 256-to-512 run ID; final 1024 control for north toroidal only"
+        required: false
+        type: string
+      second_convergence_attempt:
+        description: "Second convergence artifact attempt"
+        required: false
+        default: "1"
+        type: string
       source_revision:
         description: "Exact full source SHA of the training runtime"
         required: true
@@ -37,16 +46,12 @@ concurrency:
 jobs:
   convergence:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: ${{ inputs.second_convergence_run != '' && 300 || 180 }}
     strategy:
       fail-fast: false
       max-parallel: 4
       matrix:
-        experiment:
-          - riaf-south-toroidal
-          - riaf-north-toroidal
-          - riaf-south-vertical
-          - riaf-south-helical
+        experiment: ${{ fromJSON(inputs.second_convergence_run != '' && '["riaf-north-toroidal"]' || '["riaf-south-toroidal","riaf-north-toroidal","riaf-south-vertical","riaf-south-helical"]') }}
     env:
       EXPERIMENT: ${{ matrix.experiment }}
       SOURCE_REVISION: ${{ inputs.source_revision }}
@@ -72,6 +77,13 @@ jobs:
           path: data/convergence/prior-control
           run-id: ${{ inputs.prior_convergence_run }}
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: inputs.second_convergence_run != ''
+        with:
+          name: eht-convergence-${{ matrix.experiment }}-${{ inputs.second_convergence_attempt }}
+          path: data/convergence/second-control
+          run-id: ${{ inputs.second_convergence_run }}
+          github-token: ${{ github.token }}
       - name: Restore exact training runtime
         shell: bash
         run: |
@@ -88,13 +100,20 @@ jobs:
         shell: bash
         env:
           PRIOR_CONVERGENCE_RUN: ${{ inputs.prior_convergence_run }}
+          SECOND_CONVERGENCE_RUN: ${{ inputs.second_convergence_run }}
         run: |
           set -o pipefail
           extra=()
           if [[ -n "$PRIOR_CONVERGENCE_RUN" ]]; then
             extra=(--prior-resolution data/convergence/prior-control/results/resolution.json)
           fi
-          timeout --kill-after=30s 160m python -u scripts/run_riaf_convergence.py \
+          limit=160m
+          if [[ -n "$SECOND_CONVERGENCE_RUN" ]]; then
+            [[ -n "$PRIOR_CONVERGENCE_RUN" ]] || exit 2
+            extra+=(--second-resolution data/convergence/second-control/results/resolution.json)
+            limit=280m
+          fi
+          timeout --kill-after=30s "$limit" python -u scripts/run_riaf_convergence.py \
             --artifact data/convergence/previous --experiment "$EXPERIMENT" \
             --revision "$SOURCE_REVISION" --training data/convergence/training \
             --output data/convergence/results "${extra[@]}" 2>&1 | tee data/convergence/results/run.log

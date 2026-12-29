@@ -2,7 +2,7 @@ import hashlib
 from copy import deepcopy
 import json
 import pytest
-from scripts.run_riaf_convergence import followup_point,prepare,verified_artifact
+from scripts.run_riaf_convergence import followup_chain,followup_point,prepare,verified_artifact
 
 
 def make_artifact(tmp_path):
@@ -73,4 +73,34 @@ def test_followup_selects_best_fine_point_and_rejects_mismatches():
     wrong=deepcopy(control)
     wrong["comparison"]["rows"][1]["fine"]["objective"]=float("nan")
     with pytest.raises(ValueError,match="ranking"):
+        select(wrong)
+
+def test_1024_chain_verifies_selected_point_and_predecessor():
+    def digest(x):
+        return hashlib.sha256(json.dumps(x,sort_keys=True).encode()).hexdigest()
+    def report(a,b,points,values):
+        return {"source_refinement_sha256":"a"*64,"manifest":b,
+                "manifest_sha256":digest(b),"comparison":{
+                    "coarse_manifest_sha256":digest(a),
+                    "fine_manifest_sha256":digest(b),"max_objective_delta":10.,
+                    "rows":[{"coarse":{"parameters":p},
+                             "fine":{"parameters":p,"valid":True,"objective":v}}
+                            for p,v in zip(points,values)],
+                    "fine_ranking":sorted(range(len(values)),key=values.__getitem__)}}
+    m128,m256,m512=({"size":n} for n in (128,256,512))
+    points=[{"x":1.},{"x":2.}]
+    raw=json.dumps(report(m128,m256,points,[9.,1.])).encode()
+    second=report(m256,m512,[points[1]],[2.])
+    second["previous_resolution_sha256"]=hashlib.sha256(raw).hexdigest()
+    def select(value):
+        return followup_chain(raw,json.dumps(value).encode(),"a"*64,
+                              m128,m256,m512,points,digest)
+    assert select(second)==(points[1],2.)
+    wrong=deepcopy(second)
+    wrong["previous_resolution_sha256"]="b"*64
+    with pytest.raises(ValueError,match="predecessor"):
+        select(wrong)
+    wrong=deepcopy(second)
+    wrong["comparison"]["rows"][0]["fine"]["parameters"]=points[0]
+    with pytest.raises(ValueError,match="candidate"):
         select(wrong)
