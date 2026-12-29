@@ -1,0 +1,129 @@
+name: M8 exact GRMHD benchmark controls
+
+on:
+  workflow_dispatch:
+    inputs:
+      control:
+        required: true
+        type: choice
+        options:
+          - ipole-baseline
+          - ipole-tight
+          - native-tight
+          - parity
+          - matched-128
+          - matched-256
+          - matched-tight
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      CONTROL: ${{ inputs.control }}
+      OMP_NUM_THREADS: "4"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      DUMP: data/m8/assets/sample_dump_SANE_a+0.94_MKS_0900.h5
+      IPOLE_REVISION: "7f7a482cf91125aeeeb9c431485bba680e8941d7"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build installed Simularity runtime
+        id: runtime
+        shell: bash
+        run: |
+          mkdir -p data/m8/results data/m8/wheel
+          git rev-parse HEAD > data/m8/results/revision.txt
+          python scripts/vendor_grite.py --verify
+          pin=$(python -c 'import json; print(json.load(open("vendor/grite/PIN.json"))["commit"])')
+          echo "grite_revision=$pin" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$pin" > data/m8/results/grite-revision.txt
+          python -m pip install -r requirements.txt scikit-build-core pybind11
+          python -m pip wheel --no-deps --no-build-isolation . -w data/m8/wheel
+          sha256sum data/m8/wheel/*.whl > data/m8/results/wheel-sha256.txt
+          python -m pip install --no-deps data/m8/wheel/*.whl
+          python -m pip freeze > data/m8/results/runtime-versions.txt
+          python -c "from simularity.ks.backend import native_engine_provenance; assert native_engine_provenance()['revision'] == '$pin'"
+      - name: Fetch and verify exact public SANE snapshot
+        shell: bash
+        run: |
+          python scripts/fetch_grmhd_sample.py --output-dir data/m8/assets
+          printf '%s  %s\n' "c2d1dfdc8c92320ec77d22953f55c2b5d71b685496f5199c73a1280f20a0d537" "$DUMP" | sha256sum -c -
+          python -c 'import json,os; from simularity.transfer.grmhd.ipole_compare import verify_snapshot; print(json.dumps(verify_snapshot(os.environ["DUMP"]),indent=2))' > data/m8/results/snapshot.json
+      - uses: actions/checkout@v4
+        if: startsWith(inputs.control, 'ipole-') || inputs.control == 'native-tight'
+        with:
+          repository: AFD-Illinois/ipole
+          ref: "7f7a482cf91125aeeeb9c431485bba680e8941d7"
+          path: build/ipole
+          persist-credentials: false
+      - name: Build pinned scalar ipole
+        if: startsWith(inputs.control, 'ipole-') || inputs.control == 'native-tight'
+        shell: bash
+        run: |
+          set -o pipefail
+          test "$(git -C build/ipole rev-parse HEAD)" = "$IPOLE_REVISION"
+          sudo apt-get update -qq
+          sudo apt-get install -y libhdf5-dev libgsl-dev
+          make -C build/ipole -j4 MODEL=iharm 2>&1 | tee data/m8/results/ipole-build.log
+          sha256sum build/ipole/ipole > data/m8/results/ipole-binary-sha256.txt
+          gcc --version > data/m8/results/compiler.txt
+          dpkg-query -W libhdf5-dev libgsl-dev >> data/m8/results/compiler.txt
+      - uses: actions/checkout@v4
+        if: inputs.control == 'parity'
+        with:
+          repository: AllHailSeizure/grite
+          ref: ${{ steps.runtime.outputs.grite_revision }}
+          path: build/grite-reference
+          persist-credentials: false
+      - name: Run exactly one declared verification control
+        shell: bash
+        env:
+          GRITE_REVISION: ${{ steps.runtime.outputs.grite_revision }}
+        run: |
+          set -euo pipefail
+          echo "$CONTROL" > data/m8/results/control.txt
+          case "$CONTROL" in
+            ipole-baseline|ipole-tight|native-tight)
+              eps=0.01; rtol=1e-8; atol=1e-10
+              if [[ "$CONTROL" == "ipole-tight" ]]; then eps=0.005; fi
+              if [[ "$CONTROL" == "native-tight" ]]; then rtol=1e-9; atol=1e-11; fi
+              timeout --kill-after=30s 270m python -u -m simularity.transfer.grmhd.ipole_compare \
+                --dump "$DUMP" --ipole build/ipole/ipole --output-dir data/m8/results/comparison \
+                --size 160 --ipole-eps "$eps" --backend native --workers 4 --rtol "$rtol" --atol "$atol" --tau-cut 25 \
+                2>&1 | tee data/m8/results/run.log
+              ;;
+            parity)
+              test "$(git -C build/grite-reference rev-parse HEAD)" = "$GRITE_REVISION"
+              export PYTHONPATH="$PWD/build/grite-reference/validation/python"
+              timeout --kill-after=30s 270m python -u scripts/run_grmhd_snapshot_parity.py \
+                --dump "$DUMP" --output-dir data/m8/results/parity --reference-revision "$GRITE_REVISION" \
+                2>&1 | tee data/m8/results/run.log
+              ;;
+            matched-128|matched-256|matched-tight)
+              size=128; rtol=1e-8; atol=1e-10
+              if [[ "$CONTROL" != "matched-128" ]]; then size=256; fi
+              if [[ "$CONTROL" == "matched-tight" ]]; then rtol=1e-9; atol=1e-11; fi
+              python scripts/fetch_eht_m87.py --output-dir data/m8/eht
+              timeout --kill-after=30s 260m python -u -m simularity.instruments.eht.matched \
+                --dump "$DUMP" --eht-dir data/m8/eht --output-dir data/m8/results/matched \
+                --size "$size" --backend native --workers 4 --rtol "$rtol" --atol "$atol" --tau-cut 25 \
+                2>&1 | tee data/m8/results/run.log
+              ;;
+            *) exit 2 ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: m8-${{ inputs.control }}-${{ github.run_attempt }}
+          path: data/m8/results/
+          retention-days: 30
+          if-no-files-found: error
