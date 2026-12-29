@@ -230,6 +230,9 @@ def _optimize(problem, initial, *, fixed=None, max_evaluations=200, method="Powe
     if not free:
         return {"success":first.valid,"message":"all parameters fixed","evaluations":1,
                 "trial":asdict(first)}
+    if not first.valid:
+        return {"success":False,"message":"invalid starting point: "+(first.reason or "unknown"),
+                "evaluations":1,"trial":asdict(first)}
     # Keep the best actually evaluated finite point even if the optimizer
     # stops at the boundary or returns a worse/nonfinite last iterate.
     best=first if first.valid else None
@@ -238,11 +241,16 @@ def _optimize(problem, initial, *, fixed=None, max_evaluations=200, method="Powe
     class BudgetExhausted(Exception):
         pass
 
+    class InvalidProposal(Exception):
+        pass
+
     def cost(x):
         nonlocal best,calls
         if calls>=max_evaluations:
             raise BudgetExhausted
         calls+=1
+        if not np.all(np.isfinite(x)) or np.any(x<0) or np.any(x>1):
+            raise InvalidProposal
         t=problem.evaluate(expand(x))
         if t.valid and (best is None or t.objective<best.objective):
             best=t
@@ -259,6 +267,9 @@ def _optimize(problem, initial, *, fixed=None, max_evaluations=200, method="Powe
     except BudgetExhausted:
         success=False
         message="strict evaluation budget exhausted"
+    except InvalidProposal:
+        success=False
+        message="optimizer proposed nonfinite or out-of-bounds coordinates"
     return {"success":success,
             "message":message,"evaluations":calls,
             "trial":asdict(best) if best is not None else None}
