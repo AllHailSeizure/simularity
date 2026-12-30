@@ -231,6 +231,66 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then exe="$exe.exe"; fi
           cmake "-DGRITE_EXE=$exe" "-DGRITE_EXPECTED_REVISION=$revision" -P vendor/grite/tests/cli_smoke.cmake
 
+  portable_experiment:
+    name: Standalone portable experiment (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    env:
+      # This is the independently reviewed run-file CLI revision, not the
+      # bundled solver PIN. Updating either requires separate evidence.
+      GRITE_EXPECTED_REVISION: 0f7491c77728a85e8c15fe89577a50feff47e806
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Checkout Simularity
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout exact standalone run-file engine
+        uses: actions/checkout@v4
+        with:
+          repository: AllHailSeizure/grite
+          ref: ${{ env.GRITE_EXPECTED_REVISION }}
+          path: build/grite-runfile-source
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install offscreen Qt system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1
+      - name: Build independent CLI, with no Python linkage
+        shell: bash
+        run: |
+          test "$(git -C build/grite-runfile-source rev-parse HEAD)" = "$GRITE_EXPECTED_REVISION"
+          cmake -S build/grite-runfile-source -B build/grite-runfile-native -DCMAKE_BUILD_TYPE=Release -DGRITE_BUILD_TESTS=OFF -DGRITE_BUILD_CLI=ON -DGRITE_INSTALL=ON -DGRITE_SOURCE_REVISION="$GRITE_EXPECTED_REVISION" -DCMAKE_DISABLE_FIND_PACKAGE_Python=TRUE -DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE -DCMAKE_DISABLE_FIND_PACKAGE_pybind11=TRUE
+          cmake --build build/grite-runfile-native --config Release --parallel 2
+          cmake --install build/grite-runfile-native --config Release --prefix "$PWD/build/grite-runfile-install"
+          cmake -E rename build/grite-runfile-install build/grite-runfile-relocated
+      - name: Install Simularity as independent wheel
+        run: |
+          python -m pip install -r requirements.txt pytest scikit-build-core pybind11
+          python -m pip install --no-build-isolation ".[ui]"
+      - name: Test independently installed export/import outside checkout
+        shell: bash
+        run: |
+          python scripts/vendor_grite.py --verify
+          exe="$PWD/build/grite-runfile-relocated/bin/grite"
+          if [ "$RUNNER_OS" = "Windows" ]; then exe="$exe.exe"; fi
+          if [ "$RUNNER_OS" = "Windows" ]; then exe="$(cygpath -m "$exe")"; fi
+          export GRITE_EXE="$exe"
+          mkdir -p "$RUNNER_TEMP/portable-roundtrip"
+          cp tests/test_experiments.py tests/test_experiment_qt.py "$RUNNER_TEMP/portable-roundtrip/"
+          cd "$RUNNER_TEMP/portable-roundtrip"
+          python -c "import simularity; from PySide6.QtWidgets import QApplication; from simularity.transfer.backend import native_available; assert native_available(); print(simularity.__file__)"
+          python -m pytest test_experiments.py test_experiment_qt.py -v -rs
+
   tests:
     # Keep the exact required check name used by the master ruleset
     # and the shared automerge workflow. Skipped, cancelled, or failing
@@ -238,7 +298,7 @@ jobs:
     name: Tests
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    needs: [linux_tests, windows_tests, native_package, reference_parity]
+    needs: [linux_tests, windows_tests, native_package, reference_parity, portable_experiment]
     if: ${{ always() }}
     steps:
       - name: Require application suites, native matrix and reference parity to pass
@@ -247,7 +307,8 @@ jobs:
           WINDOWS_RESULT: ${{ needs.windows_tests.result }}
           NATIVE_PACKAGE_RESULT: ${{ needs.native_package.result }}
           REFERENCE_RESULT: ${{ needs.reference_parity.result }}
+          PORTABLE_RESULT: ${{ needs.portable_experiment.result }}
         run: |
           echo "Linux: $LINUX_RESULT; Windows: $WINDOWS_RESULT"
           echo "GRITE native package: $NATIVE_PACKAGE_RESULT"
-          test "$LINUX_RESULT" = success && test "$WINDOWS_RESULT" = success && test "$NATIVE_PACKAGE_RESULT" = success && test "$REFERENCE_RESULT" = success
+          test "$LINUX_RESULT" = success && test "$WINDOWS_RESULT" = success && test "$NATIVE_PACKAGE_RESULT" = success && test "$REFERENCE_RESULT" = success && test "$PORTABLE_RESULT" = success
