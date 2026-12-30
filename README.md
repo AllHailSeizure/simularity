@@ -12,6 +12,10 @@ pip install simularity
 
 Requires Python 3.11 or later. The native GRITE solver is bundled into the wheel; no separate GRITE installation is needed. Source builds verify and compile the exact pinned snapshot in `vendor/grite/PIN.json`, without fetching source at build time. Prebuilt wheels cover CPython 3.11–3.13 on Linux x86_64, macOS, and Windows AMD64. From a checkout, run `pip install -e '.[dev]'`; that build needs a C++20 compiler. XMM-Newton OGIP spectra need `pip install 'simularity[xmm]'`.
 
+## Portable SKIRT experiments (current development checkout)
+
+Simularity can also design a bounded optical/near-IR dusty-galaxy experiment for the independent SKIRT9 engine. From the current source checkout, install `pip install -e '.[skirt,ui]'`, launch `simularity view`, and select **SKIRT experiment designer** to export native `galaxy.ski` and its manifest. On a separately installed SKIRT system, run `skirt -t 2 galaxy.ski`, then import the FITS surface-brightness cube and optional total SED into Simularity. Wavelength planes can be browsed and exported as PNGs. SKIRT and its resource pack are not bundled; there is no engine launcher. The current bounded adapter models primary extinction and scattering, not thermal dust re-emission or observation-level validation. See the [SKIRT experiment guide and quantitative controls](https://github.com/AllHailSeizure/simularity/wiki/M17-SKIRT-dusty-galaxy-experiment-adapter). A compatible manifest is not proof of external execution.
+
 ## Trace a camera
 
 The Cartesian Kerr–Schild solver traces static, ZAMO, circular, infalling, and boosted observers. `backend="python"` is NumPy/SciPy; `backend="cpp"` is the native C++20 engine.
