@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
 import time
@@ -105,7 +104,7 @@ def main():
     revision = subprocess.check_output(["git", "-C", str(arg.source), "rev-parse", "HEAD"], text=True).strip()
     if revision != skirt.SKIRT_REVISION:
         raise ValueError(f"wrong independent SKIRT source revision {revision}")
-    if arg.resource_zip.name != "core-v8.zip":
+    if digest(arg.resource_zip) != "f277a45eceb21de9a64aa4b6ef1a6c56ed7153e114a18cba6b4e4884e6290975":
         raise ValueError("expected separately downloaded Core version 8 archive")
     root = arg.output.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -153,7 +152,9 @@ def main():
         "dust_refinement_bin": coarse_bin <= .15,
         "dust_seed_band": seed_err <= .05,
         "dust_seed_bin": seed_bin <= .15,
-        "crop_eligible_fraction": bool(np.any((crop.aperture_flux_density[crop.total_flux_density > 0] / crop.total_flux_density[crop.total_flux_density > 0]) < .8)),
+        "crop_eligible_fraction": bool(np.any(
+            (crop.aperture_flux_density[crop.total_flux_density * width >= .01 * np.dot(crop.total_flux_density, width)] /
+             crop.total_flux_density[crop.total_flux_density * width >= .01 * np.dot(crop.total_flux_density, width)]) < .8)) ,
         "crop_sed_invariance_band": crop_err <= .05,
         "crop_sed_invariance_bin": crop_bin <= .15,
     }

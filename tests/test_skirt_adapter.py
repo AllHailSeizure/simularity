@@ -93,6 +93,10 @@ def fixture(root, p=None, *, unit=BUNIT, sed_ratio=1.0, flip_wave=False, negativ
         header[f"CRVAL{index}"] = 0.0
         header[f"CDELT{index}"] = step
     header["CUNIT3"] = "micron"
+    header["DISTUNIT"] = "Mpc"
+    header["DISTLUMI"] = header["DISTANGD"] = p["distance"]
+    header["REDSHIFT"] = header["CROTA2"] = header["CROTA3"] = 0.0
+    header["CROTA1"] = p["inclination"]
     wave = wavelengths[::-1] if flip_wave else wavelengths
     table = fits.TableHDU.from_columns([fits.Column(name="GRID_POINTS", format="E16.9", unit="micron", array=wave)])
     table.header["EXTNAME"] = "Z-axis coordinate values"
@@ -100,8 +104,9 @@ def fixture(root, p=None, *, unit=BUNIT, sed_ratio=1.0, flip_wave=False, negativ
     fits.HDUList([fits.PrimaryHDU(values, header=header), table]).writeto(path)
     sed = root / skirt.SED_NAME
     with sed.open("w", encoding="ascii") as h:
+        h.write(f'# SED at inclination {p["inclination"]} deg, azimuth 0 deg, distance {p["distance"]} Mpc\n')
         h.write("# column 1: wavelength; lambda (micron)\n# column 2: total flux; F_lambda (W/m2/micron)\n")
-        np.savetxt(h, np.column_stack((wavelengths, values.sum(axis=(1, 2)) * dx * dy * sed_ratio)), fmt="%.12e")
+        np.savetxt(h, np.column_stack((wavelengths, values.astype(float).sum(axis=(1, 2)) * dx * dy * sed_ratio)), fmt="%.12e")
     return path, sed, values
 
 
@@ -181,3 +186,13 @@ def test_gui_skirt_roundtrip(tmp_path):
     panel.export_png(png)
     assert Image.open(png).size == (4, 3)
     window.close()
+
+def test_reject_unmatched_observer_even_if_same_angular_grid(tmp_path):
+    p = parameters()
+    run = skirt.export_experiment(p, tmp_path / "bundle")
+    path, sed, _ = fixture(tmp_path, parameters(inclination=30.0))
+    with pytest.raises(ValueError, match="axes"):
+        import_cube(path, sed=sed, experiment=run.parent / skirt.META_NAME)
+    sed.write_text(sed.read_text().replace("inclination 30.0", "inclination 75.0"))
+    with pytest.raises(ValueError, match="observer"):
+        import_cube(path, sed=sed)

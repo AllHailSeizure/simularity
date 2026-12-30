@@ -58,12 +58,26 @@ def _axis(header, i, n):
     return _real_array(axis, (n,), "angular pixel centers"), increment
 
 
-def _sed(raw, wavelength):
+def _sed(raw, wavelength, inclination, distance):
     try:
         text = raw.decode("ascii")
     except UnicodeError as exc:
         raise ValueError("SKIRT SED is not ASCII") from exc
     comments = [line.strip() for line in text.splitlines() if line.lstrip().startswith("#")]
+    camera = re.fullmatch(
+        r"# SED at inclination ([^ ]+) deg, azimuth ([^ ]+) deg, distance ([^ ]+) Mpc",
+        comments[0] if comments else "",
+    )
+    if camera is None:
+        raise ValueError("missing native SED observer metadata")
+    try:
+        inc, az, dist = map(float, camera.groups())
+    except ValueError as exc:
+        raise ValueError("invalid native SED observer metadata") from exc
+    # SKIRT's human-readable SED header uses fewer digits than FITS metadata.
+    if not (math.isclose(inc, inclination, rel_tol=5e-5, abs_tol=1e-8)
+            and az == 0 and math.isclose(dist, distance, rel_tol=5e-5)):
+        raise ValueError("SED observer differs from FITS observer")
     columns = [line for line in comments if re.match(r"#\s*column\s+\d+:", line)]
     if (len(columns) != 2 or not re.fullmatch(r"#\s*column 1: wavelength; lambda \(micron\)", columns[0])
             or not re.fullmatch(r"#\s*column 2: total flux; F_lambda \(W/m2/micron\)", columns[1])):
@@ -92,6 +106,8 @@ class SkirtCube:
     y_arcsec: np.ndarray
     pixel_width_arcsec: float
     pixel_height_arcsec: float
+    inclination_deg: float
+    distance_mpc: float
     total_flux_density: np.ndarray | None
     fits_sha256: str
     sed_sha256: str | None
@@ -162,6 +178,15 @@ def import_cube(path, *, sed=None, experiment=None):
         wave = _real_array(grid.data["GRID_POINTS"], (nz,), "wavelength grid", positive=True)
         if not np.all(np.diff(wave) > 0):
             raise ValueError("wavelength grid must be strictly increasing")
+        inclination = _header_number(header, "CROTA1")
+        distance = _header_number(header, "DISTLUMI")
+        if (header.get("DISTUNIT") != "Mpc" or distance <= 0
+                or _header_number(header, "DISTANGD") != distance
+                or _header_number(header, "REDSHIFT") != 0
+                or not 0 <= inclination <= 90
+                or _header_number(header, "CROTA2") != 0
+                or _header_number(header, "CROTA3") != 0):
+            raise ValueError("unsupported native distance, redshift or observer orientation")
         x, dx = _axis(header, 1, nx)
         y, dy = _axis(header, 2, ny)
         if not math.isfinite(dx * dy) or dx * dy <= 0:
@@ -175,7 +200,7 @@ def import_cube(path, *, sed=None, experiment=None):
     total = sed_hash = None
     if sed is not None:
         sed_raw = _payload(sed, SED_LIMIT)
-        total = _sed(sed_raw, wave)
+        total = _sed(sed_raw, wave, inclination, distance)
         sed_hash = hashlib.sha256(sed_raw).hexdigest()
         # SKIRT's same photon peel-offs contribute to its global SED and its
         # in-frame pixels. A clipped field may legitimately contain much less.
@@ -192,7 +217,9 @@ def import_cube(path, *, sed=None, experiment=None):
             raise ValueError("cube dimensions/wavelength grid differ from authored input")
         def increment(fov, n):
             return 2 * math.atan(p[fov] / p["distance"] / 1e6 / p[n] / 2) * ARCSEC_PER_RAD
-        if (not math.isclose(dx, increment("fov_x", "pixels_x"), rel_tol=2e-8)
+        if (not math.isclose(inclination, p["inclination"], rel_tol=2e-8, abs_tol=1e-9)
+                or not math.isclose(distance, p["distance"], rel_tol=2e-8)
+                or not math.isclose(dx, increment("fov_x", "pixels_x"), rel_tol=2e-8)
                 or not math.isclose(dy, increment("fov_y", "pixels_y"), rel_tol=2e-8)
                 or abs(x[0] + x[-1]) > dx * 1e-8 or abs(y[0] + y[-1]) > dy * 1e-8):
             raise ValueError("projected axes differ from authored input")
@@ -202,5 +229,5 @@ def import_cube(path, *, sed=None, experiment=None):
         ratio = (expected_wave[-1] / expected_wave[0]) ** (0.5 / (nz - 1))
         edges = np.concatenate((expected_wave / ratio, [expected_wave[-1] * ratio]))
         edges.flags.writeable = False
-    return SkirtCube(cube, wave, x, y, dx, dy, total, hashlib.sha256(raw).hexdigest(),
+    return SkirtCube(cube, wave, x, y, dx, dy, inclination, distance, total, hashlib.sha256(raw).hexdigest(),
                      sed_hash, sha, revision, edges)
