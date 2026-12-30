@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow, QTabWidget
 from simularity.viewer.qt.load import LoadPanel
 from simularity.viewer.qt.setup import SetupPanel
 from simularity.viewer.qt.experiments import ExperimentPanel
+from simularity.viewer.qt.skirt import SkirtPanel
 
 
 class ViewerWindow(QMainWindow):
@@ -26,7 +27,9 @@ class ViewerWindow(QMainWindow):
         self.tabs.addTab(self.load_panel, "Load")
         self.tabs.addTab(self.setup_panel, "Setup")
         self.experiment_panel = ExperimentPanel()
-        self.tabs.addTab(self.experiment_panel, "Experiment designer")
+        self.tabs.addTab(self.experiment_panel, "GRITE experiment designer")
+        self.skirt_panel = SkirtPanel()
+        self.tabs.addTab(self.skirt_panel, "SKIRT experiment designer")
         self.setCentralWidget(self.tabs)
         if path is not None:
             self.load_path(path)
