@@ -288,20 +288,28 @@ def assemble_sequence(
     sequence = SequenceDirectory.open(directory)
     if not sequence.complete:
         raise SequencePlaybackError("PNG/video assembly requires a completed sequence")
+    playback = SequencePlayback(sequence)
+    return assemble_playback(playback, sequence.frames, output_dir,
+        view_id=view_id, nd=nd, exposure=exposure, video=video, fps=fps)
+
+
+def assemble_playback(playback, frames, output_dir, *, view_id, nd=0.,
+                      exposure=1., video=None, fps=24.):
+    """Shared renderer/encoder for native archives and validated physical imports."""
     fps = float(fps)
     if not math.isfinite(fps) or fps <= 0.0:
         raise SequencePlaybackError("fps must be finite and positive")
     encoder = _video_encoder(video)
-    playback = SequencePlayback(sequence)
     playback.plan(view_id)
     # Validate the mapping and controls before creating output directories.
+    playback.seek(0)
     playback.render(view_id, nd=nd, exposure=exposure)
     output = Path(output_dir).resolve()
     if output.exists():
         raise SequencePlaybackError(f"PNG output directory already exists: {output}")
     output.mkdir(parents=True, exist_ok=False)
     paths: list[Path] = []
-    for position, frame in enumerate(sequence.frames):
+    for position, frame in enumerate(frames):
         playback.seek(position)
         rgb = playback.render(view_id, nd=nd, exposure=exposure)
         path = output / f"frame_{frame.index:05d}.png"
