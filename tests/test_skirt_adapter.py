@@ -38,6 +38,7 @@ def test_native_bundle_relocatable_and_tamper_fails(tmp_path):
     root = old.rename(tmp_path / "moved")
     doc = skirt.load_experiment(root / skirt.META_NAME)
     assert doc["sha256"] == hashlib.sha256((root / skirt.NATIVE_NAME).read_bytes()).hexdigest()
+    assert doc["expected_core_sha256"] == skirt.CORE_SHA256
     with pytest.raises(FileExistsError):
         skirt.export_experiment(parameters(), root)
     (root / skirt.NATIVE_NAME).write_bytes(b"<tampered/>")

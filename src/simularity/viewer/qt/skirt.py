@@ -129,10 +129,10 @@ class SkirtPanel(QWidget):
         if c.total_flux_density is not None:
             text += f" | whole-source SED: {c.total_flux_density[i]:.6g} {SED_UNIT}"
         text += (f"\nNative raster, pixel {c.pixel_width_arcsec:.4g} × "
-                 f"{c.pixel_height_arcsec:.4g} arcsec; "
-                 "input-compatible, execution unverified" if c.compatible_input_sha256 else
-                 f"\nNative raster, pixel {c.pixel_width_arcsec:.4g} × "
-                 f"{c.pixel_height_arcsec:.4g} arcsec; unpaired output")
+                 f"{c.pixel_height_arcsec:.4g} arcsec | "
+                 f"{c.inclination_deg:g} deg | {c.distance_mpc:g} Mpc; ")
+        text += ("input-compatible, execution unverified" if c.compatible_input_sha256
+                 else "unpaired output")
         self.caption.setText(text)
 
     def export_png(self, path):

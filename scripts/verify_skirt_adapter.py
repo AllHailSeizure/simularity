@@ -104,7 +104,7 @@ def main():
     revision = subprocess.check_output(["git", "-C", str(arg.source), "rev-parse", "HEAD"], text=True).strip()
     if revision != skirt.SKIRT_REVISION:
         raise ValueError(f"wrong independent SKIRT source revision {revision}")
-    if digest(arg.resource_zip) != "f277a45eceb21de9a64aa4b6ef1a6c56ed7153e114a18cba6b4e4884e6290975":
+    if digest(arg.resource_zip) != skirt.CORE_SHA256:
         raise ValueError("expected separately downloaded Core version 8 archive")
     root = arg.output.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -115,6 +115,8 @@ def main():
         "clear_fine": dict(base, packets=400_000, radial_cells=80, vertical_cells=80),
         "dust_coarse": dict(base, dust_tau=.5),
         "dust_fine": dict(base, packets=400_000, radial_cells=80, vertical_cells=80, dust_tau=.5),
+        "dust_packets_only": dict(base, packets=400_000, dust_tau=.5),
+        "dust_mesh_only": dict(base, radial_cells=80, vertical_cells=80, dust_tau=.5),
         "dust_seed_repeat": dict(base, packets=400_000, radial_cells=80, vertical_cells=80, dust_tau=.5, seed=24018),
         "dust_cropped": dict(base, packets=400_000, radial_cells=80, vertical_cells=80, dust_tau=.5, fov_x=5000.0, fov_y=5000.0),
     }
@@ -129,6 +131,8 @@ def main():
     analytic_bin_error = float(np.max(np.abs(total[useful] / analytic[useful] - 1)))
     d, df = outputs["dust_fine"]
     coarse_dust, dc = outputs["dust_coarse"]
+    packet_control, _ = outputs["dust_packets_only"]
+    mesh_control, _ = outputs["dust_mesh_only"]
     repeat_dust, dr = outputs["dust_seed_repeat"]
     crop, cr = outputs["dust_cropped"]
 
@@ -139,8 +143,11 @@ def main():
 
     coarse_err, coarse_bin = errors(d, coarse_dust)
     seed_err, seed_bin = errors(d, repeat_dust)
+    mesh_err, mesh_bin = errors(d, packet_control)
+    packet_err, packet_bin = errors(d, mesh_control)
     clear_err, clear_bin = errors(fine, clear_coarse)
     crop_err, crop_bin = errors(d, crop)
+    crop_use = crop.total_flux_density * width >= .01 * np.dot(crop.total_flux_density, width)
     checks = {
         "clear_analytic_band": float(analytic_band_error) <= .02,
         "clear_analytic_bins": analytic_bin_error <= .10,
@@ -150,26 +157,32 @@ def main():
         "dust_extinguishes_band": df["band_flux_W_m2"] < f["band_flux_W_m2"],
         "dust_refinement_band": coarse_err <= .05,
         "dust_refinement_bin": coarse_bin <= .15,
+        "dust_mesh_refinement_band": mesh_err <= .05,
+        "dust_mesh_refinement_bin": mesh_bin <= .15,
+        "dust_packet_refinement_band": packet_err <= .05,
+        "dust_packet_refinement_bin": packet_bin <= .15,
         "dust_seed_band": seed_err <= .05,
         "dust_seed_bin": seed_bin <= .15,
         "crop_eligible_fraction": bool(np.any(
-            (crop.aperture_flux_density[crop.total_flux_density * width >= .01 * np.dot(crop.total_flux_density, width)] /
-             crop.total_flux_density[crop.total_flux_density * width >= .01 * np.dot(crop.total_flux_density, width)]) < .8)) ,
+            crop.aperture_flux_density[crop_use] / crop.total_flux_density[crop_use] < .8)),
         "crop_sed_invariance_band": crop_err <= .05,
         "crop_sed_invariance_bin": crop_bin <= .15,
     }
+    checks = {name: bool(passed) for name, passed in checks.items()}
     metrics = {
         "engine_source": revision, "executable_sha256": digest(exe),
         "core_resource_sha256": digest(arg.resource_zip),
         "application_location": __import__("simularity").__file__,
         "analytic_total_sed": analytic.tolist(), "analytic_band_error": float(analytic_band_error),
         "analytic_bin_error": analytic_bin_error, "dust_coarse_errors": [float(coarse_err), coarse_bin],
+        "dust_mesh_refinement_errors": [float(mesh_err), mesh_bin],
+        "dust_packet_refinement_errors": [float(packet_err), packet_bin],
         "dust_seed_errors": [float(seed_err), seed_bin],
         "clear_refinement_errors": [float(clear_err), clear_bin],
         "crop_sed_errors": [float(crop_err), crop_bin],
         "checks": checks, "cases": {name: r for name, (_, r) in outputs.items()},
     }
-    (root / "report.json").write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+    (root / "report.json").write_text(json.dumps(metrics, indent=2, allow_nan=False), encoding="utf-8")
     print(json.dumps({k: v for k, v in metrics.items() if k != "cases"}, indent=2))
     if not all(checks.values()):
         raise SystemExit("One or more independent SKIRT gates did not pass; report preserved.")

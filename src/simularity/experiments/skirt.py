@@ -11,6 +11,7 @@ from .grite import F, _keys, json_bytes, read_json_bytes
 
 SKIRT_REVISION = "8ec05300808d8242800d19f4529cea75cc007ae5"
 SKIRT_CORE = 8
+CORE_SHA256 = "f277a45eceb21de9a64aa4b6ef1a6c56ed7153e114a18cba6b4e4884e6290975"
 NATIVE_NAME = "galaxy.ski"
 META_NAME = "skirt-experiment.json"
 FITS_NAME = "galaxy_observer_total.fits"
@@ -170,7 +171,7 @@ def export_experiment(params, directory):
     path.write_bytes(payload)
     (root / META_NAME).write_bytes(json_bytes({
         "schema_version": 1, "engine": "SKIRT", "engine_revision": SKIRT_REVISION,
-        "core_resources": SKIRT_CORE, "run_path": NATIVE_NAME,
+        "core_resources": SKIRT_CORE, "expected_core_sha256": CORE_SHA256, "run_path": NATIVE_NAME,
         "sha256": hashlib.sha256(payload).hexdigest(), "parameters": p,
     }))
     return path
@@ -180,11 +181,12 @@ def load_experiment(path):
     """Verify authored manifest and exactly the native bytes it describes."""
     path = Path(path)
     doc = read_json_bytes(path.read_bytes())
-    _keys(doc, ("schema_version", "engine", "engine_revision", "core_resources", "run_path", "sha256", "parameters"))
+    _keys(doc, ("schema_version", "engine", "engine_revision", "core_resources", "expected_core_sha256", "run_path", "sha256", "parameters"))
     if (
         type(doc["schema_version"]) is not int or doc["schema_version"] != 1
         or doc["engine"] != "SKIRT" or doc["engine_revision"] != SKIRT_REVISION
         or type(doc["core_resources"]) is not int or doc["core_resources"] != SKIRT_CORE
+        or doc["expected_core_sha256"] != CORE_SHA256
         or doc["run_path"] != NATIVE_NAME
     ):
         raise ValueError("unsupported SKIRT experiment manifest")
