@@ -76,7 +76,11 @@ def test_duplicate_reversed_baseline_is_rejected_even_if_flagged():
 
 def test_missing_baseline_and_no_common_time_reported_separately():
     table=fixture(); idx=[i for i in range(18) if i not in (0,6)]
-    table=replace(table,mjd=table.mjd[idx],station_1=table.station_1[idx],station_2=table.station_2[idx],weights=table.weights[idx],correlations_jy=table.correlations_jy[idx])
+    metadata=replace(table.metadata,product=replace(table.metadata.product,group_count=len(idx)))
+    table=replace(table,metadata=metadata,mjd=table.mjd[idx],station_1=table.station_1[idx],
+                  station_2=table.station_2[idx],weights=table.weights[idx],
+                  correlations_jy=table.correlations_jy[idx],uvw_lambda=table.uvw_lambda[idx],
+                  integration_s=table.integration_s[idx],opacity=table.opacity[idx])
     plan=infer_scan_plan(table,gap_seconds=59.4)
     assert plan.candidate_cycles==6 and plan.missing_baseline_cycles==2 and len(plan.cycles)==4
     with pytest.raises(ValueError,match="row count"):
@@ -86,3 +90,35 @@ def test_missing_baseline_and_no_common_time_reported_separately():
     h=table.correlations_jy.copy();h[plan.cycles[0].row_indices[0][0],0]=np.nan
     with pytest.raises(ValueError,match="nonfinite"):
         plan.average(h)
+
+
+def test_scan_plan_requires_complete_native_product_layout():
+    table=fixture()
+    with pytest.raises(ValueError, match="native correlation order"):
+        infer_scan_plan(replace(table, metadata=replace(
+            table.metadata, correlation_order=("RR", "LL", "LR", "RL")
+        )), gap_seconds=59.4)
+    with pytest.raises(ValueError, match="complete product"):
+        infer_scan_plan(replace(table, metadata=replace(
+            table.metadata, product=replace(table.metadata.product, group_count=19)
+        )), gap_seconds=59.4)
+    with pytest.raises(ValueError, match="complete product"):
+        infer_scan_plan(replace(table, uvw_lambda=table.uvw_lambda[:-1]), gap_seconds=59.4)
+    a=table.station_1.copy(); a[0]="X"
+    with pytest.raises(ValueError, match="unknown scan station"):
+        infer_scan_plan(replace(table, station_1=a), gap_seconds=59.4)
+
+
+def test_batched_averages_retain_shared_row_orientation_and_weights():
+    table=fixture(); plan=infer_scan_plan(table,gap_seconds=59.4)
+    h=table.correlations_jy
+    draws=np.stack((h, 3*h + .8j, h.conjugate()), axis=0)
+    means, weights=plan.average(draws)
+    assert means.shape==(3, len(plan.cycles), 4, 4)
+    assert weights.shape==(len(plan.cycles), 4, 4)
+    for j, draw in enumerate(draws):
+        expected,w=plan.average(draw)
+        np.testing.assert_array_equal(means[j], expected)
+        np.testing.assert_array_equal(weights,w)
+    # Both cycles use AB with identical weights/times in original orientation.
+    np.testing.assert_array_equal(means[:,0,0], means[:,2,0])
