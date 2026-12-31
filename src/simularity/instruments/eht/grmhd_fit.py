@@ -53,7 +53,8 @@ def _render(dump,physical,config):
         image=render_medium_image(observer,GrmhdMedium(plasma),size=config["size"],
                  fov_m=config["fov_m"],r_g_cm=r_g,distance_cm=M87_DISTANCE_CM,
                  nu_obs_hz=config["frequency_hz"],tau_cut=config["tau_cut"],
-                 rtol=config["rtol"],atol=config["atol"],workers=config["workers"],backend="cpp")
+                 rtol=config["rtol"],atol=config["atol"],workers=config["workers"],backend="cpp",
+                 n_sub=config.get("transfer_substeps",1))
     except (ValueError,RuntimeError) as exc:
         if "unsupported cold thermal synchrotron regime" in str(exc):
             raise InvalidModelError(str(exc)) from exc
@@ -80,8 +81,10 @@ def _render(dump,physical,config):
 
 def ensemble_training_problem(directory,snapshot_dir,cache_dir,*,model_revision,numerics: RiafNumerics,
                               family,spin_label,pole,fractional_systematic,log_gain_sigma,
-                              shared_state=False):
+                              shared_state=False,transfer_substeps=1):
     """Use full compatible plasma fields, not a separate jet overlay."""
+    if type(transfer_substeps) is not int or transfer_substeps<1:
+        raise ValueError("transfer substeps must be a positive integer")
     actual=source_commit()
     if actual is not None and actual!=model_revision:
         raise ValueError("model revision differs from loaded checkout")
@@ -118,7 +121,7 @@ def ensemble_training_problem(directory,snapshot_dir,cache_dir,*,model_revision,
     for i,(snap,dump) in enumerate(zip(snaps,dumps)):
         for j,(product,_) in enumerate(tables):
             frequency=product.frequency_ghz*1e9
-            cfg={**asdict(numerics),"frequency_hz":frequency,"snapshot":asdict(snap),
+            cfg={**asdict(numerics),"transfer_substeps":transfer_substeps,"frequency_hz":frequency,"snapshot":asdict(snap),
                  "reference_distance_mpc":REFERENCE_DISTANCE_MPC,"engine":engine,
                  "source_digest":code_identity(domains=("transfer","ks","instruments")),
                  "package_version":package_version(),"sigma_cut":1.,"r_low":1.,
@@ -157,4 +160,5 @@ def ensemble_training_problem(directory,snapshot_dir,cache_dir,*,model_revision,
     return FitProblem(params,model,datasets,{"numerics":asdict(numerics),"snapshots":[asdict(s) for s in snaps],
                         "family":family,"spin_label":spin_label,"pole":pole,
                         "fractional_systematic":fractional_systematic,"log_gain_sigma":log_gain_sigma,
-                        "shared_state":shared_state,"render_configurations":configurations},objective)
+                        "shared_state":shared_state,"transfer_substeps":transfer_substeps,
+                          "render_configurations":configurations},objective)
