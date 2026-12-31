@@ -373,7 +373,9 @@ std::pair<double, double> thermal_synchrotron_coefficients(
         diagnostic << std::setprecision(17)
                    << "unsupported cold thermal synchrotron regime: theta_e=" << theta_e
                    << ", nu/nu_c=" << ratio << ", folded pitch=" << std::asin(sine)*180./kPi
-                   << " deg; outside validated table, Leung fit risks order-unity error";
+                   << " deg, nu_hz=" << nu_hz << ", n_e_cm3=" << n_e
+                   << ", B_gauss=" << b_gauss
+                   << "; outside validated table, Leung fit risks order-unity error";
         throw std::invalid_argument(diagnostic.str());
     }
     const double j_nu = leung_thermal_fit_emissivity(nu_hz, n_e, theta_e, b_gauss, sine);

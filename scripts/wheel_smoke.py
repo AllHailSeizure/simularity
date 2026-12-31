@@ -98,6 +98,13 @@ def main() -> int:
         expected = json.loads(expected_pin.read_text(encoding="utf-8"))["commit"]
         if engine["revision"] != expected:
             raise SystemExit(f"wheel engine revision {engine['revision']} differs from {expected}")
+    installed_grite = native_path.parents[1] / "grite"
+    installed_pin = json.loads((installed_grite / "PIN.json").read_text(encoding="utf-8"))
+    for name, checksum in installed_pin["files"].items():
+        if name.startswith("licenses/"):
+            notice = installed_grite / name
+            if not notice.is_file() or hashlib.sha256(notice.read_bytes()).hexdigest() != checksum:
+                raise SystemExit(f"missing or modified bundled GRITE license notice: {name}")
     print(f"Bundled GRITE {engine['version']} ({engine['revision']})")
 
     # Independent static Schwarzschild known answer: outward photon normalized
