@@ -386,17 +386,22 @@ RayTransferResult integrate_ray(
                 // used only after this subinterval predicts a cutoff.
                 constexpr double cutoff_quadrature_rtol = 1e-4;
                 const auto sample_at = [&](double t) {
-                    const HamiltonianState mid = dense_state(dense, t);
+                    const HamiltonianState mid = dense_state(dense, lam_start + t);
                     if (options.r_emit.has_value() && radius_of(geometry, mid) > *options.r_emit) {
                         return InvariantSample{};
                     }
                     return sample_invariants(medium, mid, options.nu_obs_hz);
                 };
-                double cursor = lam_start;
+                // Accumulate physical path length in a local affine coordinate.
+                // A near-cutoff increment can be smaller than one ULP of
+                // the global affine time even though it still changes tau.
+                // Only state sampling/final event reporting use absolute time.
+                const double interval_length = lam_end - lam_start;
+                double cursor = 0.0;
                 bool refining = false;
                 double step_limit = std::numeric_limits<double>::infinity();
-                while (cursor < lam_end && tau < options.tau_cut) {
-                    const double full_step = (lam_end - cursor) * physical_per_geom;
+                while (cursor < interval_length && tau < options.tau_cut) {
+                    const double full_step = (interval_length - cursor) * physical_per_geom;
                     double step = std::min(full_step, step_limit);
                     bool clipped_before = false;
                     bool accepted = false;
@@ -407,8 +412,14 @@ RayTransferResult integrate_ray(
                         if (clipped < step && step - clipped > 1e-12 * step) {
                             refining = true;
                             if (options.r_emit.has_value()
-                                && radius_of(geometry, dense_state(dense, cursor)) > *options.r_emit) {
-                                cursor = boundary_time(geometry, dense, cursor, midpoint, *options.r_emit, true);
+                                && radius_of(geometry, dense_state(dense, lam_start + cursor)) > *options.r_emit) {
+                                const double entry = boundary_time(
+                                    geometry, dense, lam_start + cursor, lam_start + midpoint,
+                                    *options.r_emit, true) - lam_start;
+                                if (entry <= cursor || entry > interval_length) {
+                                    throw std::runtime_error("optical-depth cutoff cannot be resolved");
+                                }
+                                cursor = entry;
                                 ++n_steps;
                                 accepted = true;
                                 break;
@@ -436,9 +447,9 @@ RayTransferResult integrate_ray(
                         if (clipped < step) {
                             tau = options.tau_cut;
                         }
-                        double next_cursor = std::min(lam_end, cursor + clipped / physical_per_geom);
+                        double next_cursor = std::min(interval_length, cursor + clipped / physical_per_geom);
                         if (step == full_step && clipped >= step) {
-                            next_cursor = lam_end;
+                            next_cursor = interval_length;
                         }
                         if (options.tau_cut - tau <= 8 * std::numeric_limits<double>::epsilon() * options.tau_cut) {
                             tau = options.tau_cut;
@@ -459,7 +470,7 @@ RayTransferResult integrate_ray(
                     }
                 }
                 if (tau >= options.tau_cut) {
-                    lam_end = cursor;
+                    lam_end = lam_start + cursor;
                     sb = dense_state(dense, lam_end);
                 }
                 const double r_here = radius_of(geometry, sb);

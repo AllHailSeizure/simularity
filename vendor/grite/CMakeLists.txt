@@ -37,6 +37,11 @@ add_library(simularity_core STATIC
     src/jet.cpp
     src/grmhd.cpp
     src/transfer.cpp
+    src/polarized_transfer.cpp
+    src/polarization_transport.cpp
+    src/polarized_synchrotron.cpp
+    src/polarized_imaging.cpp
+    src/polarized_disc.cpp
     src/sky.cpp
 )
 add_library(GRITE::core ALIAS simularity_core)
@@ -89,6 +94,26 @@ if(GRITE_BUILD_TESTS)
     target_link_libraries(simularity_disc_tests PRIVATE simularity_core)
     add_test(NAME simularity_disc_tests COMMAND simularity_disc_tests)
 
+    add_executable(grite_polarized_disc_tests tests/test_polarized_disc.cpp)
+    target_link_libraries(grite_polarized_disc_tests PRIVATE simularity_core)
+    add_test(NAME grite_polarized_disc_tests COMMAND grite_polarized_disc_tests)
+
+    add_executable(grite_polarized_imaging_tests tests/test_polarized_imaging.cpp)
+    target_link_libraries(grite_polarized_imaging_tests PRIVATE simularity_core)
+    add_test(NAME grite_polarized_imaging_tests COMMAND grite_polarized_imaging_tests)
+
+    add_executable(grite_polarized_synchrotron_tests tests/test_polarized_synchrotron.cpp)
+    target_link_libraries(grite_polarized_synchrotron_tests PRIVATE simularity_core)
+    add_test(NAME grite_polarized_synchrotron_tests COMMAND grite_polarized_synchrotron_tests)
+
+    add_executable(grite_polarization_transport_tests tests/test_polarization_transport.cpp)
+    target_link_libraries(grite_polarization_transport_tests PRIVATE simularity_core)
+    add_test(NAME grite_polarization_transport_tests COMMAND grite_polarization_transport_tests)
+
+    add_executable(grite_polarized_transfer_tests tests/test_polarized_transfer.cpp)
+    target_link_libraries(grite_polarized_transfer_tests PRIVATE simularity_core)
+    add_test(NAME grite_polarized_transfer_tests COMMAND grite_polarized_transfer_tests)
+
     add_executable(simularity_transfer_tests tests/test_transfer.cpp)
     target_link_libraries(simularity_transfer_tests PRIVATE simularity_core)
     add_test(NAME simularity_transfer_tests COMMAND simularity_transfer_tests)
@@ -117,12 +142,14 @@ else()
 endif()
 option(GRITE_BUILD_CLI "Build the native GRITE command-line application" ${_grite_cli_default})
 if(GRITE_BUILD_CLI)
-    add_executable(grite_cli cli/main.cpp)
+    add_executable(grite_cli cli/main.cpp cli/runfile.cpp)
     set_target_properties(grite_cli PROPERTIES OUTPUT_NAME grite)
     target_link_libraries(grite_cli PRIVATE GRITE::core)
     if(GRITE_BUILD_TESTS)
+        add_executable(grite_cli_reference tests/cli_reference.cpp)
+        target_link_libraries(grite_cli_reference PRIVATE simularity_core)
         add_test(NAME grite_cli_tests COMMAND "${CMAKE_COMMAND}"
-            "-DGRITE_EXE=$<TARGET_FILE:grite_cli>" "-DGRITE_EXPECTED_REVISION=${GRITE_SOURCE_REVISION}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_smoke.cmake")
+            "-DGRITE_EXE=$<TARGET_FILE:grite_cli>" "-DGRITE_REFERENCE=$<TARGET_FILE:grite_cli_reference>" "-DGRITE_EXPECTED_REVISION=${GRITE_SOURCE_REVISION}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_smoke.cmake")
     endif()
 endif()
 
@@ -147,7 +174,7 @@ if(GRITE_BUILD_PYTHON_BINDINGS)
 endif()
 
 if(GRITE_INSTALL)
-    install(FILES LICENSE SOURCE_PROVENANCE.md
+    install(FILES LICENSE SOURCE_PROVENANCE.md licenses/ipole-ch24-LICENSE
         DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/GRITE")
     if(GRITE_BUILD_CLI)
         install(TARGETS grite_cli RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")

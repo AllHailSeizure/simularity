@@ -20,6 +20,9 @@
 #include "simularity/tail.hpp"
 #include "simularity/trace.hpp"
 #include "simularity/transfer.hpp"
+#include "simularity/polarized_transfer.hpp"
+#include "simularity/polarization_transport.hpp"
+#include "simularity/polarized_synchrotron.hpp"
 #include "simularity/worldline.hpp"
 
 #include <pybind11/numpy.h>
@@ -587,6 +590,21 @@ py::dict constants_to_dict(const CartesianConstants& c) {
 }  // namespace
 
 PYBIND11_MODULE(_native, m) {
+    m.def("polarized_thermal_fit", [](double nu,double ne,double theta,double b,double cosine){
+        const auto c=polarized_thermal_fit(nu,ne,theta,b,cosine);
+        return py::make_tuple(c.j,c.alpha,c.rho);
+    });
+    m.def("transport_polarization", [](double mass,double spin,double r,double theta,double phi,const Vec3& look,double length,double rtol,double atol){
+        const auto camera=CartesianObserver::from_bl(mass,spin,r,theta,phi);
+        const auto state=launch_polarized_ray(camera,look);
+        Dop853Options options;options.t_bound=length;options.rtol=rtol;options.atol=atol;
+        auto result=integrate_polarization_segment(camera.geometry,state,0.,options,true);
+        if(!result.success)throw std::runtime_error(result.failure);
+        return std::make_pair(state.as_array(),result.y);
+    });
+    m.def("integrate_polarized_slab", [](const Vec4& j,const Vec4& alpha,const Vec3& rho,double path,const Vec4& incident,bool formal){
+        return integrate_polarized_slab({j,alpha,rho},path,incident,formal ? PolarizedDomain::formal_benchmark : PolarizedDomain::passive_physical);
+    });
     m.attr("grite_version") = py::str(grite::version.data(), grite::version.size());
     m.attr("grite_revision") = py::str(grite::revision.data(), grite::revision.size());
     m.doc() = "C++20 Kerr-Schild geometry, charts, conserved quantities and camera initialization";

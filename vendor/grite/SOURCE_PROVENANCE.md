@@ -9,3 +9,12 @@ The original `cpp/src`, `cpp/include`, `cpp/cli`, `cpp/bindings`, `cpp/cmake`, a
 The canonical thermal coefficient table consists of exactly 18,413 quantized log values, with validated SHA-256 `53ebe1014467ec962194f6231006175d1bb7e95c61d6c393a745eb4b8221f5b7`. This is the same resource as Simularity #179/#207/#208.
 
 The independent high-precision reference attribution is in `validation/python/README.md`.
+
+### Chandrasekhar surface scattering table
+The numeric Table 24 values in src/polarized_disc.cpp come from
+AFD-Illinois/ipole commit 7f7a482cf91125aeeeb9c431485bba680e8941d7,
+model/thin_disk/ch24_vals.txt, cited to Chandrasekhar (Radiative Transfer,
+1960), under the upstream BSD-3-Clause notice in licenses/ipole-ch24-LICENSE.
+The Page-Thorne radial flux, camera transport and source integration code are
+independent GRITE implementations. This notice applies to the data only; the
+GRITE source license is unchanged.
