@@ -167,8 +167,8 @@ def trace_disc_hit(
     ``direction`` is a unit source direction in the camera triad. Alternatively
     a future-directed covariant momentum ``p_cov`` may be supplied. Captured
     and critical vacuum rays are integrated; they are not classified away.
-    ``backend="python"`` is the SciPy reference. ``backend="cpp"`` uses the
-    C++20 dense-output engine.
+    ``backend="cpp"`` uses the bundled GRITE C++20 dense-output engine.
+    Independent SciPy reference verification lives in GRITE.
     """
     backend = require_backend(backend)
     if disc is None:

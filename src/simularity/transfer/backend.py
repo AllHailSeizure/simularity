@@ -1,8 +1,8 @@
 """Backend selection for volumetric radiative transfer.
 
-``backend="python"`` is the NumPy/SciPy reference. ``backend="cpp"`` uses the
-C++20 Kerr–Schild engine. The application defaults to bundled GRITE (``cpp``). Missing native
-support is an error; the explicit reference backend is transitional only.
+The application uses bundled GRITE (``cpp``) for volumetric transfer.
+GRMHD backend aliases ``auto`` and ``native`` select the same native engine.
+Missing native support is an error; Python reference verification lives in GRITE.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ def require_backend(backend: str | None) -> str:
 
 
 def resolve_grmhd_backend(backend: str | None, medium=None) -> str:
-    """Resolve GRMHD ``auto`` / ``native`` / ``python`` onto the transfer backends.
+    """Resolve GRMHD ``auto`` / ``native`` / ``cpp`` onto bundled GRITE.
 
     Custom plasma or electron-distribution callbacks use the generic native medium.
     ``native`` and ``cpp`` both select the C++20 volumetric integrator.
