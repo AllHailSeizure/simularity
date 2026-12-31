@@ -91,3 +91,18 @@ def test_git_export_and_checkout_filters_cannot_modify_snapshot(upstream):
     git(repo, "config", "core.autocrlf", "true")
     files = vendor.read_tracked_files(repo, git(repo, "rev-parse", "HEAD"))
     assert files["src/example.cpp"] == b"$Format:%H$\n"
+
+
+def test_polarized_disc_license_required_and_preserved(tmp_path,upstream):
+    repo,_=upstream
+    (repo/"src/polarized_disc.cpp").write_bytes(b"fixture table data\n")
+    git(repo,"add",".");git(repo,"commit","-m","add table without notice")
+    with pytest.raises(ValueError,match="license notice"):
+        vendor.read_tracked_files(repo,git(repo,"rev-parse","HEAD"))
+    notice=repo/"licenses/ipole-ch24-LICENSE";notice.parent.mkdir()
+    notice.write_bytes(b"fixture notice\n")
+    git(repo,"add",".");git(repo,"commit","-m","include notice")
+    revision=git(repo,"rev-parse","HEAD");dest=tmp_path/"vendor/grite"
+    vendor.import_snapshot(repo,revision,dest)
+    assert vendor.verify_snapshot(dest)==revision
+    assert (dest/"licenses/ipole-ch24-LICENSE").read_bytes()==b"fixture notice\n"

@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 UPSTREAM = "https://github.com/AllHailSeizure/grite"
-ROOTS = ("src", "include", "cmake", "bindings", "cli", "tests")
+ROOTS = ("src", "include", "cmake", "bindings", "cli", "tests", "licenses")
 FILES = ("CMakeLists.txt", "LICENSE", "SOURCE_PROVENANCE.md")
 REQUIRED = {*FILES, "src/thermal_table_data.hpp", "include/simularity/trace.hpp",
             "cmake/GRITEConfig.cmake.in", "cmake/version.hpp.in", "bindings/native.cpp"}
@@ -49,6 +49,9 @@ def blob_id(data: bytes) -> str:
 def check_names(names: set[str]) -> None:
     if not REQUIRED <= names or not all(allowed(n) for n in names):
         raise ValueError("GRITE snapshot has missing or unexpected source files")
+    # GRITE includes BSD-licensed Chandrasekhar table data in polarized_disc.cpp.
+    if "src/polarized_disc.cpp" in names and "licenses/ipole-ch24-LICENSE" not in names:
+        raise ValueError("GRITE polarized disc data require the upstream license notice")
     if len({n.casefold() for n in names}) != len(names):
         raise ValueError("GRITE snapshot contains case-colliding paths")
 

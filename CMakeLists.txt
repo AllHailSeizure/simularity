@@ -48,4 +48,7 @@ if(SIMULARITY_BUILD_PYTHON)
     install(FILES ${_grite_thermal_chunks} DESTINATION simularity/transfer)
     install(FILES "${_grite_root}/PIN.json" "${_grite_root}/LICENSE" "${_grite_root}/SOURCE_PROVENANCE.md"
         DESTINATION simularity/grite)
+    if(IS_DIRECTORY "${_grite_root}/licenses")
+        install(DIRECTORY "${_grite_root}/licenses/" DESTINATION simularity/grite/licenses)
+    endif()
 endif()
