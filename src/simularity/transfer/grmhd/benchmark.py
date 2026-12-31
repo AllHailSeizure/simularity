@@ -228,10 +228,10 @@ def render_grmhd_230ghz(
     of the published snapshot is a separate run, not part of this helper's
     unit tests.
 
-    ``backend`` may be ``"auto"``, ``"native"`` or ``"python"``. The default
-    ``auto`` selects the C++20 volumetric path when the native extension is
-    importable. A custom Python electron distribution stays on the Python
-    path.
+    ``backend`` may be ``"auto"``, ``"native"`` or ``"cpp"``. All select the
+    bundled GRITE volumetric integrator; missing native support is an error.
+    Custom Python electron distributions are supported as callbacks through
+    the generic native medium, not as a separate reference solver.
     """
     if not isinstance(size, int) or isinstance(size, bool) or size < 1:
         raise ValueError("image size must be a positive integer")

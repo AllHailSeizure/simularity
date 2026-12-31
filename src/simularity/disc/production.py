@@ -2,8 +2,8 @@
 
 ``python3 -m simularity.disc.production`` traces the compact spin/inclination matrix
 with ``backend="cpp"``, writes downstream display figures, checks Fe Kα
-resolution convergence, measures C++ speedup against ``backend="python"``,
-and writes a Markdown report and JSON summary. Raw
+resolution convergence, and writes a Markdown report and JSON summary.
+Independent reference verification lives in GRITE. Raw
 ``.npz`` archives stay out of Git.
 """
 

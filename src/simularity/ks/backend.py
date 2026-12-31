@@ -1,7 +1,8 @@
 """Backend selection for the Cartesian tracer.
 
-``backend="python"`` is the NumPy/SciPy reference. ``backend="cpp"`` uses the
-C++20 engine in ``simularity.ks._native``. Unknown names raise ``ValueError``.
+``backend="cpp"`` uses the bundled GRITE C++20 engine in
+``simularity.ks._native``. The former Python reference verification lives in
+GRITE; ``backend="python"`` and unknown names raise ``ValueError``.
 """
 
 from __future__ import annotations
@@ -288,7 +289,7 @@ def trace_batch(
     nfev_max: int = 250_000,
     backend: str = BACKEND_CPP,
 ) -> dict:
-    """Trace many local directions. ``backend='python'`` stays serial and independent."""
+    """Trace many local directions using the bundled native GRITE batch engine."""
     backend = require_backend(backend)
     packed = np.asarray(directions, dtype=float)
     if packed.ndim == 1:
