@@ -75,3 +75,77 @@ def test_explicit_numerical_reject_does_not_swallow_unexpected_errors(monkeypatc
         fit._render(dump,physical,cfg)
     if message.startswith("optical"):
         assert "known-snapshot" in str(failure.value)
+
+
+@pytest.mark.parametrize("bad",[0,-1,True,1.5,"2"])
+def test_invalid_transfer_substeps_rejected_before_reading_data(bad):
+    from simularity.instruments.eht.grmhd_fit import ensemble_training_problem
+    from simularity.instruments.eht.riaf_fit import RiafNumerics
+    with pytest.raises(ValueError,match="transfer substeps"):
+        ensemble_training_problem(None,None,None,model_revision="a"*40,
+            numerics=RiafNumerics(64,24.,1000.,1,1e-8,1e-10,25.),family="MAD",
+            spin_label="+0.94",pole="south",fractional_systematic=.05,log_gain_sigma=.1,
+            transfer_substeps=bad)
+
+
+@pytest.mark.parametrize("substeps",[None,1,4])
+def test_scalar_transfer_forwards_exact_substeps(monkeypatch,substeps):
+    from types import SimpleNamespace
+    from simularity.instruments.eht import grmhd_fit as fit
+    monkeypatch.setattr(fit,"GrmhdPlasma",lambda *args,**kwargs:None)
+    monkeypatch.setattr(fit,"GrmhdMedium",lambda plasma:None)
+    monkeypatch.setattr(fit,"far_field_observer",lambda *args:None)
+    captured={}
+    def stop(*args,**kwargs):
+        captured.update(kwargs)
+        raise RuntimeError("stop after capture")
+    monkeypatch.setattr(fit,"render_medium_image",stop)
+    dump=SimpleNamespace(coords=SimpleNamespace(a=.9375))
+    physical=dict(mass_billion_msun=6.5,inclination_deg=163.,m_unit_g=3e26,r_high=10.)
+    cfg=dict(r_low=1.,sigma_cut=1.,gamma_proton=5/3,gamma_electron=4/3,camera_radius=1000.,
+             size=64,fov_m=24.,frequency_hz=227070700000.,tau_cut=25.,rtol=1e-8,atol=1e-10,
+             workers=4,snapshot={"sha256":"known-snapshot"})
+    if substeps is not None: cfg["transfer_substeps"]=substeps
+    with pytest.raises(RuntimeError,match="stop after capture"):
+        fit._render(dump,physical,cfg)
+    assert captured["n_sub"]==(substeps if substeps is not None else 1)
+    assert captured["rtol"]==1e-8 and captured["atol"]==1e-10
+
+
+def test_transfer_substeps_separate_manifest_and_render_identity(monkeypatch,tmp_path):
+    from dataclasses import dataclass
+    from types import SimpleNamespace
+    from simularity.instruments.eht import grmhd_fit as fit
+    from simularity.instruments.eht.riaf_fit import RiafNumerics
+    from simularity.render_cache import RenderCache
+    @dataclass(frozen=True)
+    class Snapshot:
+        sha256:str
+        def load(self,root): return None
+    prod=SimpleNamespace(filename="synthetic.csv",sha256="b"*64,session="095",
+                         frequency_ghz=227.0707,load=lambda root:SimpleNamespace(stations=("AA",)))
+    monkeypatch.setattr(fit,"products",lambda **kwargs:(prod,))
+    monkeypatch.setattr(fit,"ensemble",lambda *args:(Snapshot("c"*64),Snapshot("d"*64)))
+    monkeypatch.setattr(fit,"source_commit",lambda:None)
+    monkeypatch.setattr(fit,"code_identity",lambda **kwargs:"e"*64)
+    monkeypatch.setattr(fit,"package_version",lambda:"0.4.0")
+    monkeypatch.setattr(fit,"native_engine_provenance",lambda:{"revision":"f"*40})
+    monkeypatch.setattr(fit,"ConditionalEHTLikelihood",lambda *args,**kwargs:None)
+    caches=[]
+    def cache(*args,**kwargs):
+        c=RenderCache(*args,**kwargs);caches.append(c);return c
+    monkeypatch.setattr(fit,"RenderCache",cache)
+    def problem(sub):return fit.ensemble_training_problem(tmp_path,tmp_path,tmp_path,
+        model_revision="a"*40,numerics=RiafNumerics(64,24.,1000.,1,1e-8,1e-10,25.),
+        family="MAD",spin_label="+0.94",pole="south",fractional_systematic=.05,
+        log_gain_sigma=.1,transfer_substeps=sub)
+    p1,p4=problem(1),problem(4)
+    for problem,sub in [(p1,1),(p4,4)]:
+        cfg=problem.manifest["configuration"]
+        assert cfg["transfer_substeps"]==sub
+        assert all(c["transfer_substeps"]==sub for c in cfg["render_configurations"].values())
+    from simularity.inference import digest
+    assert digest(p1.manifest)!=digest(p4.manifest)
+    point={"mass_billion_msun":6.5,"inclination_deg":163.,"m_unit_g":3e26,"r_high":10.,
+           "distance_mpc":16.8,"pa_rad":0.,"gain_095_AA":0.}
+    assert digest(caches[0].identity(point))!=digest(caches[2].identity(point))

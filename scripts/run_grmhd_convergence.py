@@ -52,11 +52,15 @@ def run(artifact,experiment,revision,training,output,snapshot_dir):
         _fetch_snapshot(snapshot,Path(snapshot_dir))
     output=Path(output);output.mkdir(parents=True,exist_ok=True)
     cache=Path(artifact)/"cache"
-    def build(num):
+    def build(num,substeps=None):
+        # Old exact training wheels did not expose this option. Match their
+        # original manifest rather than fabricating a transfer refinement.
+        transfer_kwargs=({"transfer_substeps":substeps if substeps is not None else opts["transfer_substeps"]}
+                         if "transfer_substeps" in opts else {})
         return ensemble_training_problem(training,snapshot_dir,cache,
             model_revision=revision,numerics=num,family=opts["family"],spin_label=opts["spin_label"],
             pole=opts["pole"],fractional_systematic=opts["fractional_systematic"],
-            log_gain_sigma=opts["log_gain_sigma"],shared_state=opts["shared_state"])
+            log_gain_sigma=opts["log_gain_sigma"],shared_state=opts["shared_state"],**transfer_kwargs)
     old=build(n)
     if old.manifest!=original:
         raise ValueError("recreated training problem differs")
@@ -82,6 +86,19 @@ def run(artifact,experiment,revision,training,output,snapshot_dir):
         result=matched_controls(fine,tested,[point])
         write_report(output/f"{label}.json",{"comparison":result,**tested.report()})
         del tested
+    if "transfer_substeps" not in opts:
+        write_report(output/"transfer-controls-skipped.json",{
+            "reason":"exact original training wheel does not expose explicit transfer substeps"})
+        return
+    base=opts["transfer_substeps"]
+    previous_problem=fine
+    for factor in (2,4):
+        tested=build(replace(n,size=256),substeps=base*factor)
+        result=matched_controls(previous_problem,tested,[point])
+        write_report(output/f"transfer-substeps-{base*factor}.json",{
+            "comparison":result,"fixed_parameters":point,
+            "transfer_substeps":base*factor,**tested.report()})
+        previous_problem=tested
 
 
 def main(argv=None):

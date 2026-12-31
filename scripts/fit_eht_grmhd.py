@@ -31,6 +31,8 @@ def main(argv=None):
     parser.add_argument("--rtol",type=float,required=True)
     parser.add_argument("--atol",type=float,required=True)
     parser.add_argument("--tau-cut",type=float,default=25.)
+    parser.add_argument("--transfer-substeps",type=int,default=1,
+                        help="Explicit native transfer quadrature substeps per accepted geodesic step")
     parser.add_argument("--fractional-systematic",type=float,required=True)
     parser.add_argument("--log-gain-sigma",type=float,required=True)
     parser.add_argument("--shared-state",action="store_true")
@@ -55,7 +57,7 @@ def main(argv=None):
                args.camera_radius,args.workers,args.rtol,args.atol,args.tau_cut),
                family=args.family,spin_label=args.spin_label,pole=args.pole,
                fractional_systematic=args.fractional_systematic,log_gain_sigma=args.log_gain_sigma,
-               shared_state=args.shared_state)
+               shared_state=args.shared_state,transfer_substeps=args.transfer_substeps)
     if args.stage=="coarse":
         inclinations=args.inclinations or [163. if args.pole=="south" else 17.]
         zero={p.name:0. for p in problem.parameters if p.name.startswith("gain_")}
