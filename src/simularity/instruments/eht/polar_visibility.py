@@ -53,6 +53,49 @@ def reverse_circular_baseline(hands, weights):
     return values[..., order].conjugate(), w[..., order].copy()
 
 
+def grite_static_screen_to_north(stokes, alpha, beta):
+    """Passive rotation of real native GRITE pixel Stokes into projected North/East.
+
+    Only the standard unrolled, inward static camera is covered: alpha and beta
+    are the dimensionless pinhole coordinates, not angles in radians or sky
+    coordinates (native +alpha is West, +beta is North). The caller must check
+    the native output's declared basis and camera provenance before using this.
+    GRITE seeds e1 by projecting the observer azimuthal axis and e2 = n × e1
+    for the future photon n=(1,beta,-alpha)/h. Projected North is -e_theta
+    perpendicular to n. Its angle relative to e1 is atan2(n_r,n_theta*n_phi).
+
+    I and V do not change under this proper screen rotation. This does NOT
+    calibrate a magnetic-field convention or certify the polarized transfer
+    coefficients, and cannot be used for rolled/custom camera tetrads.
+    """
+    raw = np.asarray(stokes)
+    if (raw.ndim < 1 or raw.shape[-1] != 4 or np.iscomplexobj(raw)
+            or not np.isfinite(raw).all()):
+        raise ValueError("expected finite real native Stokes pixels")
+    a, b = np.asarray(alpha), np.asarray(beta)
+    if (a.shape != raw.shape[:-1] or b.shape != a.shape
+            or np.iscomplexobj(a) or np.iscomplexobj(b)
+            or not np.isfinite(a).all() or not np.isfinite(b).all()):
+        raise ValueError("explicit finite native pinhole coordinates for each Stokes pixel required")
+    h = np.hypot(np.hypot(1., a), b)
+    if not np.isfinite(h).all():
+        raise ValueError("invalid native screen normalization")
+    nr, nt, nphi = 1./h, b/h, -a/h
+    # Reject the projection degeneracies instead of assuming a different
+    # fallback basis outside the explicitly supported static camera geometry.
+    if np.any(np.square(nr)+np.square(nt) < 1e-16) or np.any(np.square(nr)+np.square(nphi) < 1e-16):
+        raise ValueError("degenerate native or North sky projection")
+    psi = np.arctan2(nr, nt*nphi)
+    c, qsin = np.cos(2*psi), np.sin(2*psi)
+    result = np.asarray(raw, dtype=float).copy()
+    q, u = result[...,1].copy(), result[...,2].copy()
+    result[...,1] = c*q+qsin*u
+    result[...,2] = -qsin*q+c*u
+    if not np.isfinite(result).all():
+        raise ValueError("nonfinite rotated Stokes")
+    return result
+
+
 def sample_stokes_visibilities(grid: ImageGrid, q_jy, u_jy, v_jy, u_lambda, v_lambda,
                                *, position_angle_rad: float = 0.0):
     """Four signed complex DFTs of one co-registered Jy/pixel I,Q,U,V image.

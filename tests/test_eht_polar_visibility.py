@@ -7,6 +7,7 @@ import pytest
 
 from simularity.instruments.eht.polar_visibility import (
     circular_to_stokes, closure_trace_product, reverse_circular_baseline,
+    grite_static_screen_to_north,
     sample_stokes_visibilities, stokes_to_circular,
 )
 from simularity.instruments.eht.visibility import ImageGrid
@@ -129,3 +130,33 @@ def test_reject_flags_ill_conditioning_and_bad_shape():
         circular_to_stokes([1,2,3])
     with pytest.raises(ValueError,match='matching'):
         reverse_circular_baseline([1,2,3,4],[1,2,3])
+
+
+def test_grite_static_basis_exact_projected_north_and_elliptical_jones():
+    # Known electric-field states in a direct projected local orthonormal basis.
+    a,b=np.meshgrid([-.012,0.,.012],[-.012,0.,.012])
+    native=[];expected=[]
+    for x,y in zip(a.ravel(),b.ravel()):
+        n=np.array([1.,y,-x]);n/=np.linalg.norm(n)
+        west=np.array([0.,0.,1.]);west-=np.dot(west,n)*n;west/=np.linalg.norm(west)
+        second=np.cross(n,west)
+        north=np.array([0.,-1.,0.]);north-=np.dot(north,n)*n;north/=np.linalg.norm(north)
+        east=np.cross(n,north)
+        # Mix North and East with complex amplitude to test linear and signed circular algebra.
+        field=(.6+.3j)*north+(-.2+.7j)*east
+        def stokes(e,f):
+            z=e*np.conj(f)
+            # IAU/ipole coherency convention (the rotation leaves either V convention invariant).
+            return [abs(e)**2+abs(f)**2,abs(e)**2-abs(f)**2,2*z.real,-2*z.imag]
+        native.append(stokes(np.dot(field,west),np.dot(field,second)))
+        expected.append(stokes(.6+.3j,-.2+.7j))
+    actual=grite_static_screen_to_north(np.array(native).reshape(3,3,4),a,b)
+    np.testing.assert_allclose(actual,np.array(expected).reshape(3,3,4),atol=2e-15,rtol=0)
+    central=grite_static_screen_to_north([1.,.3,-.2,.1],0.,0.)
+    np.testing.assert_allclose(central,[1.,-.3,.2,.1],atol=1e-15,rtol=0)
+    # A fixed central 90 degree rule is insufficient away from the center.
+    assert abs(actual[0,0,2]+np.array(native).reshape(3,3,4)[0,0,2])>1e-5
+    with pytest.raises(ValueError,match="coordinate"):
+        grite_static_screen_to_north(np.ones((3,3,4)),a,0.)
+    with pytest.raises(ValueError,match="degenerate"):
+        grite_static_screen_to_north([1.,0.,0.,0.],1e12,0.)
