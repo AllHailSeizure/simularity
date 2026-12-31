@@ -25,6 +25,8 @@ simularity = "simularity.cli:main"
 dev = ["build", "pytest", "twine", "scikit-build-core", "pybind11"]
 # OGIP FITS decoding for XMM-Newton spectral comparisons.
 xmm = ["astropy>=6"]
+# EHT calibrated polarimetric UVFITS reading.
+eht = ["astropy>=6"]
 # SKIRT native FITS spectral cube reading.
 skirt = ["astropy>=6"]
 # iharm3d / KHARMA HDF5 dump reading.
