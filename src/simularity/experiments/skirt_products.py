@@ -46,6 +46,17 @@ def _header_number(header, key):
     return float(value)
 
 
+def _reject_axis_matrices(header):
+    # Native SKIRT uses independent CDELT/CRPIX/CRVAL axes and reports the
+    # spectral coordinates separately. PC/CD matrices introduce a second
+    # coordinate convention, even when explicitly identity. Reject their
+    # presence rather than applying or silently ignoring a WCS transform.
+    # Include alternate WCS suffixes and the legacy six-digit form.
+    if any(re.fullmatch(r"(?:PC|CD)(?:[0-9]+_[0-9]+[A-Z]?|[0-9]{6})", key)
+           for key in header):
+        raise ValueError("unsupported SKIRT FITS PC/CD axis matrix")
+
+
 def _axis(header, i, n):
     if header.get(f"CUNIT{i}") != "arcsec" or str(header.get(f"CTYPE{i}", "")).strip():
         raise ValueError("expected linear projected SKIRT angular axes, not celestial WCS")
@@ -161,6 +172,7 @@ def import_cube(path, *, sed=None, experiment=None):
         if len(hdus) != 2 or not isinstance(hdus[0], fits.PrimaryHDU) or not isinstance(hdus[1], fits.TableHDU):
             raise ValueError("expected SKIRT primary image and ASCII spectral grid")
         header = hdus[0].header
+        _reject_axis_matrices(header)
         if (header.get("ORIGIN") != "SKIRT simulation" or header.get("BUNIT") != BUNIT
                 or header.get("NAXIS") != 3 or header.get("BITPIX") != -32
                 or header.get("CUNIT3") != "micron"
