@@ -18,7 +18,7 @@ Simularity can also design a bounded optical/near-IR dusty-galaxy experiment for
 
 ## Trace a camera
 
-The Cartesian Kerr–Schild solver traces static, ZAMO, circular, infalling, and boosted observers. `backend="python"` is NumPy/SciPy; `backend="cpp"` is the native C++20 engine.
+The bundled GRITE C++20 Cartesian Kerr–Schild solver traces static, ZAMO, circular, infalling, and boosted observers. Simularity uses `backend="cpp"`; independent Python reference verification lives in GRITE.
 
 ```python
 from simularity.bl.observer.observer import Event
