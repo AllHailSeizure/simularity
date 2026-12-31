@@ -197,3 +197,70 @@ def test_reject_unmatched_observer_even_if_same_angular_grid(tmp_path):
     sed.write_text(sed.read_text().replace("inclination 30.0", "inclination 75.0"))
     with pytest.raises(ValueError, match="observer"):
         import_cube(path, sed=sed)
+
+
+@pytest.mark.parametrize("matrix", [
+    {"PC1_1": 2.0, "PC2_2": 3.0},  # changes solid angle sixfold
+    {"CD1_1": 4.0, "CD2_2": 9.0, "CD3_3": 1.0},
+    {"PC1_2": 0.5},  # shear
+    {"PC1_1": 0.0, "PC1_2": -1.0, "PC2_1": 1.0, "PC2_2": 0.0},
+    {"PC1_3": 0.25},  # spatial/spectral coupling
+    {"CD3_2": 0.25},
+    {"PC1_1": 1.0, "PC2_2": 1.0, "PC3_3": 1.0},  # explicit identity is non-native
+    {"PC1_1A": 1.0},  # alternate WCS
+    {"CD1_1B": 1.0},
+    {"PC001001": 2.0},  # legacy matrix spelling
+    {"PC1_1": "invalid"},
+    {"PC1_1": "NaN"},
+    {"CD1_1": "Inf"},
+    {"PC0_1": None},
+])
+def test_reject_nonnative_fits_axis_matrix(tmp_path, matrix):
+    from astropy.io import fits
+
+    p = parameters()
+    run = skirt.export_experiment(p, tmp_path / "bundle")
+    path, sed, _ = fixture(tmp_path, p, sed_ratio=6.0)
+    with fits.open(path, mode="update") as hdus:
+        for key, value in matrix.items():
+            hdus[0].header[key] = value
+    with pytest.raises(ValueError, match="PC/CD axis matrix"):
+        import_cube(path)
+    with pytest.raises(ValueError, match="PC/CD axis matrix"):
+        import_cube(path, sed=sed, experiment=run.parent / skirt.META_NAME)
+
+
+def test_pc_scaling_would_change_physical_aperture_area(tmp_path):
+    from astropy.io import fits
+    from astropy.wcs import WCS
+
+    p = parameters()
+    run = skirt.export_experiment(p, tmp_path / "bundle")
+    path, sed, original = fixture(tmp_path, p)
+    manifest = run.parent / skirt.META_NAME
+    native = import_cube(path, sed=sed, experiment=manifest)
+    with fits.open(path) as hdus:
+        header = hdus[0].header.copy()
+    expected_area = abs(np.linalg.det(WCS(header, naxis=2).pixel_scale_matrix))
+    np.testing.assert_allclose(native.pixel_area_arcsec2, expected_area, rtol=1e-12)
+    np.testing.assert_allclose(native.aperture_flux_density,
+                               original.astype(float).sum(axis=(1, 2)) * expected_area,
+                               rtol=1e-12)
+    np.testing.assert_allclose(native.aperture_flux_density, native.total_flux_density, rtol=1e-11)
+    assert native.compatible_input_sha256 is not None
+
+    with fits.open(path, mode="update") as hdus:
+        hdus[0].header["PC1_1"] = 2.0
+        hdus[0].header["PC2_2"] = 3.0
+        header = hdus[0].header.copy()
+    transformed_area = abs(np.linalg.det(WCS(header, naxis=2).pixel_scale_matrix))
+    np.testing.assert_allclose(transformed_area, expected_area * 6, rtol=1e-12)
+    # Even if the SED agrees with the changed WCS, the bounded native importer
+    # must refuse the alternate geometry instead of treating it as a crop.
+    with sed.open("w", encoding="ascii") as stream:
+        stream.write(f'# SED at inclination {p["inclination"]} deg, azimuth 0 deg, distance {p["distance"]} Mpc\n')
+        stream.write("# column 1: wavelength; lambda (micron)\n# column 2: total flux; F_lambda (W/m2/micron)\n")
+        total = original.astype(float).sum(axis=(1, 2)) * transformed_area
+        np.savetxt(stream, np.column_stack((native.wavelength_micron, total)), fmt="%.12e")
+    with pytest.raises(ValueError, match="PC/CD axis matrix"):
+        import_cube(path, sed=sed, experiment=manifest)
