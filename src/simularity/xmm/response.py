@@ -224,6 +224,11 @@ class EpicPn:
             and np.allclose(self.arf.energ_hi, self.rmf.energ_hi, rtol=1e-6, atol=1e-8)
         ):
             raise ValueError("ARF and RMF energy bin boundaries differ")
+        # Edge-vector spectral integration cannot represent real gaps.
+        # Validate both grids before any fitting or folding.
+        self.arf.energy_edges
+        self.rmf.energy_edges
+        self.rmf._check_channels()
         _finite(self.energy_min, self.energy_max)
         if not 0.0 < self.energy_min < self.energy_max:
             raise ValueError("energy band requires 0 < E_min < E_max")
