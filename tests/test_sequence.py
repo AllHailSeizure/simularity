@@ -308,3 +308,27 @@ def test_grmhd_calibration_schema_roundtrip():
     assert_schema_invalid(sequence, load_sequence_schema())
     with pytest.raises(SequenceError, match="positive"):
         validate_sequence(sequence)
+
+
+@pytest.mark.parametrize("key", ["gamma_proton", "gamma_electron"])
+@pytest.mark.parametrize("bad", [1., 0., -1., float("inf"), float("nan"), True, "1.5"])
+def test_grmhd_species_indices_require_finite_numbers_above_one(key, bad):
+    with pytest.raises(SequenceError, match=key):
+        grmhd_fast_light_sequence(["dump.h5"], calibration={key: bad})
+
+
+def test_grmhd_species_calibration_schema_and_serialization():
+    seq = grmhd_fast_light_sequence(
+        ["dump.h5"], calibration={
+            "gamma_proton": 1.55, "gamma_electron": 1.4,
+            "heating_model": "moscibrodzka_species_v1",
+        },
+    )
+    assert_schema_valid(seq, load_sequence_schema())
+    assert parse_sequence_json(dumps_sequence(seq)) == seq
+    for key, invalid in (("gamma_proton", 1.), ("gamma_electron", False), ("heating_model", "unknown")):
+        bad = json.loads(dumps_sequence(seq))
+        bad["frames"][0]["scene"]["grmhd"][key] = invalid
+        assert_schema_invalid(bad, load_sequence_schema())
+        with pytest.raises(SequenceError, match=key):
+            validate_sequence(bad)

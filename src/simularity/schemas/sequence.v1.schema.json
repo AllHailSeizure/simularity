@@ -76,7 +76,10 @@
         "freq_hz": { "$ref": "#/$defs/positive_number" },
         "r_high": { "$ref": "#/$defs/positive_number" },
         "r_low": { "$ref": "#/$defs/positive_number" },
-        "sigma_cut": { "$ref": "#/$defs/positive_number" }
+        "sigma_cut": { "$ref": "#/$defs/positive_number" },
+        "heating_model": { "const": "moscibrodzka_species_v1" },
+        "gamma_proton": { "type": "number", "exclusiveMinimum": 1 },
+        "gamma_electron": { "type": "number", "exclusiveMinimum": 1 }
       }
     },
     "scene": {

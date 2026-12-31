@@ -60,7 +60,10 @@
         "doi": { "type": "string" },
         "R_high": { "type": "number" },
         "R_low": { "type": "number" },
-        "sigma_cut": { "type": "number" }
+        "sigma_cut": { "type": "number" },
+        "heating_model": { "type": "string", "minLength": 1 },
+        "gamma_proton": { "type": "number", "exclusiveMinimum": 1 },
+        "gamma_electron": { "type": "number", "exclusiveMinimum": 1 }
       }
     },
     "provenance_record": {

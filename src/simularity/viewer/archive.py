@@ -13,7 +13,7 @@ from simularity.bl.observer.observer import Event
 from simularity.ks.camera import CartesianObserver, pinhole_view
 from simularity.manifest import LoadedArchive, ManifestError, load_archive
 from simularity.sequence.runner import camera_from_frame
-from simularity.sequence.schema import FRAME_KEYS
+from simularity.sequence.schema import FRAME_KEYS, GRMHD_HEATING_KEYS
 
 def as_archive(archive: LoadedArchive | str | Path) -> LoadedArchive:
     """Return a loaded archive, reading a path when needed."""
@@ -60,7 +60,17 @@ def camera_from_config(config: Mapping[str, Any]) -> CartesianObserver:
     """Rebuild the Cartesian camera stored in ``config_json``."""
     if is_sequence_frame(config):
         try:
-            return camera_from_frame({key: config[key] for key in FRAME_KEYS})
+            frame = {key: config[key] for key in FRAME_KEYS}
+            # Heating metadata is irrelevant to a geometrical camera. Strip
+            # only these fields on a private copy so a missing/unsupported
+            # archived heating model cannot hide the geometry-only history.
+            scene = frame["scene"]
+            if isinstance(scene, Mapping) and isinstance(scene.get("grmhd"), Mapping):
+                frame["scene"] = {**scene, "grmhd": {
+                    key: value for key, value in scene["grmhd"].items()
+                    if key not in GRMHD_HEATING_KEYS
+                }}
+            return camera_from_frame(frame)
         except (KeyError, ValueError, RuntimeError) as exc:
             raise ManifestError(f"invalid stored KS sequence camera: {exc}") from exc
     required = ("spin", "r", "theta", "phi")

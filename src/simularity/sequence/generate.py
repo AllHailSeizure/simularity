@@ -367,7 +367,7 @@ def grmhd_fast_light_sequence(
     paths: Sequence[str],
     *,
     times: Sequence[float] | None = None,
-    calibration: Mapping[str, float] | None = None,
+    calibration: Mapping[str, float | str] | None = None,
     M: float = 1.0,
     spin: float = 0.0,
     charge: float = 0.0,
@@ -385,7 +385,9 @@ def grmhd_fast_light_sequence(
 
     To render rather than only store the states, supply an explicit common
     calibration (mass_msun, distance_pc, m_unit_g, freq_hz, r_high, r_low,
-    sigma_cut). The executor supports exterior far-field transfer.
+    sigma_cut). Optional gamma_proton and gamma_electron override the
+    species indices; the renderer records the resolved values and heating
+    model for each new frame. The executor supports exterior far-field transfer.
     """
     calibration = dict(calibration or {})
     if {"path", "time"} & calibration.keys():

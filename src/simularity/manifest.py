@@ -266,12 +266,14 @@ def _validate_physical_scale(scale: Any, capabilities: Iterable[str]) -> dict[st
             )
         cleaned = {}
         for key, value in source.items():
-            if key in {"filename", "doi"}:
+            if key in {"filename", "doi", "heating_model"}:
                 if not isinstance(value, str) or not value:
                     raise ManifestError(f"grmhd_source.{key} must be a non-empty string")
                 cleaned[key] = value
             elif not _is_number(value):
                 raise ManifestError(f"grmhd_source.{key} must be a finite number")
+            elif key in {"gamma_proton", "gamma_electron"} and value <= 1.0:
+                raise ManifestError(f"grmhd_source.{key} must exceed 1")
             else:
                 cleaned[key] = float(value)
         validated["grmhd_source"] = cleaned

@@ -41,9 +41,12 @@ from simularity.manifest import (
 )
 from simularity.sequence.schema import (
     GRMHD_CALIBRATION_KEYS,
+    GRMHD_HEATING_MODEL,
+    GRMHD_SPECIES_KEYS,
     SequenceError,
     parse_sequence_json,
     resolve_scene_paths,
+    validate_grmhd_heating,
     validate_sequence,
 )
 from simularity.sequence.state import check_tetrad_orthonormal, scene_geometry
@@ -164,6 +167,21 @@ def renderer_provenance(backend: str) -> dict[str, Any]:
     return provenance
 
 
+def _resolved_grmhd_scene(scene: Mapping[str, Any]) -> dict[str, Any]:
+    """Resolve current heating defaults for a new render, never for replay."""
+    resolved = dict(scene)
+    if "grmhd" in scene:
+        from simularity.transfer.grmhd.plasma import GAMMA_ELECTRON, GAMMA_PROTON
+
+        grmhd = dict(scene["grmhd"])
+        grmhd.setdefault("heating_model", GRMHD_HEATING_MODEL)
+        grmhd.setdefault("gamma_proton", GAMMA_PROTON)
+        grmhd.setdefault("gamma_electron", GAMMA_ELECTRON)
+        grmhd.update(validate_grmhd_heating(grmhd, required=True))
+        resolved["grmhd"] = grmhd
+    return resolved
+
+
 def frame_config(
     frame: Mapping[str, Any],
     *,
@@ -183,7 +201,7 @@ def frame_config(
         "e1_ks": list(frame["e1_ks"]),
         "e2_ks": list(frame["e2_ks"]),
         "e3_ks": list(frame["e3_ks"]),
-        "scene": dict(frame["scene"]),
+        "scene": _resolved_grmhd_scene(frame["scene"]),
         "size": settings["size"],
         "fov": settings["fov"],
         "yaw": settings["yaw"],
@@ -324,6 +342,7 @@ def _physical_scale(config: Mapping[str, Any]) -> dict[str, Any] | None:
             "R_high": grmhd["r_high"],
             "R_low": grmhd["r_low"],
             "sigma_cut": grmhd["sigma_cut"],
+            **validate_grmhd_heating(grmhd),
         },
     }
 
@@ -366,7 +385,9 @@ def _render_grmhd(camera, grmhd, size, fov, options):
     plasma = GrmhdPlasma.from_file(
         grmhd["path"],
         geometry=geometry,
-        **{key: grmhd[key] for key in ("mass_msun", "m_unit_g", "r_high", "r_low", "sigma_cut")},
+        **{key: grmhd[key] for key in (
+            "mass_msun", "m_unit_g", "r_high", "r_low", "sigma_cut", *GRMHD_SPECIES_KEYS
+        )},
     )
     if camera.r <= plasma.dump.r_out * geometry.M:
         raise SequenceError("GRMHD camera must lie outside the dump's outer radius")
@@ -408,7 +429,7 @@ def render_frame_fields(frame: Mapping[str, Any], settings: Mapping[str, Any]) -
     fov = math.radians(float(settings["fov"]))
     options = {key: settings[key] for key in ("backend", "rtol", "atol", "workers")}
     options["yaw"] = math.radians(float(settings["yaw"]))
-    scene = frame["scene"]
+    scene = _resolved_grmhd_scene(frame["scene"])
     if scene.get("sky"):
         from simularity.sequence.sky import render_sky_fields
         return render_sky_fields(camera, scene["sky"], size, fov, options)
@@ -508,6 +529,10 @@ def run_sequence(
     settings = resolve_render_settings(render_settings)
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
+    # Freeze the selected calibration in newly written sequence documents.
+    # Loading one for inspection never injects defaults or modifies an archive.
+    for frame in document["frames"]:
+        frame["scene"] = _resolved_grmhd_scene(frame["scene"])
     destination = directory / SEQUENCE_CONFIG_NAME
     if source_path is None or source_path.resolve() != destination.resolve():
         _atomic_write_json(destination, document)
@@ -566,7 +591,9 @@ def run_sequence(
                     started_at=started_at,
                 )
                 continue
-            fields, capabilities = render_frame_fields(frame, settings)
+            fields, capabilities = render_frame_fields(
+                {**frame, "scene": expected["scene"]}, settings,
+            )
             if "grmhd_sha256" in expected and _dump_sha256(
                 Path(frame["scene"]["grmhd"]["path"])
             ) != expected["grmhd_sha256"]:
