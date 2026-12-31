@@ -1,9 +1,9 @@
 """Scotopic, mesopic and photopic response with retinal clipping.
 
-Low retinal luminance is rod-dominated: the appearance is achromatic
-and blue-shifted toward the scotopic peak. High luminance is fully
-trichromatic. Bright regions clip cleanly to white at the bare-eye
-saturation threshold instead of wrapping or auto-rescaling.
+Low retinal luminance is rod-dominated: the appearance is achromatic.
+The scotopic shift in spectral sensitivity affects luminance, not hue.
+High luminance is fully trichromatic. Bright regions clip cleanly to
+white at the bare-eye saturation threshold instead of wrapping or auto-rescaling.
 """
 
 from __future__ import annotations
@@ -12,13 +12,7 @@ import math
 
 import numpy as np
 
-from simularity.instruments.eye.cie import (
-    CIE_WAVELENGTH_NM,
-    CIE_X_BAR,
-    CIE_Y_BAR,
-    CIE_Z_BAR,
-    blackbody_photopic_luminance,
-)
+from simularity.instruments.eye.cie import blackbody_photopic_luminance
 
 # Bare-eye retinal saturation is the photopic luminance of a 1800 K blackbody.
 RETINAL_SATURATION_TEMPERATURE_K = 1800.0
@@ -60,21 +54,14 @@ def mesopic_luminance(photopic, scotopic):
     return weight * photopic_arr + (1.0 - weight) * scotopic_arr
 
 
-def _scotopic_white_xyz() -> np.ndarray:
-    """CIE XYZ of the 507 nm scotopic peak, normalised to ``Y = 1``."""
-    x_bar = float(np.interp(507.0, CIE_WAVELENGTH_NM, CIE_X_BAR))
-    y_bar = float(np.interp(507.0, CIE_WAVELENGTH_NM, CIE_Y_BAR))
-    z_bar = float(np.interp(507.0, CIE_WAVELENGTH_NM, CIE_Z_BAR))
-    if y_bar <= 0.0:
-        return np.array([0.05, 1.0, 0.80], dtype=float)
-    return np.array([x_bar / y_bar, 1.0, z_bar / y_bar], dtype=float)
-
-
-SCOTOPIC_WHITE_XYZ = _scotopic_white_xyz()
+# Display D65 white, normalized to Y = 1. The 507 nm sensitivity peak
+# is already represented in scotopic luminance, not a perceived hue.
+# CIE S 017:2020, 17-22-017: https://cie.co.at/eilvterm/17-22-017
+SCOTOPIC_WHITE_XYZ = np.array([0.95047, 1.0, 1.08883], dtype=float)
 
 
 def mesopic_xyz(xyz, photopic, scotopic):
-    """Desaturate XYZ toward scotopic white as rods take over."""
+    """Blend cone XYZ toward achromatic display white as rods take over."""
     values = np.asarray(xyz, dtype=float)
     photopic_arr = np.asarray(photopic, dtype=float)
     scotopic_arr = np.asarray(scotopic, dtype=float)
