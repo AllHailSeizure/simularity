@@ -239,6 +239,129 @@ def test_import_strict_metadata_and_unchanged_eht(tmp_path):
         import_grite_result(result, run_file=run)
 
 
+def grmhd_fixture(run):
+    """Manufactured scalar result matching the native GRMHD output contract."""
+    from simularity.transfer.units import gravitational_radius_cm_from_msun
+
+    manifest = read_json_bytes(run.read_bytes())
+    p = manifest["parameters"]
+    d = native_fixture(run)
+    d["engine_revision"] = manifest["engine_revision"]
+    d["command"] = "grmhd"
+    d["run_file"]["assets"] = manifest["assets"]
+    d["input"].pop("test")
+    d["input"].pop("inclination_deg")
+    d["input"].update(
+        a_geom=0.5,
+        camera_radius_m=p["camera-radius-m"],
+        fov_m=p["fov-m"],
+        theta_deg=p["theta-deg"],
+        phi_deg=p["phi-deg"],
+        r_g_cm=gravitational_radius_cm_from_msun(6.2e9),
+        r_stop=1 + np.sqrt(1 - 0.5**2) + p["horizon-gap"],
+        r_emit=20,
+        r_escape=p["camera-radius-m"],
+        lam_max=p["lam-max"],
+        model={
+            "mass_msun": 6.2e9,
+            "r_high": p["r-high"],
+            "r_low": p["r-low"],
+            "sigma_cut": p["sigma-cut"],
+            "gamma_electron": p["gamma-electron"],
+            "gamma_proton": p["gamma-proton"],
+        },
+    )
+    return d
+
+
+def test_grmhd_import_calibration_provenance(tmp_path):
+    source = tmp_path / "snapshot.txt"
+    source.write_text(SNAPSHOT, encoding="ascii")
+    params = dict(
+        defaults("grmhd"),
+        size=2,
+        **{"camera-radius-m": 100, "fov-m": 20, "nu-hz": 2.3e11},
+    )
+    run = export_experiment(
+        "grmhd",
+        params,
+        tmp_path / "local",
+        snapshot=source,
+        revision=REV,
+        distance_cm=2.4e22,
+    )
+    moved = tmp_path / "relocated bundle"
+    shutil.move(run.parent, moved)
+    run = moved / "run.json"
+    experiment = moved / "experiment.json"
+    result = tmp_path / "result.json"
+    native = grmhd_fixture(run)
+    result.write_bytes(json_bytes(native))
+    valid = import_grite_result(result, experiment=experiment)
+    assert valid.matched_run
+    grid = valid.eht_grid()
+    assert grid.total_flux_jy > 0
+    for kwargs in ({}, {"run_file": run}, {"experiment": experiment}):
+        for key, value in (
+            ("r_g_cm", native["input"]["r_g_cm"] * 2),
+            ("mass_msun", 1.24e10),
+            ("mass_msun", None),
+            ("mass_msun", True),
+            ("mass_msun", 0),
+            ("mass_msun", -1),
+        ):
+            bad = json.loads(json_bytes(native))
+            if key == "mass_msun":
+                bad["input"]["model"][key] = value
+            else:
+                bad["input"][key] = value
+            result.write_bytes(json_bytes(bad))
+            with pytest.raises(ValueError, match="mass|gravitational radius"):
+                import_grite_result(result, **kwargs)
+    modified = json.loads(json_bytes(native))
+    modified["input"]["r_g_cm"] *= 2
+    modified["input"]["model"]["mass_msun"] *= 2
+    result.write_bytes(json_bytes(modified))
+    with pytest.raises(ValueError, match="verified snapshot header"):
+        import_grite_result(result, experiment=experiment)
+    # Bare native run pairing only proves the JSON input reference, not the
+    # local asset bytes (which may reside on the remote computer).
+    (moved / "assets/snapshot.txt").unlink()
+    bare = import_grite_result(result, run_file=run, distance_cm=2.4e22)
+    assert bare.matched_run
+    assert not import_grite_result(result).matched_run
+    with pytest.raises(ValueError, match="missing"):
+        import_grite_result(result, experiment=experiment)
+    source_bytes = source.read_bytes()
+    (moved / "assets/snapshot.txt").write_bytes(source_bytes)
+    result.write_bytes(json_bytes(native))
+    restored = import_grite_result(result, experiment=experiment).eht_grid()
+    assert restored.total_flux_jy == grid.total_flux_jy
+    assert restored.pixel_rad == grid.pixel_rad
+    (moved / "assets/snapshot.txt").write_bytes(source_bytes + b" ")
+    with pytest.raises(ValueError, match="asset hash differs"):
+        import_grite_result(result, experiment=experiment)
+
+
+def test_verified_snapshot_header_stream(tmp_path):
+    # Native whitespace-separated format permits field boundaries across
+    # read blocks. Hash the exact same stream that supplied the mass.
+    from simularity.experiments.grite import _verified_snapshot_mass
+
+    snapshot = tmp_path / "snapshot.txt"
+    original = SNAPSHOT.encode("ascii")
+    mass_token = b"6200000000"
+    for offset in (4093, 8191):
+        padding = offset - original.index(mass_token)
+        raw = original.replace(mass_token, b" " * padding + mass_token)
+        snapshot.write_bytes(raw)
+        assert (
+            _verified_snapshot_mass(snapshot, hashlib.sha256(raw).hexdigest()) == 6.2e9
+        )
+        with pytest.raises(ValueError, match="asset hash differs"):
+            _verified_snapshot_mass(snapshot, "a" * 64)
+
+
 def test_imported_sequence_fixed_scale(tmp_path, monkeypatch):
     from PIL import Image
 
@@ -340,6 +463,23 @@ def test_installed_standalone_native_roundtrip(tmp_path, command):
                 image.optical_depth, control.optical_depth, rtol=1e-11, atol=1e-15
             )
     if snapshot is not None:
+        # Check actual native output paired with the original full bundle.
+        paired = import_grite_result(
+            output, experiment=run.parent / "experiment.json", distance_cm=2.4e22
+        )
+        assert paired.matched_run
+        np.testing.assert_array_equal(paired.intensity_nu, image.intensity_nu)
+        assert paired.eht_grid().total_flux_jy == image.eht_grid().total_flux_jy
+        assert paired.eht_grid().pixel_rad == image.eht_grid().pixel_rad
+        changed = read_json_bytes(result.stdout)
+        changed["input"]["r_g_cm"] *= 2
+        output.write_bytes(json_bytes(changed))
+        with pytest.raises(ValueError, match="gravitational radius"):
+            import_grite_result(output, experiment=run.parent / "experiment.json")
+        changed["input"]["model"]["mass_msun"] *= 2
+        output.write_bytes(json_bytes(changed))
+        with pytest.raises(ValueError, match="verified snapshot header"):
+            import_grite_result(output, experiment=run.parent / "experiment.json")
         (relocated / "assets/snapshot.txt").write_bytes(b"tampered")
         bad = subprocess.run(
             [exe, "run", "run.json"], cwd=relocated, capture_output=True
