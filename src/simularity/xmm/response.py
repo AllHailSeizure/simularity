@@ -96,13 +96,13 @@ def background_ratio(
     return ratio
 
 
-def wstat(
+def _wstat_terms(
     source_counts,
     background_counts,
     model_counts,
     ratio,
     mask,
-) -> float:
+) -> np.ndarray:
     """Poisson profile-likelihood W-stat on the masked channels.
 
     ``s`` are the unsubtracted source-region counts, ``b`` the
@@ -140,7 +140,19 @@ def wstat(
     w[positive_s] += s[positive_s] * np.log(s[positive_s] / source_term[positive_s])
     positive_b = b > 0.0
     w[positive_b] += b[positive_b] * np.log(b[positive_b] / beta[positive_b])
-    return float(2.0 * np.sum(w))
+    return w
+
+
+def wstat(source_counts, background_counts, model_counts, ratio, mask) -> float:
+    """Poisson profile-likelihood W-stat on ungrouped masked channels."""
+    return float(2.0 * np.sum(_wstat_terms(
+        source_counts, background_counts, model_counts, ratio, mask
+    )))
+
+
+def wstat_contributions(source_counts, background_counts, model_counts, ratio, mask):
+    """Additive ungrouped W-stat contributions in masked-channel order."""
+    return 2.0 * _wstat_terms(source_counts, background_counts, model_counts, ratio, mask)
 
 
 def chi2_grouped(
