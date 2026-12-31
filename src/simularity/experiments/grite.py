@@ -417,8 +417,40 @@ def export_experiment(
     return run_path
 
 
-def load_experiment(path):
-    """Load relocatable observatory metadata and verify native run/asset hashes."""
+def _verified_snapshot_mass(path, expected_hash):
+    """Read the header mass and verify the digest from the same byte stream."""
+    tokens = []
+    pending = b""
+    hasher = hashlib.sha256()
+    with path.open("rb") as stream:
+        # The mass is the ninth whitespace-separated token. Keep only that
+        # prefix, not the potentially multi-gigabyte grid.
+        while len(tokens) < 9:
+            block = stream.read(4096)
+            if not block:
+                break
+            hasher.update(block)
+            data = pending + block
+            parts = data.split()
+            pending = parts.pop() if parts and not data[-1:].isspace() else b""
+            if len(pending) > 4096:
+                raise ValueError("oversized native snapshot header token")
+            tokens.extend(parts[: 9 - len(tokens)])
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            hasher.update(block)
+    if hasher.hexdigest() != expected_hash:
+        raise ValueError("asset hash differs")
+    if len(tokens) != 9 or tokens[0] != b"GRITE-SNAPSHOT-1":
+        raise ValueError("invalid native snapshot header")
+    try:
+        mass = float(tokens[8])
+    except (ValueError, OverflowError) as exc:
+        raise ValueError("invalid native snapshot mass") from exc
+    return F("snapshot mass", None, "solar masses", strictly_positive=True).check(mass)
+
+
+def _load_experiment(path):
+    """Return the verified bundle's native run, distance and optional snapshot mass."""
     metadata_path = Path(path)
     doc = read_json_bytes(metadata_path.read_bytes())
     _keys(doc, ("schema_version", "engine", "run_path", "run_sha256", "distance_cm"))
@@ -437,7 +469,17 @@ def load_experiment(path):
     ):
         raise ValueError("experiment native input file hash differs")
     _, run_doc = read_run_file(run)
-    validate_run_file(run_doc, run.parent)
+    snapshot_mass = None
+    if run_doc["command"] == "grmhd":
+        snapshot = run_doc["assets"]["snapshot"]
+        asset = _bundle_asset(run.parent, snapshot["path"])
+        snapshot_mass = _verified_snapshot_mass(asset, snapshot["sha256"])
     if doc["distance_cm"] is not None:
         F("distance", None, "cm", strictly_positive=True).check(doc["distance_cm"])
-    return run, doc["distance_cm"]
+    return run, doc["distance_cm"], snapshot_mass
+
+
+def load_experiment(path):
+    """Load relocatable observatory metadata and verify native run/asset hashes."""
+    run, distance, _ = _load_experiment(path)
+    return run, distance
