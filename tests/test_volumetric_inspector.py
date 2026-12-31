@@ -90,7 +90,7 @@ def test_unpinned_volumetric_retrace_is_unverified():
 
 def test_species_heating_cache_identity_and_legacy_replay(tmp_path, monkeypatch):
     """Use the same real dump for both old species and the corrected model."""
-    from simularity.sequence.runner import frame_archive_is_valid, frame_config, resolve_render_settings
+    from simularity.sequence.runner import frame_archive_is_valid, frame_config, render_frame_fields, resolve_render_settings
     from simularity.sequence.schema import GRMHD_HEATING_KEYS
     from simularity.transfer.grmhd.medium import GrmhdPlasma, GrmhdMedium
     from simularity.transfer.backend import native_grmhd_medium
@@ -122,7 +122,9 @@ def test_species_heating_cache_identity_and_legacy_replay(tmp_path, monkeypatch)
     assert replay.metadata["transfer_retrace"]["status"] == "matched"
 
     # Both species can be overridden, independently of the dump bulk EOS.
-    custom = {**CALIBRATION, "gamma_proton": 1.6, "gamma_electron": 1.4}
+    # With R_high=R_low=3, the pair (1.6, 1.4) is accidentally
+    # degenerate with the current defaults. Choose a nondegenerate pair.
+    custom = {**CALIBRATION, "gamma_proton": 1.55, "gamma_electron": 1.4}
     new_seq = grmhd_fast_light_sequence(
         [str(dump)], times=[0], calibration=custom, spin=.94, r=100, theta=np.pi/3,
     )
@@ -143,6 +145,10 @@ def test_species_heating_cache_identity_and_legacy_replay(tmp_path, monkeypatch)
     cpp_state = cpp.fluid_state(5., 0., 0.)
     assert py_state.theta_e > 0
     assert cpp_state["theta_e"] == pytest.approx(py_state.theta_e, rel=1e-10)
+    default_seq = grmhd_fast_light_sequence(
+        [str(dump)], times=[0], calibration=CALIBRATION, spin=.94, r=100, theta=np.pi/3,
+    )
+    default_fields, _ = render_frame_fields(default_seq["frames"][0], settings)
 
     run_sequence(new_seq, out, render_settings=settings)
     new = load_archive(frame_directory(out, 0))
@@ -154,6 +160,8 @@ def test_species_heating_cache_identity_and_legacy_replay(tmp_path, monkeypatch)
     assert new.arrays["specific_intensity_cgs"][0, 0] != pytest.approx(
         old.arrays["specific_intensity_cgs"][0, 0], rel=1e-3, abs=0
     )
+    for key in ("specific_intensity_cgs", "optical_depth"):
+        assert new.arrays[key][0, 0] != pytest.approx(default_fields[key][0, 0], rel=1e-3, abs=0)
     assert frame_archive_is_valid(frame_directory(out, 0), expected)
 
     # Old files without heating metadata must not be reinterpreted as today's
