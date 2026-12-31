@@ -295,13 +295,18 @@ def _check_native_input(command, p, actual):
 
 
 def import_grite_result(path, *, run_file=None, experiment=None, distance_cm=None):
-    """Import a successful scalar result with explicit, optionally verified run provenance."""
+    """Import a scalar result; a bare run file pairs input JSON only.
+
+    A complete experiment additionally verifies local asset bytes and snapshot
+    mass. Neither form authenticates external execution.
+    """
+    snapshot_mass = None
     if experiment is not None:
         if run_file is not None:
             raise ValueError("choose either experiment metadata or a native run file")
-        from .grite import load_experiment
+        from .grite import _load_experiment
 
-        run_file, stored_distance = load_experiment(experiment)
+        run_file, stored_distance, snapshot_mass = _load_experiment(experiment)
         if (
             distance_cm is not None
             and stored_distance is not None
@@ -376,6 +381,20 @@ def import_grite_result(path, *, run_file=None, experiment=None, distance_cm=Non
     if not isinstance(actual, dict) or actual.get("observer") != "static":
         raise ValueError("unsupported camera metadata")
     params = _native_parameters(command, actual)
+    r_g_cm = _numeric(actual.get("r_g_cm"), "gravitational radius", positive=True)
+    if command == "grmhd":
+        from simularity.transfer.units import gravitational_radius_cm_from_msun
+
+        model_mass = _numeric(
+            actual.get("model", {}).get("mass_msun"), "snapshot mass", positive=True
+        )
+        expected_radius = gravitational_radius_cm_from_msun(model_mass)
+        # GRITE and Simularity use the same CGS constants. Permit only
+        # roundoff in the decimal/native double conversion.
+        if not math.isclose(r_g_cm, expected_radius, rel_tol=1e-14, abs_tol=0):
+            raise ValueError("result gravitational radius differs from snapshot mass")
+        if snapshot_mass is not None and model_mass != snapshot_mass:
+            raise ValueError("result mass differs from verified snapshot header")
     for f in ("r_stop", "r_emit", "r_escape", "lam_max"):
         _numeric(actual.get(f), f, positive=True)
     spin = _numeric(actual.get("a_geom"), "a_geom")
@@ -447,7 +466,7 @@ def import_grite_result(path, *, run_file=None, experiment=None, distance_cm=Non
         _numeric(actual.get("camera_radius_m"), "camera radius", positive=True),
         _numeric(actual.get("fov_m"), "fov", positive=True),
         mass,
-        _numeric(actual.get("r_g_cm"), "gravitational radius", positive=True),
+        r_g_cm,
         distance_cm,
         rev,
         doc["engine_version"],
