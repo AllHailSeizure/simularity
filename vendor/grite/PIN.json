@@ -1,11 +1,11 @@
 {
-  "commit": "a006095c3b22a8c85a4d9cbf9d91df6c28046392",
+  "commit": "c2e09ca99fb0eb65318e2770eaadaf117414f7b7",
   "files": {
     "CMakeLists.txt": "bea7a52e5d48a349e625a39f921d80144a7c094fc62eaf46524523ccbdbb5cf4",
     "LICENSE": "a3913383d441a69f5b29dc24e37daed463eec237c760c19c444fb0237f0f7da7",
     "SOURCE_PROVENANCE.md": "d39d3db6b9de98107cd5aea8655b5e442dfc330b99dd443783916e032f96526c",
     "bindings/native.cpp": "2e52b7db3690b4d1214a8e7a27692e9038f03113c5cef0a467cf97becf75c241",
-    "cli/main.cpp": "876e8fde9d9ce717444a104a07d9eaf4fb96b7abf64653ad65b0871c337dce2f",
+    "cli/main.cpp": "bd91aa996b930327cb6332596b0eb8e75e9d1dd99d7db072ca05b840806906a0",
     "cli/runfile.cpp": "a7756e00f1e67c8a2f825c6bf6da6a66a8f189677ba84a56c2dc0632a0659f5e",
     "cli/runfile.hpp": "ccb6ff2365e8771a7f3642a765f99fe6b10751dd4bdf70d5260a5bd7303819d7",
     "cmake/GRITEConfig.cmake.in": "d185497641d83212020692e2828dc06ef5a2c4e397849828704ee915b5f435a4",
@@ -85,7 +85,7 @@
     "src/worldline.cpp": "1bb366a05f094e9e7f605fde2eab7bfc667fc836499b22a9400bdc94baf9be89",
     "tests/cli_reference.cpp": "f6bdd217ed2eca5a4288573f4d2908dd8c5b6ba4fd36ddaeaf7e5c38028cf806",
     "tests/cli_runfile.cmake": "e33e6c8d71cec9199673ad2827e9294c83cf4bba19e0716a0db09a238e46708b",
-    "tests/cli_smoke.cmake": "33dd8277135ad4644ace2d375ce9ea58f58025f259c46e67bb4df228f78970c6",
+    "tests/cli_smoke.cmake": "ddabf51141bca92a70db3eba7004caecc10445a41d2b3066f9f44a9144d5ebbe",
     "tests/installed_consumer/CMakeLists.txt": "a2ddb0075d4f66b22c2ccbd9b195c304a4fdc297845e4b9cdae5d0adb2b99c94",
     "tests/installed_consumer/main.cpp": "44d112ee9116325fe379f88870043ad0a1a1c5acd1a2a49aa441189ce8af928b",
     "tests/test_batch.cpp": "b101d7b595e9592c6882427bc1f0c29a0663ed428532a3a6b5100c9072e9be7b",

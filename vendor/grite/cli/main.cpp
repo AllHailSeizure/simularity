@@ -45,7 +45,7 @@ Usage:
   grite disc [trace options] --r-out R
   grite trace-batch: whitespace-separated local dx dy dz, one ray per line.
   grite trace-history: finite accepted Kerr-Schild states only.
-  grite polarized-thin-disc [--size N --a A --r-out R --camera-radius-m R --theta-deg T --fov-m F --mass-msun M --mdot-edd-rest R --nu-hz F --color-factor C --max-step L --workers W]
+  grite polarized-thin-disc --size N [--a A --r-out R --camera-radius-m R --theta-deg T --fov-m F --mass-msun M --mdot-edd-rest R --nu-hz F --color-factor C --max-step L --workers W]
   grite polarized-riaf|polarized-grmhd [corresponding scalar input options; --max-step instead of --tau-cut]
   grite riaf|jet --size N --r-g-cm LENGTH --nu-hz F --camera-radius-m R --fov-m F [--a A --theta-deg T --workers W]
   grite grmhd --snapshot FILE --size N --nu-hz F --camera-radius-m R --fov-m F [--theta-deg T --workers W]
@@ -699,7 +699,7 @@ int polarized_disc_command(Arguments& args,std::ostream& out){
     const double radius=args.number("--camera-radius-m",10000.);
     const double inclination=args.number("--theta-deg",75.),phi=args.number("--phi-deg",0.);
     const double fov=args.number("--fov-m",40.);
-    const int size=args.integer("--size",80),workers=args.integer("--workers",1);
+    const int size=args.integer("--size"),workers=args.integer("--workers",1);
     const ThinDisc disc(1.,spin,r_out);
     PolarizedDiscOptions opt;
     opt.mass_msun=args.number("--mass-msun",opt.mass_msun);

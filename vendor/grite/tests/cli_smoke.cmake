@@ -285,3 +285,17 @@ if(i LESS 0.999999999999 OR i GREATER 1.000000000001 OR q LESS 0.540302305867 OR
 endif()
 run_error(2 polarized-slab --j-i 2 --j-q 1 --alpha-i 1 --alpha-q 1.2 --path-cm 1)
 run_ok(formal polarized-slab --domain formal-benchmark --j-i 2 --j-q 1 --alpha-i 1 --alpha-q 1.2 --path-cm 1)
+# Image resolution must be explicit; omission must not render a thumbnail.
+execute_process(COMMAND "${GRITE_EXE}" polarized-thin-disc
+    RESULT_VARIABLE status OUTPUT_VARIABLE stdout ERROR_VARIABLE stderr)
+if(NOT status EQUAL 2 OR stdout OR NOT stderr MATCHES "--size")
+    message(FATAL_ERROR "missing polarized image size must fail without output: ${status} ${stdout} ${stderr}")
+endif()
+run_error(2 polarized-thin-disc --size 0)
+run_error(2 polarized-thin-disc --size 2049)
+run_ok(polar_disc polarized-thin-disc --size 2 --workers 1)
+string(JSON rows GET "${polar_disc}" shape 0)
+string(JSON cols GET "${polar_disc}" shape 1)
+if(NOT rows EQUAL 2 OR NOT cols EQUAL 2)
+    message(FATAL_ERROR "explicit thin-disc resolution was not honored: ${polar_disc}")
+endif()
