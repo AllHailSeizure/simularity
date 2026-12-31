@@ -276,3 +276,69 @@ def test_epicpn_rejects_mismatched_channel_identifiers():
             arf=arf,
             rmf=rmf,
         )
+
+
+def test_adaptive_spectrum_density_and_original_likelihood(tmp_path):
+    """A flat spectrum stays flat despite varying adaptive group widths."""
+    from dataclasses import replace
+    from PIL import Image
+    from simularity.xmm.production import _draw_spectrum_png
+    from simularity.xmm.spectrum_display import group_channels, spectrum_display_diagnostics
+
+    # Uniform channel widths except for the last channel; adaptive grouping
+    # also varies when a source count threshold is reached at differing widths.
+    edges = np.array([7.5, 7.625, 7.75, 8, 8.125, 8.375, 8.875, 9, 9.125, 9.25, 9.5, 10])
+    widths = np.diff(edges)
+    n = len(widths)
+    rmf = replace(_diagonal_rmf(n), ebounds_e_min=edges[:-1], ebounds_e_max=edges[1:])
+    arf = Arf(rmf.energ_lo, rmf.energ_hi, np.ones(n))
+    background = 16 * widths
+    model = 96 * widths
+    source = model + background / 2
+    quality = np.zeros(n, dtype=int)
+    quality[4] = 1  # the group crossing this gap must not count its width.
+    source[4] = 4000
+    model[4] = 1400
+    epic = EpicPn(_pha(source, backscal=0.5, quality=quality), _pha(background), arf, rmf)
+    model[3] = 12.0
+    w_before = epic.wstat(model)
+    groups = group_channels(epic, model)
+    assert [g.indices for g in groups] == [(0, 1), (2,), (3, 5), (6, 7), (8, 9), (10,)]
+    assert len(set(g.width_kev for g in groups)) > 1
+    for g in groups:
+        ids = list(g.indices)
+        expected_width = sum(widths[ids])
+        expected_sigma = np.sqrt(sum(source[ids] + background[ids] / 4))
+        assert g.width_kev == expected_width
+        assert g.net_density == pytest.approx(96)
+        assert g.model_density == pytest.approx(96)
+        assert g.sigma_density == pytest.approx(expected_sigma / expected_width)
+        assert g.residual == pytest.approx(0.0)
+    # Perturb one included channel: grouped residual is unchanged by
+    # normalization; per-channel W is identical to the original likelihood.
+    model[7] += 3
+    w_before = epic.wstat(model)
+    groups = group_channels(epic, model)
+    diagnostics = spectrum_display_diagnostics(epic, model, groups)
+    assert epic.wstat(model) == w_before == diagnostics["all_masked_wstat"]
+    assert diagnostics["band_wstat"] == pytest.approx(w_before, abs=1e-12)
+    assert [row["channel"] for row in diagnostics["channels"]] == [4, 6, 7, 8, 9, 10, 11]
+    assert sum(row["wstat_contribution"] for row in diagnostics["channels"]) == diagnostics["band_wstat"]
+    for row in diagnostics["channels"]:
+        mask = epic.source.channel == row["channel"]
+        assert row["wstat_contribution"] == pytest.approx(epic.wstat(model, mask), abs=1e-12)
+    g = next(g for g in groups if 7 in g.indices)
+    assert g.residual == pytest.approx((g.net_density - g.model_density) / g.sigma_density)
+    path = tmp_path / "spectrum.png"
+    _draw_spectrum_png(path, groups, "Synthetic variable-width channels")
+    with Image.open(path) as image:
+        assert image.size == (1200, 800)
+    # Last short group still appends to the previous group.
+    tail = group_channels(epic, model, min_counts=40)
+    assert tuple(i for group in tail for i in group.indices) == tuple(np.flatnonzero(epic.mask))
+    assert tail[-1].source_counts >= 40
+    # A single-channel group has its real nonzero width and renders safely.
+    single = replace(epic, energy_min=9.5, energy_max=10)
+    only = group_channels(single, model)
+    assert len(only) == 1 and only[0].width_kev == 0.5
+    _draw_spectrum_png(tmp_path / "single.png", only, "Single channel")

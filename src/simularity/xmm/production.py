@@ -51,6 +51,7 @@ from simularity.xmm.fit import (
 )
 from simularity.xmm.ogip import read_arf, read_pha, read_rmf
 from simularity.xmm.response import EpicPn
+from simularity.xmm.spectrum_display import group_channels as _group_channels, spectrum_display_diagnostics
 from simularity.xmm.source import (
     SourceModel,
     SourceParameters,
@@ -256,45 +257,6 @@ def _legacy_zero_above_10_sigma(energy):
     return out
 
 
-def _group_channels(epic: EpicPn, model_counts: np.ndarray, min_counts: float = 25.0):
-    """Group masked channels to >= min_counts for the spectrum figure."""
-    mask = epic.mask
-    energy = 0.5 * (epic.rmf.ebounds_e_min + epic.rmf.ebounds_e_max)
-    s = epic.source.counts.astype(float)[mask]
-    b = epic.background.counts.astype(float)[mask]
-    m = model_counts[mask]
-    r = epic.ratio[mask]
-    e = energy[mask]
-    rows = []
-    acc = None
-    for ei, si, bi, mi, ri in zip(e, s, b, m, r):
-        if acc is None:
-            acc = [ei, ei, si, bi, mi, ri * bi, si + ri * ri * bi]
-        else:
-            acc[1] = ei
-            acc[2] += si
-            acc[3] += bi
-            acc[4] += mi
-            acc[5] += ri * bi
-            acc[6] += si + ri * ri * bi
-        if acc[2] >= min_counts:
-            rows.append(acc)
-            acc = None
-    if acc is not None:
-        if rows:
-            for k, value in enumerate(acc[2:], start=2):
-                rows[-1][k] += value
-            rows[-1][1] = acc[1]
-        else:
-            rows.append(acc)
-    # (e_lo, e_hi, net, model, sigma)
-    grouped = [
-        (row[0], row[1], row[2] - row[5], row[4], math.sqrt(max(row[6], 1.0)))
-        for row in rows
-    ]
-    return grouped
-
-
 def _draw_spectrum_png(path: Path, grouped, title: str) -> None:
     """Two-panel counts + residuals plot rendered with Pillow."""
     from PIL import Image, ImageDraw
@@ -306,48 +268,46 @@ def _draw_spectrum_png(path: Path, grouped, title: str) -> None:
     draw = ImageDraw.Draw(image)
     draw.text((width // 2 - 220, 20), title, fill=(0, 0, 0))
 
-    e_lo = min(row[0] for row in grouped)
-    e_hi = max(row[1] for row in grouped)
+    e_lo = min(g.intervals[0][0] for g in grouped)
+    e_hi = max(g.intervals[-1][1] for g in grouped)
 
     def x_map(energy, panel):
         return panel[0] + (energy - e_lo) / (e_hi - e_lo) * (panel[2] - panel[0])
 
-    ymax = max(max(row[2], row[3]) + row[4] for row in grouped) * 1.15
-    ymin = max(0.0, min(row[2] - row[4] for row in grouped) * 0.8)
+    ymax = max(1.0, max(max(g.net_density + g.sigma_density, g.model_density) for g in grouped)) * 1.15
+    ymin = min(0.0, min(g.net_density - g.sigma_density for g in grouped)) * 1.05
 
     def y_map(value, panel, v_lo, v_hi):
         return panel[3] - (value - v_lo) / (v_hi - v_lo) * (panel[3] - panel[1])
 
     # Top panel: net counts with errors (black) and folded model (red).
     draw.rectangle(top, outline=(0, 0, 0))
-    for row in grouped:
-        x0 = x_map(row[0], top)
-        x1 = x_map(row[1], top)
-        xc = 0.5 * (x0 + x1)
-        y_net = y_map(row[2], top, ymin, ymax)
-        y_err_lo = y_map(row[2] - row[4], top, ymin, ymax)
-        y_err_hi = y_map(row[2] + row[4], top, ymin, ymax)
+    for group in grouped:
+        xc = x_map(group.center_kev, top)
+        y_net = y_map(group.net_density, top, ymin, ymax)
+        y_err_lo = y_map(group.net_density - group.sigma_density, top, ymin, ymax)
+        y_err_hi = y_map(group.net_density + group.sigma_density, top, ymin, ymax)
         draw.line([(xc, y_err_lo), (xc, y_err_hi)], fill=(0, 0, 0), width=2)
-        draw.line([(x0, y_net), (x1, y_net)], fill=(0, 0, 0), width=3)
-        y_model = y_map(row[3], top, ymin, ymax)
-        draw.line([(x0, y_model), (x1, y_model)], fill=(200, 30, 30), width=3)
-    draw.text((top[0] + 10, top[1] + 10), "net counts (black) vs folded model (red)", fill=(0, 0, 0))
+        y_model = y_map(group.model_density, top, ymin, ymax)
+        for lo, hi in group.intervals:
+            x0, x1 = x_map(lo, top), x_map(hi, top)
+            draw.line([(x0, y_net), (x1, y_net)], fill=(0, 0, 0), width=3)
+            draw.line([(x0, y_model), (x1, y_model)], fill=(200, 30, 30), width=3)
+    draw.text((top[0] + 10, top[1] + 10), "net counts/keV (black) vs folded model counts/keV (red)", fill=(0, 0, 0))
     draw.text((top[0] - 30, top[1]), f"{ymax:.0f}", fill=(0, 0, 0))
     draw.text((top[0] - 30, top[3] - 12), f"{ymin:.0f}", fill=(0, 0, 0))
 
     # Bottom panel: residuals (net - model)/sigma with +/-2 guide lines.
-    res_max = max(4.0, max(abs((row[2] - row[3]) / row[4]) for row in grouped) * 1.2)
+    res_max = max(4.0, max(abs(g.residual) for g in grouped) * 1.2)
     draw.rectangle(bottom, outline=(0, 0, 0))
     for guide in (-2.0, 0.0, 2.0):
         y = y_map(guide, bottom, -res_max, res_max)
         draw.line([(bottom[0], y), (bottom[2], y)], fill=(180, 180, 180), width=1)
-    for row in grouped:
-        x0 = x_map(row[0], bottom)
-        x1 = x_map(row[1], bottom)
-        res = (row[2] - row[3]) / row[4]
-        y = y_map(res, bottom, -res_max, res_max)
-        draw.line([(x0, y), (x1, y)], fill=(0, 0, 160), width=3)
-    draw.text((bottom[0] + 10, bottom[1] + 10), "residuals (sigma)", fill=(0, 0, 0))
+    for group in grouped:
+        xc = x_map(group.center_kev, bottom)
+        y = y_map(group.residual, bottom, -res_max, res_max)
+        draw.ellipse((xc - 2, y - 2, xc + 2, y + 2), fill=(0, 0, 160))
+    draw.text((bottom[0] + 10, bottom[1] + 10), "background-subtracted residuals (sigma), one point/group", fill=(0, 0, 0))
     for energy in range(int(math.ceil(e_lo)), int(e_hi) + 1):
         x = x_map(float(energy), bottom)
         draw.line([(x, bottom[3]), (x, bottom[3] + 6)], fill=(0, 0, 0))
@@ -913,13 +873,10 @@ def run_pipeline(
     spectrum_png = reports_dir / "m6_xmm_mcg6_spectrum.png"
     preferred_model = preferred_winner[preferred_family]["model"]
     preferred_fit = preferred_winner[preferred_family]["fit"]
-    grouped = _group_channels(
-        epic,
-        epic.fold(
-            preferred_model.binned_photon_flux(epic.energy_edges, preferred_fit.params),
-            matrix,
-        ),
+    folded_counts = epic.fold(
+        preferred_model.binned_photon_flux(epic.energy_edges, preferred_fit.params), matrix,
     )
+    grouped = _group_channels(epic, folded_counts)
     _draw_spectrum_png(
         spectrum_png,
         grouped,
@@ -1081,6 +1038,7 @@ def run_pipeline(
             ),
         },
         "attribution": attribution_checks,
+        "spectrum_display": spectrum_display_diagnostics(epic, folded_counts, grouped),
         "figures": {
             "spectrum": str(spectrum_png),
             "attribution": str(attribution_png),
@@ -1265,6 +1223,26 @@ def _render_markdown(summary: dict, spectrum_png: Path, attribution_png: Path) -
         "",
         f"![observed vs folded spectrum]({spectrum_png.name})",
         "",
+    ]
+    if "spectrum_display" in summary:
+        diagnostic = summary["spectrum_display"]
+        lines += [
+            "Observed net counts, folded model counts and display uncertainty are divided "
+            "by the total included channel width (counts/keV). Masked gaps are not "
+            "included in the width. Residual markers are background-subtracted "
+            "(net − model)/σ, one per group. The fit uses the original ungrouped "
+            "Poisson W-stat, not these display groups.",
+            "",
+            f"8–10 keV: {len(diagnostic['groups'])} display groups and "
+            f"{len(diagnostic['channels'])} original masked channels overlap the band; "
+            f"ungrouped W-stat contribution = {diagnostic['band_wstat']:.3f}. "
+            "The JSON report lists group counts/widths and every original channel's "
+            "W-stat contribution and background-subtracted residual. Width normalization "
+            "addresses visual bin-width effects only; missing high-energy reflection "
+            "remains a model limitation, not a proven cause of any particular residual.",
+            "",
+        ]
+    lines += [
         "## Degeneracy analysis",
         "",
         f"- Bound: |ΔW| ≤ {summary['degeneracy']['bound_delta_w']} on the **identical** "
