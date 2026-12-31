@@ -29,7 +29,10 @@ GRMHD_CALIBRATION_KEYS = (
     "mass_msun", "distance_pc", "m_unit_g", "freq_hz",
     "r_high", "r_low", "sigma_cut",
 )
-GRMHD_KEYS = ("path", "time", *GRMHD_CALIBRATION_KEYS)
+GRMHD_HEATING_MODEL = "moscibrodzka_species_v1"
+GRMHD_SPECIES_KEYS = ("gamma_proton", "gamma_electron")
+GRMHD_HEATING_KEYS = ("heating_model", *GRMHD_SPECIES_KEYS)
+GRMHD_KEYS = ("path", "time", *GRMHD_CALIBRATION_KEYS, *GRMHD_HEATING_KEYS)
 
 _SCHEMA = load_sequence_schema()
 
@@ -117,6 +120,26 @@ def _validate_sky(sky: Any) -> dict[str, Any]:
     return validated
 
 
+def validate_grmhd_heating(
+    payload: Mapping[str, Any], *, required: bool = False,
+) -> dict[str, Any]:
+    """Validate the explicit heating identity, without inferring archive defaults."""
+    if required and any(key not in payload for key in GRMHD_HEATING_KEYS):
+        raise SequenceError("archive lacks explicit GRMHD species heating calibration")
+    validated: dict[str, Any] = {}
+    if "heating_model" in payload:
+        if payload["heating_model"] != GRMHD_HEATING_MODEL:
+            raise SequenceError("unsupported GRMHD heating_model")
+        validated["heating_model"] = GRMHD_HEATING_MODEL
+    for key in GRMHD_SPECIES_KEYS:
+        if key in payload:
+            value = _finite_number(payload[key], f"scene.grmhd.{key}")
+            if value <= 1.0:
+                raise SequenceError(f"scene.grmhd.{key} must exceed 1")
+            validated[key] = value
+    return validated
+
+
 def _validate_grmhd(grmhd: Any) -> dict[str, Any]:
     payload = _require_object(grmhd, "scene.grmhd")
     _reject_unknown(payload, GRMHD_KEYS, "scene.grmhd")
@@ -134,6 +157,7 @@ def _validate_grmhd(grmhd: Any) -> dict[str, Any]:
             if value <= 0.0:
                 raise SequenceError(f"scene.grmhd.{key} must be positive")
             validated[key] = value
+    validated.update(validate_grmhd_heating(payload))
     return validated
 
 

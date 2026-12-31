@@ -32,6 +32,7 @@ from simularity.ks.trace import constants_from_ks
 from simularity.ks.render import trace
 from simularity.manifest import LoadedArchive, ManifestError, retrace_verification
 from simularity.sequence.runner import renderer_provenance
+from simularity.sequence.schema import GRMHD_HEATING_KEYS
 from simularity.viewer.archive import (
     as_archive,
     camera_from_config,
@@ -400,8 +401,14 @@ def inspect_pixel(
         from simularity.viewer.volumetric import retrace_volume_pixel
 
         size = config.get("size")
+        grmhd = config.get("scene", {}).get("grmhd", {})
+        source = (loaded.manifest.get("physical_scale") or {}).get("grmhd_source", {})
         if type(size) is not int or image_shape(loaded) != (size, size):
             transfer = {"status": "unverified", "reason": "archive shape differs from the saved transfer grid"}
+        elif all(key in grmhd for key in GRMHD_HEATING_KEYS) and any(
+            key not in source or source[key] != grmhd[key] for key in GRMHD_HEATING_KEYS
+        ):
+            transfer = {"status": "unverified", "reason": "GRMHD heating provenance differs between archive config and manifest"}
         else:
             transfer = retrace_volume_pixel(config, camera, column, row_index)
         if transfer["status"] == "replayed":
@@ -414,7 +421,11 @@ def inspect_pixel(
                 )
                 for key in keys
             ) else "mismatch"
-    if not _parity_ok(archive_values, inspection_values) or (
+    if transfer is not None and transfer["status"] == "unverified":
+        # A geometry-only retrace is still useful, but cannot provide a
+        # parity verdict for an incompatible or unpinned transfer model.
+        verification = "unverified"
+    elif not _parity_ok(archive_values, inspection_values) or (
         transfer is not None and transfer["status"] == "mismatch"
     ):
         verification = "mismatch"

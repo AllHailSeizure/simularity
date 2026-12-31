@@ -15,7 +15,8 @@ import numpy as np
 
 from simularity.ks.backend import native_module
 from simularity.ks.camera import CartesianObserver
-from simularity.sequence.runner import _dump_sha256
+from simularity.sequence.runner import _dump_sha256, renderer_provenance
+from simularity.sequence.schema import GRMHD_SPECIES_KEYS, validate_grmhd_heating
 from simularity.transfer.backend import native_camera, native_medium
 from simularity.transfer.gold2020 import GOLD_HORIZON_GAP_M
 from simularity.transfer.grmhd.medium import GrmhdMedium, GrmhdPlasma
@@ -35,6 +36,17 @@ def retrace_volume_pixel(
     if not isinstance(grmhd, dict) or not isinstance(digest, str) or len(digest) != 64:
         return {"status": "unverified", "reason": "archive lacks a pinned GRMHD sequence source"}
     try:
+        # Archive replay must never resolve a missing species index to today's
+        # defaults: the old bulk-gamma model is not the corrected species EOS.
+        heating = validate_grmhd_heating(grmhd, required=True)
+        if config.get("backend") != "cpp":
+            return {"status": "unverified", "reason": "archive uses retired reference transfer backend"}
+        # Installed wheels may have commit=None but still identify the exact
+        # source and native binary by digest. Matching those complete records
+        # permits pixel comparison; the inspector independently reports an
+        # overall unverified result when checkout provenance is unavailable.
+        if config.get("provenance") != renderer_provenance("cpp"):
+            return {"status": "unverified", "reason": "archive GRMHD renderer provenance is missing or incompatible"}
         path = Path(grmhd["path"])
         if not path.is_absolute() or not path.is_file():
             return {"status": "unverified", "reason": "original GRMHD dump is unavailable"}
@@ -45,6 +57,7 @@ def retrace_volume_pixel(
             path,
             geometry=geometry,
             **{key: grmhd[key] for key in ("mass_msun", "m_unit_g", "r_high", "r_low", "sigma_cut")},
+            **{key: heating[key] for key in GRMHD_SPECIES_KEYS},
         )
         if camera.r <= plasma.dump.r_out * geometry.M:
             return {"status": "unverified", "reason": "camera lies within the source dump"}
@@ -84,9 +97,6 @@ def retrace_volume_pixel(
             "tau_cut": DEFAULT_TAU_CUT, "rtol": float(config["rtol"]),
             "atol": float(config["atol"]),
         }
-        backend = config["backend"]
-        if backend != "cpp":
-            return {"status": "unverified", "reason": "archive uses retired reference transfer backend"}
         r_stop = geometry.outer_horizon() + GOLD_HORIZON_GAP_M * geometry.M
         payload = native_module().render_transfer_batch(
             native_camera(camera), np.array([x]), np.array([y]), native_medium(medium),
