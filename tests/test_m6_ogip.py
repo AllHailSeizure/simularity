@@ -125,6 +125,9 @@ def test_rmf_zero_based_tlmin4_equivalent(fixture_rmf, tmp_path):
     with fits.open(source) as hdul:
         matrix = hdul["MATRIX"]
         matrix.header["TLMIN4"] = 0
+        hdul["EBOUNDS"].data["CHANNEL"] -= 1
+        if "TLMIN1" in hdul["EBOUNDS"].header:
+            hdul["EBOUNDS"].header["TLMIN1"] = 0
         f_chan = matrix.data["F_CHAN"]
         for row in range(f_chan.shape[0]):
             f_chan[row] = np.asarray(f_chan[row]) - 1
@@ -140,3 +143,108 @@ def test_read_rmf_requires_extensions(tmp_path):
     fits.HDUList([fits.PrimaryHDU()]).writeto(path)
     with pytest.raises(ValueError, match="MATRIX and EBOUNDS"):
         read_rmf(path)
+
+def _synthetic_response(tmp_path, *, base=0, swap=False, lo=(3, 4), hi=(4, 5), origin=None, starts=None, widths=(1, 1), groups=(1, 1), channels=None, omit_origin=False):
+    fits = pytest.importorskip("astropy.io.fits")
+    if starts is None:
+        starts = [base + 1, base + 2]
+    if channels is None:
+        channels = np.arange(base, base + 3)
+    cols = [
+        fits.Column(name="ENERG_LO", format="E", array=lo),
+        fits.Column(name="ENERG_HI", format="E", array=hi),
+        fits.Column(name="N_GRP", format="I", array=groups),
+        fits.Column(name="F_CHAN", format="I", array=starts),
+        fits.Column(name="N_CHAN", format="I", array=widths),
+        fits.Column(name="MATRIX", format="E", array=[1, 1]),
+    ]
+    if swap:
+        cols[3], cols[4] = cols[4], cols[3]
+    mat = fits.BinTableHDU.from_columns(cols, name="MATRIX")
+    mat.header["HDUCLAS3"] = "REDIST"
+    if not omit_origin:
+        mat.header["TLMIN5" if swap else "TLMIN4"] = base if origin is None else origin
+    e = fits.BinTableHDU.from_columns([
+        fits.Column(name="CHANNEL", format="I", array=channels),
+        fits.Column(name="E_MIN", format="E", array=[3, 4, 5]),
+        fits.Column(name="E_MAX", format="E", array=[4, 5, 6]),
+    ], name="EBOUNDS")
+    rmf = tmp_path / "synthetic.rmf"
+    fits.HDUList([fits.PrimaryHDU(), mat, e]).writeto(rmf, overwrite=True)
+    a = fits.BinTableHDU.from_columns([
+        fits.Column(name="ENERG_LO", format="E", array=lo),
+        fits.Column(name="ENERG_HI", format="E", array=hi),
+        fits.Column(name="SPECRESP", format="E", array=[1, 1]),
+    ], name="SPECRESP")
+    arf = tmp_path / "synthetic.arf"
+    fits.HDUList([fits.PrimaryHDU(), a]).writeto(arf, overwrite=True)
+    return arf, rmf
+
+
+def _synthetic_epic(arf, rmf):
+    from simularity.xmm.ogip import PhaSpectrum
+    from simularity.xmm.response import EpicPn
+
+    response = read_rmf(rmf)
+    pha = PhaSpectrum(
+        channel=response.ebounds_channel, counts=np.ones(3, dtype=int),
+        quality=np.zeros(3, dtype=int), grouping=np.zeros(3, dtype=int),
+        backscal=np.ones(3), areascal=np.ones(3), exposure=1.,
+        poisson=True, backfile=None, ancrfile=None, respfile=None,
+    )
+    return EpicPn(pha, pha, read_arf(arf), response)
+
+
+@pytest.mark.parametrize("base", [0, 1])
+@pytest.mark.parametrize("swap", [False, True])
+@pytest.mark.parametrize("omit_origin", [False, True])
+def test_rmf_columns_preserve_detector_channel_ids(tmp_path, base, swap, omit_origin):
+    arf, rmf = _synthetic_response(tmp_path, base=base, swap=swap, omit_origin=omit_origin)
+    epic = _synthetic_epic(arf, rmf)
+    np.testing.assert_array_equal(epic.rmf.ebounds_channel, np.arange(base, base + 3))
+    np.testing.assert_array_equal(epic.fold([1., 0.]), [0., 1., 0.])
+    np.testing.assert_array_equal(epic.fold([0., 1.]), [0., 0., 1.])
+
+
+@pytest.mark.parametrize("changes", [
+    {"origin": 1}, {"starts": [-1, 2]}, {"starts": [3, 2]},
+    {"widths": [2, 1]}, {"channels": [0, 2, 3]}, {"channels": [0, 1, 1]},
+])
+def test_rmf_rejects_inconsistent_channel_metadata(tmp_path, changes):
+    _, rmf = _synthetic_response(tmp_path, **changes)
+    with pytest.raises(ValueError, match="channel|EBOUNDS"):
+        read_rmf(rmf)
+
+
+@pytest.mark.parametrize("groups", [(2, 1), (-1, 1)])
+def test_rmf_rejects_inconsistent_group_count(tmp_path, groups):
+    _, rmf = _synthetic_response(tmp_path, groups=groups)
+    with pytest.raises(ValueError, match="N_GRP"):
+        read_rmf(rmf)
+
+
+@pytest.mark.parametrize("lo,hi,reason", [
+    ((3, 5), (4, 6), "disjoint"),
+    ((3, 3.5), (4, 5), "overlapping"),
+])
+def test_epic_rejects_unrepresentable_incident_grid(tmp_path, lo, hi, reason):
+    arf, rmf = _synthetic_response(tmp_path, lo=lo, hi=hi)
+    # OGIP permits gaps, but the edge-vector model cannot encode them.
+    for response in (read_arf(arf), read_rmf(rmf)):
+        with pytest.raises(ValueError, match=reason):
+            _ = response.energy_edges
+    with pytest.raises(ValueError, match=reason):
+        _synthetic_epic(arf, rmf)
+
+
+def test_contiguous_incident_grid_continuum_and_line(tmp_path):
+    from simularity.xmm.source import power_law_binned, gaussian_line_binned
+    arf, rmf = _synthetic_response(tmp_path, starts=[0, 1])
+    epic = _synthetic_epic(arf, rmf)
+    np.testing.assert_array_equal(epic.energy_edges, [3, 4, 5])
+    np.testing.assert_allclose(
+        epic.fold(power_law_binned(epic.energy_edges, 0, 1)), [1, 1, 0]
+    )
+    np.testing.assert_allclose(
+        epic.fold(gaussian_line_binned(epic.energy_edges, 4.5, .01, 1)), [0, 1, 0]
+    )

@@ -57,13 +57,13 @@ def _diagonal_rmf(n_channels=8, e_min=1.0, e_max=9.0):
         energ_lo=lo,
         energ_hi=hi,
         n_grp=np.ones(n, dtype=np.int64),
-        f_chan=np.array([np.array([i], dtype=np.int64) for i in range(n)], dtype=object),
+        f_chan=np.array([np.array([i], dtype=np.int64) for i in range(1, n + 1)], dtype=object),
         n_chan=np.array([np.array([1], dtype=np.int64) for _ in range(n)], dtype=object),
         matrix=np.array([np.array([1.0]) for _ in range(n)], dtype=object),
         ebounds_channel=np.arange(1, n + 1),
         ebounds_e_min=lo,
         ebounds_e_max=hi,
-        f_chan_offset=0,
+        f_chan_offset=1,
     )
 
 

@@ -230,7 +230,7 @@ def _redistributing_epic():
 
     # Incident rows: one inside the fitted band and two above 10 keV.
     energ_lo = np.array([4.0, 11.0, 14.0])
-    energ_hi = np.array([5.0, 12.0, 15.0])
+    energ_hi = np.array([11.0, 14.0, 15.0])
     # Detector channels covering 3-10 keV.
     n_channels = 7
     chan_lo = np.linspace(3.0, 10.0, n_channels + 1)[:-1]
@@ -241,13 +241,13 @@ def _redistributing_epic():
         energ_lo=energ_lo,
         energ_hi=energ_hi,
         n_grp=np.ones(3, dtype=np.int64),
-        f_chan=np.array([np.array([0], dtype=np.int64) for _ in range(3)], dtype=object),
+        f_chan=np.array([np.array([1], dtype=np.int64) for _ in range(3)], dtype=object),
         n_chan=np.array([np.array([n_channels], dtype=np.int64) for _ in range(3)], dtype=object),
         matrix=np.array(matrix, dtype=object),
         ebounds_channel=np.arange(1, n_channels + 1),
         ebounds_e_min=chan_lo,
         ebounds_e_max=chan_hi,
-        f_chan_offset=0,
+        f_chan_offset=1,
     )
     pha = PhaSpectrum(
         channel=np.arange(1, n_channels + 1),

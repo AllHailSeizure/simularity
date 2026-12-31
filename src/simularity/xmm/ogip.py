@@ -5,7 +5,7 @@ a FITS parser. Handles the real OGIP mechanics of XMM-Newton EPIC-pn PPS
 products:
 
 - RMF variable-length heap columns ``N_GRP``, ``F_CHAN``, ``N_CHAN`` and
-  ``MATRIX``, including 0- vs 1-based ``F_CHAN`` indexing via ``TLMIN4``.
+  ``MATRIX``, including 0- vs 1-based ``F_CHAN`` indexing via ``TLMINn``.
 - ``QUALITY != 0`` bad-channel masking on PHA files.
 - ``BACKSCAL`` and ``AREASCAL`` stored either as FITS header keywords or
   as per-channel table columns.
@@ -36,6 +36,22 @@ def _fits():
 def _finite(*values: float) -> None:
     if not all(math.isfinite(v) for v in values):
         raise ValueError("OGIP parameters must be finite")
+
+
+def _energy_edges(lo, hi):
+    """Return exact shared edges only for a contiguous incident-energy grid."""
+    lo, hi = np.asarray(lo), np.asarray(hi)
+    if (
+        lo.ndim != 1 or lo.size == 0 or lo.shape != hi.shape
+        or not np.all(np.isfinite(lo)) or not np.all(np.isfinite(hi))
+        or np.any(hi <= lo)
+    ):
+        raise ValueError("invalid incident energy bins")
+    if np.any(lo[1:] < hi[:-1]):
+        raise ValueError("overlapping incident energy bins")
+    if np.any(lo[1:] != hi[:-1]):
+        raise ValueError("disjoint incident energy bins are not supported by the edge-grid model")
+    return np.concatenate([lo, hi[-1:]])
 
 
 @dataclass(frozen=True)
@@ -72,7 +88,7 @@ class Arf:
 
     @property
     def energy_edges(self) -> np.ndarray:
-        return np.concatenate([self.energ_lo, self.energ_hi[-1:]])
+        return _energy_edges(self.energ_lo, self.energ_hi)
 
 
 @dataclass(frozen=True)
@@ -80,7 +96,7 @@ class Rmf:
     """OGIP redistribution matrix with per-row variable-length groups.
 
     ``f_chan``/``n_chan``/``matrix`` keep the raw per-row variable-length
-    rows. ``f_chan_offset`` is the ``TLMIN4``-derived base (0 or 1) that
+    rows. ``f_chan_offset`` is the ``TLMINn``-derived base (0 or 1) that
     converts ``F_CHAN`` values to 0-based detector channel indexes.
     """
 
@@ -98,32 +114,55 @@ class Rmf:
 
     @property
     def energy_edges(self) -> np.ndarray:
-        return np.concatenate([self.energ_lo, self.energ_hi[-1:]])
+        return _energy_edges(self.energ_lo, self.energ_hi)
 
     @property
     def n_channels(self) -> int:
         return int(self.ebounds_channel.size)
 
+    def _check_channels(self):
+        channels = np.asarray(self.ebounds_channel)
+        if (
+            channels.ndim != 1 or channels.size == 0
+            or self.f_chan_offset not in (0, 1)
+            or not np.array_equal(channels, np.arange(self.f_chan_offset, self.f_chan_offset + channels.size))
+        ):
+            raise ValueError("EBOUNDS CHANNEL identifiers must be contiguous in the declared F_CHAN origin")
+
     def row_slices(self, row: int) -> list[tuple[int, int, np.ndarray]]:
         """``(first_channel, n_channels, values)`` groups of one energy row.
 
-        Channels are 0-based after applying the ``TLMIN4`` offset.
+        Channels are 0-based after applying the ``TLMINn`` offset.
         """
         groups = int(self.n_grp[row])
         f_chan = np.atleast_1d(self.f_chan[row])
         n_chan = np.atleast_1d(self.n_chan[row])
         values = np.atleast_1d(self.matrix[row])
+        if groups < 0 or groups > min(f_chan.size, n_chan.size):
+            raise ValueError("invalid RMF N_GRP")
         slices: list[tuple[int, int, np.ndarray]] = []
         offset = 0
+        occupied = []
         for group in range(groups):
             width = int(n_chan[group])
             first = int(f_chan[group]) - self.f_chan_offset
+            if (
+                width != n_chan[group] or first + self.f_chan_offset != f_chan[group]
+                or width <= 0 or first < 0 or first + width > self.n_channels
+                or offset + width > values.size
+            ):
+                raise ValueError("invalid RMF channel group")
+            end = first + width
+            if any(first < previous_end and start < end for start, previous_end in occupied):
+                raise ValueError("overlapping RMF channel groups")
+            occupied.append((first, end))
             slices.append((first, width, np.asarray(values[offset : offset + width], dtype=float)))
             offset += width
         return slices
 
     def to_dense(self) -> np.ndarray:
         """Dense ``(n_channels, n_energies)`` redistribution matrix."""
+        self._check_channels()
         dense = np.zeros((self.n_channels, self.energ_lo.size), dtype=float)
         for row in range(self.energ_lo.size):
             for first, width, values in self.row_slices(row):
@@ -242,22 +281,36 @@ def read_rmf(path) -> Rmf:
         header, data = matrix_ext.header, matrix_ext.data
         energ_lo = np.asarray(data["ENERG_LO"], dtype=float)
         energ_hi = np.asarray(data["ENERG_HI"], dtype=float)
-        n_grp = np.asarray(data["N_GRP"], dtype=np.int64)
+        n_grp = np.asarray(data["N_GRP"])
+        if n_grp.ndim != 1 or n_grp.dtype.kind not in "iu":
+            raise ValueError("RMF N_GRP must be an integer scalar per row")
         f_chan = np.asarray(data["F_CHAN"])
         n_chan = np.asarray(data["N_CHAN"])
         matrix = np.asarray(data["MATRIX"])
-        # TLMIN4 labels the F_CHAN column's first legal channel: 0- or 1-based.
-        offset = header.get("TLMIN4")
-        if offset is None:
-            offset = 1
-        offset = int(offset)
-        if offset not in (0, 1):
-            raise ValueError("TLMIN4 must be 0 or 1")
+        # OGIP defines TLMINn by the actual one-based position of F_CHAN.
+        column_number = [name.upper() for name in data.columns.names].index("F_CHAN") + 1
+        keyword = f"TLMIN{column_number}"
         ebounds = ebounds_ext.data
-        e_channel = np.asarray(ebounds["CHANNEL"], dtype=np.int64)
+        e_channel = np.asarray(ebounds["CHANNEL"])
+        if e_channel.dtype.kind not in "iu":
+            raise ValueError("EBOUNDS CHANNEL must contain integer identifiers")
+        # Older files may omit the card; use explicit EBOUNDS identifiers,
+        # never an assumed one-based origin.
+        offset = header.get(keyword, e_channel[0] if e_channel.size else None)
+        if offset not in (0, 1) or isinstance(offset, (bool, np.bool_)):
+            raise ValueError(f"{keyword} must be 0 or 1")
+        offset = int(offset)
+        for ext in (matrix_ext, ebounds_ext):
+            count = ext.header.get("DETCHANS")
+            if count is not None and count != e_channel.size:
+                raise ValueError("DETCHANS differs from EBOUNDS channel count")
+        channel_number = [name.upper() for name in ebounds.columns.names].index("CHANNEL") + 1
+        ebounds_origin = ebounds_ext.header.get(f"TLMIN{channel_number}", offset)
+        if ebounds_origin != offset:
+            raise ValueError("EBOUNDS TLMIN differs from F_CHAN origin")
         e_min = np.asarray(ebounds["E_MIN"], dtype=float)
         e_max = np.asarray(ebounds["E_MAX"], dtype=float)
-    return Rmf(
+    rmf = Rmf(
         energ_lo=energ_lo,
         energ_hi=energ_hi,
         n_grp=n_grp,
@@ -270,3 +323,13 @@ def read_rmf(path) -> Rmf:
         f_chan_offset=offset,
         path=str(path),
     )
+    rmf._check_channels()
+    for row in range(rmf.energ_lo.size):
+        slices = rmf.row_slices(row)
+        groups = int(rmf.n_grp[row])
+        # Variable-length vectors have no padding; fixed-width vectors may
+        # contain unused values beyond N_GRP or the actual response length.
+        for column, length in ((f_chan, groups), (n_chan, groups), (matrix, sum(width for _, width, _ in slices))):
+            if column.ndim == 1 and column.dtype.kind == "O" and np.atleast_1d(column[row]).size != length:
+                raise ValueError("RMF variable-length vector disagrees with its group metadata")
+    return rmf
