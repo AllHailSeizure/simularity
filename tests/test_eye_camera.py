@@ -428,3 +428,61 @@ def test_loaded_combined_eye_archive_requires_geometric_mask(tmp_path):
     loaded.arrays["hit"] = np.ones((1, 4), dtype=bool)
     with pytest.raises(ManifestError, match="hit"):
         observe_archive(loaded)
+
+
+@pytest.mark.parametrize(
+    "y,weight", [(1e-4, 0.0), (math.sqrt(0.005 * 5.0), 0.5), (100., 1.0)]
+)
+def test_sky_neutral_and_coloured_patches_across_adaptation(y, weight):
+    # Matched display brightness, with exposure applied only after adaptation.
+    # D65 white and the standard sRGB red XYZ primary, normalized to Y=1.
+    white = np.array([0.95047, 1.0, 1.08883])
+    red_y = 0.2126729
+    red = np.array([0.4124564, red_y, 0.0193339]) / red_y
+    xyz = y * np.array([[white, red]])
+    target = 0.1
+    observation = observe_sky(
+        xyz, exposure=target * retinal_saturation_luminance() / y
+    )
+    assert float(photopic_adaptation_fraction(y)) == pytest.approx(weight)
+    np.testing.assert_array_equal(observation.xyz, xyz)
+    for physical in (
+        observation.luminance_photopic,
+        observation.luminance_scotopic,
+        observation.luminance_mesopic,
+    ):
+        np.testing.assert_allclose(physical, y, rtol=1e-14)
+    assert not np.any(observation.saturated)
+    # Rounded standard XYZ/RGB matrix and primary constants agree to 1e-6.
+    np.testing.assert_allclose(observation.rgb[0, 0], target, atol=1e-6, rtol=0)
+    expected_colour = weight * np.array([target / red_y, 0., 0.]) + (1 - weight) * target
+    np.testing.assert_allclose(observation.rgb[0, 1], expected_colour, atol=1e-6, rtol=0)
+
+
+def test_rod_only_blackbody_retains_spectral_luminance_not_hue():
+    temperatures = np.array([[600., 650.]])
+    g = np.ones_like(temperatures)
+    physical = observe_thin_disc(g, T_eff=temperatures)
+    expected_scotopic = np.array(
+        [[blackbody_scotopic_luminance(t) for t in temperatures[0]]]
+    )
+    expected_photopic = np.array(
+        [[blackbody_photopic_luminance(t) for t in temperatures[0]]]
+    )
+    np.testing.assert_array_equal(photopic_adaptation_fraction(expected_photopic), 0.)
+    assert expected_scotopic[0, 1] > expected_scotopic[0, 0] > 0.
+    # One gain applies to both pixels, preserving relative scotopic brightness.
+    exposure = 0.25 * retinal_saturation_luminance() / expected_scotopic.max()
+    exposed = observe_thin_disc(g, T_eff=temperatures, exposure=exposure)
+    np.testing.assert_allclose(exposed.luminance_photopic, expected_photopic, rtol=1e-12)
+    np.testing.assert_allclose(exposed.luminance_scotopic, expected_scotopic, rtol=1e-12)
+    np.testing.assert_allclose(exposed.luminance_mesopic, expected_scotopic, rtol=1e-12)
+    for key in (
+        "xyz", "luminance_photopic", "luminance_scotopic", "luminance_mesopic",
+        "bolometric_radiance", "saturated",
+    ):
+        np.testing.assert_array_equal(getattr(exposed, key), getattr(physical, key))
+    expected = np.repeat(
+        (0.25 * expected_scotopic / expected_scotopic.max())[..., None], 3, axis=2
+    )
+    np.testing.assert_allclose(exposed.rgb, expected, atol=1e-6, rtol=0)
