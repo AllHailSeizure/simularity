@@ -144,7 +144,7 @@ def test_read_rmf_requires_extensions(tmp_path):
     with pytest.raises(ValueError, match="MATRIX and EBOUNDS"):
         read_rmf(path)
 
-def _synthetic_response(tmp_path, *, base=0, swap=False, lo=(3, 4), hi=(4, 5), origin=None, starts=None, widths=(1, 1), channels=None, omit_origin=False):
+def _synthetic_response(tmp_path, *, base=0, swap=False, lo=(3, 4), hi=(4, 5), origin=None, starts=None, widths=(1, 1), groups=(1, 1), channels=None, omit_origin=False):
     fits = pytest.importorskip("astropy.io.fits")
     if starts is None:
         starts = [base + 1, base + 2]
@@ -153,7 +153,7 @@ def _synthetic_response(tmp_path, *, base=0, swap=False, lo=(3, 4), hi=(4, 5), o
     cols = [
         fits.Column(name="ENERG_LO", format="E", array=lo),
         fits.Column(name="ENERG_HI", format="E", array=hi),
-        fits.Column(name="N_GRP", format="I", array=[1, 1]),
+        fits.Column(name="N_GRP", format="I", array=groups),
         fits.Column(name="F_CHAN", format="I", array=starts),
         fits.Column(name="N_CHAN", format="I", array=widths),
         fits.Column(name="MATRIX", format="E", array=[1, 1]),
@@ -213,6 +213,13 @@ def test_rmf_columns_preserve_detector_channel_ids(tmp_path, base, swap, omit_or
 def test_rmf_rejects_inconsistent_channel_metadata(tmp_path, changes):
     _, rmf = _synthetic_response(tmp_path, **changes)
     with pytest.raises(ValueError, match="channel|EBOUNDS"):
+        read_rmf(rmf)
+
+
+@pytest.mark.parametrize("groups", [(2, 1), (-1, 1)])
+def test_rmf_rejects_inconsistent_group_count(tmp_path, groups):
+    _, rmf = _synthetic_response(tmp_path, groups=groups)
+    with pytest.raises(ValueError, match="N_GRP"):
         read_rmf(rmf)
 
 
