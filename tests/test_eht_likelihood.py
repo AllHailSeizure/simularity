@@ -191,3 +191,49 @@ def test_separable_dft_matches_direct_and_sky_rotation():
         actual=sample_separable_visibility(grid,u,v,position_angle_rad=angle,batch_size=4)
         np.testing.assert_allclose(actual,reference,rtol=2e-13,atol=1e-12)
     assert sample_separable_visibility(grid,0.,0.)[0]==pytest.approx(grid.total_flux_jy)
+
+
+@pytest.mark.parametrize("fractional,gain_shift", [(0.,0.),(.02,0.),(0.,.13),(.02,-.17)])
+def test_conditional_nll_error_bound_encloses_actual_likelihood(fractional,gain_shift):
+    from simularity.instruments.eht.likelihood import conditional_nll_error_bound
+    table, model = _table(station_phases={"AZ":3.1,"PV":-3.1}, extra=True)
+    fit = ConditionalEHTLikelihood(table, fractional_systematic=fractional,
+                                  log_gain_sigma={"AA":.2})
+    gains = {"AA":gain_shift}
+    # Include exactly zero/deep-null model amplitudes and perturbations
+    # crossing the angular branch cut, even in the selected closure triangle.
+    model[fit.triangle_indices[0,0]]=0j
+    model[fit.triangle_indices[0,1]]=-.12+1e-10j
+    rng=np.random.default_rng(281)
+    baseline=fit.evaluate(model,log_gains=gains).nll
+    zero=np.zeros_like(model.real)
+    assert conditional_nll_error_bound(fit,model,zero,log_gains=gains)==0.
+    excluded=zero.copy()
+    excluded[~fit.include]=10.
+    assert conditional_nll_error_bound(fit,model,excluded,log_gains=gains)==0.
+    for scale in (1e-5,1e-3,.02):
+        radius=scale*np.linspace(.1,1.,len(model))
+        bound=conditional_nll_error_bound(fit,model,radius,log_gains=gains)
+        assert np.isfinite(bound) and bound>0
+        for _ in range(24):
+            delta=radius*rng.uniform(0,1,len(model))*np.exp(1j*rng.uniform(-np.pi,np.pi,len(model)))
+            changed=fit.evaluate(model+delta,log_gains=gains).nll
+            assert abs(changed-baseline)<=bound+1e-8
+
+
+def test_conditional_nll_error_bound_fixed_noise_at_a_null_and_validation():
+    from simularity.instruments.eht.likelihood import conditional_nll_error_bound
+    record=VisibilityRecord("1","AA","AZ",1e9,0.,0.,0.,.1)
+    fit=ConditionalEHTLikelihood(VisibilityTable("M87",57854,227.0707,(record,)),
+                                 fractional_systematic=0.)
+    # With observed amplitude and model both zero, the actual log ratio
+    # is exactly d²/(2 sigma²), so this limiting bound is sharp.
+    d=.02
+    bound=conditional_nll_error_bound(fit,[0j],[d])
+    assert bound==pytest.approx(.5*(d/.1)**2,rel=1e-14)
+    assert abs(fit.evaluate([d]).nll-fit.evaluate([0j]).nll)==pytest.approx(bound,abs=1e-14)
+    for invalid in ([-1.], [float("nan")], [float("inf")], [], 0.1):
+        with pytest.raises(ValueError,match="radius"):
+            conditional_nll_error_bound(fit,[0j],invalid)
+    with pytest.raises(ValueError,match="gain"):
+        conditional_nll_error_bound(fit,[0j],[0.],log_gains={"AA":0.1})
