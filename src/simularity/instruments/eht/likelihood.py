@@ -256,3 +256,70 @@ class ConditionalEHTLikelihood:
                         for station,width in self.log_gain_sigma.items())
         return LikelihoodResult(amplitude_nll, closure_nll, prior, int(mask.sum()),
                                 len(inds), len(mask)-int(mask.sum()), self.available_triangles)
+
+
+def conditional_nll_error_bound(likelihood: ConditionalEHTLikelihood,
+                                model_visibilities, absolute_error_jy, *,
+                                log_gains: Mapping[str, float] | None = None) -> float:
+    """Conditional sufficient error budget for the continuous fit likelihood.
+
+    Supply a separately established absolute complex-visibility error radius
+    in Jy for *each* observed row, before the fixed amplitude gains. A
+    coarse/fine difference, RMS error, or image flux difference is not such
+    a certificate. Both models use the same fixed gains, selected closure
+    triangles, observed data, and fractional systematic. No phase error
+    division by a visibility amplitude is required, even at a model null.
+
+    The analytic bound is obtained before marginalizing the unobserved
+    baseline phases. This routine evaluates that bound in ordinary floating
+    point; it does not certify rounding or closure quadrature error, and is
+    not a substitute for independent numerical convergence.
+    """
+    model = np.asarray(model_visibilities, complex)
+    error = np.asarray(absolute_error_jy, float)
+    if (model.shape != likelihood.observed.shape or error.shape != model.shape
+            or not np.all(np.isfinite(model)) or not np.all(np.isfinite(error))
+            or np.any(error < 0)):
+        raise ValueError("one finite model and nonnegative error radius per row required")
+    gains = dict(log_gains or {})
+    if set(gains) - set(likelihood.log_gain_sigma) or any(
+            not math.isfinite(x) for x in gains.values()):
+        raise ValueError("unknown, unprioritized or nonfinite gain")
+    try:
+        with np.errstate(over="raise", invalid="raise", divide="raise"):
+            gain = np.exp([gains.get(r.station_1, 0.) + gains.get(r.station_2, 0.)
+                           for r in likelihood.records])
+            if not np.all(np.isfinite(gain)) or np.any(gain <= 0):
+                raise ValueError("gain overflow or underflow")
+            # Intra-site rows have no amplitude or closure term. Selected
+            # triangles are edge-disjoint, so count each remaining row once.
+            mask = likelihood.include
+            a = likelihood.observed[mask]
+            m = np.abs(model[mask]) * gain[mask]
+            d = error[mask] * gain[mask]
+            if np.any((error[mask] > 0) & (d == 0)):
+                raise ValueError("visibility error radius underflow")
+            f = likelihood.fractional_systematic
+            s = np.hypot(likelihood.sigma[mask], f * m)
+            s_min = np.hypot(likelihood.sigma[mask], f * np.maximum(0., m-d))
+            # For |v'-v|<=d, the difference of the variances is at most
+            # f² d(2m+d). Dividing by the minimum possible variance gives
+            # a bound on their relative change without subtracting them.
+            variance_ratio = (f * d / s_min) * (f * (2*m+d) / s_min)
+            residual = (a + m) / s_min
+            perturbation = d / s_min
+            # For every complex datum z of observed amplitude a:
+            # | |z-v'|² - |z-v|² | <= d(2(a+m)+d).
+            # Bound the normalization, residual change and inverse-variance
+            # change separately. Positive integration over unknown phases
+            # preserves the pointwise log-density-ratio bound. The fixed
+            # gain prior cancels; there is no second amplitude count.
+            row = (np.log1p(variance_ratio)
+                   + .5 * perturbation * (2*residual + perturbation)
+                   + .5 * ((a+m)/s)**2 * variance_ratio)
+            if not np.all(np.isfinite(row)) or np.any((d > 0) & (row <= 0)):
+                raise ValueError("numerical error bound outside representable range")
+            total = math.fsum(row)
+    except (FloatingPointError, OverflowError) as exc:
+        raise ValueError("numerical error bound outside representable range") from exc
+    return total
